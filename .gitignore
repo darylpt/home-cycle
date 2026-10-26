@@ -4,3 +4,4 @@ __pycache__/
 *.sqlite3
 /staticfiles/
 playwright-report/
+.omp/skills/founder-skill-pack/
