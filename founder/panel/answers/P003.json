@@ -1,0 +1,13 @@
+{
+  "id": "P003",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "need",
+  "reason": "I already pay for a shared chores/cleaning app, and this only adds another place to type in what got done. A record of past completions is not what I need — I need something that actually settles who does what.",
+  "objection": "A list of past completions does not guarantee that household work will be shared fairly. If my partner forgets to log, the record just becomes another thing for me to chase.",
+  "would_change_my_mind": "If it visibly reduced the arguing — for example it assigned or rotated the recurring task and both of us could see an agreed split, not just a history I have to maintain by hand.",
+  "price_too_cheap": 15,
+  "price_cheap": 49,
+  "price_expensive": 149,
+  "price_too_expensive": 299
+}

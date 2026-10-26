@@ -1,0 +1,13 @@
+{
+  "id": "P011",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "habit",
+  "reason": "We already keep this on the wall calendar and in my phone, and that costs me nothing and needs no one else to agree. Adding an app means my partner and I both have to remember to type in every time we wipe the sink or change the sheets, which is more work than the problem it solves.",
+  "objection": "A list of past completions does not guarantee that household work will be shared fairly. If I have to log my own work anyway, the person who does less can just not log, and then the record is worse than my calendar because it looks official.",
+  "would_change_my_mind": "If it showed me something my calendar cannot: a clear running balance per person that my partner also sees and actually responds to, without me nagging.",
+  "price_too_cheap": 25,
+  "price_cheap": 75,
+  "price_expensive": 199,
+  "price_too_expensive": 499
+}

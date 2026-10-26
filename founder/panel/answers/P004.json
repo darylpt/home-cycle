@@ -1,0 +1,13 @@
+{
+  "id": "P004",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "habit",
+  "reason": "We already sort the housework out in chat, so this just adds another place I have to remember to open and log things in. A log of what got done doesn't actually make my partner do their share.",
+  "objection": "Someone still has to type in every task and every completion, and that someone will probably be me, which is more admin rather than less work.",
+  "would_change_my_mind": "If it showed a running split of who is actually carrying the load, so I could point to it instead of arguing from memory, I would at least try it.",
+  "price_too_cheap": 0,
+  "price_cheap": 99,
+  "price_expensive": 299,
+  "price_too_expensive": 599
+}

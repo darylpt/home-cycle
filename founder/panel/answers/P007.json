@@ -1,0 +1,13 @@
+{
+  "id": "P007",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "habit",
+  "reason": "I only deal with house stuff once it has already become annoying, and I do not keep logs of anything, so adding tasks and ticking them off every time is a second job I will drop by the second week. My partner and roommates are even less likely to maintain it, and a shared record nobody updates is worse than no record.",
+  "objection": "It only works if everyone in the house actually opens it and records what they did, and I already know we will not keep that up past the first week.",
+  "would_change_my_mind": "If it captured completions without anyone having to log them, or if reminders landed in the chat app we already use so nobody has to remember to open a separate app.",
+  "price_too_cheap": 50,
+  "price_cheap": 99,
+  "price_expensive": 299,
+  "price_too_expensive": 499
+}

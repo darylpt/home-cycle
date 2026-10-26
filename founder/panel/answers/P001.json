@@ -1,0 +1,13 @@
+{
+  "id": "P001",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "need",
+  "reason": "My partner and I already keep this on the phone calendar and a notebook on the fridge, and it works because we talk about it. A second place to log who did what is more work for me, not less.",
+  "objection": "A list of past completions does not guarantee that household work will be shared fairly — it can just become a scoreboard we argue over.",
+  "would_change_my_mind": "If it showed the split over time and nudged the person who is behind, so it actually settles the fairness question instead of only recording history.",
+  "price_too_cheap": 30,
+  "price_cheap": 75,
+  "price_expensive": 200,
+  "price_too_expensive": 350
+}

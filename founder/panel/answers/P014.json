@@ -1,0 +1,13 @@
+{
+  "id": "P014",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "habit",
+  "reason": "We already settle chores in a group chat, so a second place to type in tasks and mark them done is extra reporting on top of the work itself. Free doesn't fix that — it just adds one more app my partner also has to remember to open.",
+  "objection": "Both of us have to remember to log things in it, and if one person forgets the record is wrong, so I'd still end up asking in chat anyway.",
+  "would_change_my_mind": "If it pulled completions from the chat we already use, or my partner set it up and kept it current without me touching it.",
+  "price_too_cheap": 20,
+  "price_cheap": 50,
+  "price_expensive": 120,
+  "price_too_expensive": 250
+}

@@ -1,0 +1,13 @@
+{
+  "id": "P008",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "habit",
+  "reason": "I already run our chores through an app we both have open anyway, and this one asks me to type in every task and log every completion myself, which is the part I hate. Paying or switching for a single shared record would just give me a second place to keep updated.",
+  "objection": "If nobody's going to split the work for me or ping my partner in chat, then the entry is on me and it's the same reminding I do now, just with extra steps.",
+  "would_change_my_mind": "If it pulled my existing list in and reminded my partner automatically without me typing anything, I'd try it for a month.",
+  "price_too_cheap": 29,
+  "price_cheap": 49,
+  "price_expensive": 99,
+  "price_too_expensive": 149
+}

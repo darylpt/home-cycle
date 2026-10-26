@@ -1,0 +1,13 @@
+{
+  "id": "P020",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "habit",
+  "reason": "We already keep this on the wall calendar and in my notebook, and I'm the one who writes in it. A shared app only helps if my partner and our boarder actually open it too, and I doubt they will past the first week.",
+  "objection": "It's one more thing I have to chase people to use. If nobody else logs anything, I'm just copying my notebook into an app and doing the reminding on top of it.",
+  "would_change_my_mind": "Seeing it work in our own house for a month without me nagging — like one-tap logging from a link in our group chat that my partner actually used on his own.",
+  "price_too_cheap": 20,
+  "price_cheap": 50,
+  "price_expensive": 150,
+  "price_too_expensive": 300
+}

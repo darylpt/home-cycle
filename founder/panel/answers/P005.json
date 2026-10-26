@@ -1,0 +1,13 @@
+{
+  "id": "P005",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "habit",
+  "reason": "We already have a calendar on the wall and a notebook, and those work without anyone logging anything, so a second place to write the same chores feels like extra work for me. I would need to sit down with the people I live with first before I even know if it would help.",
+  "objection": "If the others at home don't open it and mark things done, the record just goes stale and I'm the only one maintaining it, which is worse than my notebook.",
+  "would_change_my_mind": "If my partner or a housemate actually used it with me for a week and it settled the 'who last cleaned' arguments without me reminding anyone, I'd keep it.",
+  "price_too_cheap": 10,
+  "price_cheap": 50,
+  "price_expensive": 99,
+  "price_too_expensive": 200
+}

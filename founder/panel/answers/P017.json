@@ -1,0 +1,13 @@
+{
+  "id": "P017",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "need",
+  "reason": "Our wall calendar already shows when the aircon filter was cleaned or the stock has to be refilled, and nobody needs an account to look at it. What actually causes the argument in our house is who did what, not when it was last done, and a log of completions does not settle that.",
+  "objection": "A list of past completions does not guarantee that household work will be shared fairly. If my partner does not log his share, the record will just make it look like I am the only one doing anything, and that is a bigger fight than we have now.",
+  "would_change_my_mind": "If the record made fairness visible in a way we both accept, like showing each person's share of the work and letting us agree on it in the app, instead of only stamping who ticked a box.",
+  "price_too_cheap": 15,
+  "price_cheap": 40,
+  "price_expensive": 120,
+  "price_too_expensive": 250
+}

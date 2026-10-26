@@ -1,0 +1,13 @@
+{
+  "id": "P018",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "need",
+  "reason": "I already run our chores off a shared list app, and the only thing HomeCycle adds is one more place where I have to type in the task and then type again that I did it. There is no gap in my week that this fills, so I would look at it for two minutes and go back to what I already use.",
+  "objection": "The logging is the whole product and it is all manual — if I forget to mark the clean, the record is wrong and the app has made my life harder, not easier. My calendar and our chat already tell us who said they would do what.",
+  "would_change_my_mind": "If it made logging effortless — import our existing list in one step and let me confirm a completion with a single tap from a notification, or show me a two-week trial where the record was right without me maintaining it — I would pay for it.",
+  "price_too_cheap": 15,
+  "price_cheap": 49,
+  "price_expensive": 149,
+  "price_too_expensive": 299
+}

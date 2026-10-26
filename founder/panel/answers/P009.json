@@ -1,0 +1,13 @@
+{
+  "id": "P009",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "habit",
+  "reason": "We already sort the house out by chatting and reminding each other, and this asks me to type in tasks and log completions on top of that. It adds a step to something that currently costs me one message.",
+  "objection": "If nobody logs a completion, the record is wrong and we're back to arguing about who last cleaned the bathroom — I'd be the one nagging people to update an app.",
+  "would_change_my_mind": "If it could pull the task list from our existing group chat or just need one tap from whoever actually did the chore, I'd try it.",
+  "price_too_cheap": 0,
+  "price_cheap": 49,
+  "price_expensive": 149,
+  "price_too_expensive": 299
+}
