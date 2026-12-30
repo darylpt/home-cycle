@@ -256,6 +256,7 @@ h1, h2, h3 { text-wrap: balance; }
 h1 { margin-bottom: 0.55rem; font-size: clamp(1.5rem, 2.8vw, 1.95rem); font-weight: var(--weight-bold); line-height: 1.18; letter-spacing: -0.025em; overflow-wrap: break-word; word-break: normal; }
 h2 { font-size: 1.1rem; font-weight: var(--weight-semibold); line-height: 1.28; letter-spacing: -0.015em; }
 h3 { font-size: 1.02rem; font-weight: 580; line-height: 1.3; letter-spacing: -0.012em; overflow-wrap: break-word; word-break: normal; }
+strong { font-weight: var(--weight-semibold); }
 .eyebrow { margin-bottom: 0.55rem; color: var(--green); font-size: 0.78rem; font-weight: 550; min-width: 0; overflow-wrap: anywhere; }
 .intro { max-width: 36rem; margin-bottom: 0; color: var(--ink-muted); font-size: 0.98rem; line-height: 1.5; min-width: 0; overflow-wrap: break-word; word-break: normal; }
 .detail-back-nav { margin-bottom: 0.6rem; }
@@ -475,6 +476,7 @@ h3 { font-size: 1.02rem; font-weight: 580; line-height: 1.3; letter-spacing: -0.
 }
 .task-list {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 0;
     background: var(--paper);
     border: 1px solid var(--surface-border);
@@ -498,6 +500,7 @@ h3 { font-size: 1.02rem; font-weight: 580; line-height: 1.3; letter-spacing: -0.
 .task-card {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
+    min-width: 0;
     align-items: center;
     gap: 0.75rem 1.5rem;
     padding: 0.95rem 1.15rem;
@@ -517,7 +520,7 @@ h3 { font-size: 1.02rem; font-weight: 580; line-height: 1.3; letter-spacing: -0.
 @media (hover: hover) {
     .task-card:not(.is-archived):hover { background: var(--row-hover); }
 }
-.task-card-copy { min-width: 0; display: grid; gap: 0.2rem; align-content: start; }
+.task-card-copy { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.2rem; align-content: start; }
 .task-card-side {
     min-width: 0;
     max-width: 100%;
@@ -539,9 +542,9 @@ h3 { font-size: 1.02rem; font-weight: 580; line-height: 1.3; letter-spacing: -0.
 }
 .task-kind { margin-bottom: 0; color: var(--green); font-size: 0.78rem; font-weight: 500; line-height: 1.3; min-width: 0; overflow-wrap: anywhere; }
 .task-card h2,
-.task-card .task-card-title { margin-bottom: 0; font-size: 1.02rem; font-weight: 580; line-height: 1.3; letter-spacing: -0.012em; overflow-wrap: break-word; word-break: normal; }
+.task-card .task-card-title { margin-bottom: 0; min-width: 0; font-size: 1.02rem; font-weight: 580; line-height: 1.3; letter-spacing: -0.012em; overflow-wrap: break-word; word-break: normal; }
 .task-card h2 a,
-.task-card .task-card-title a { color: inherit; text-decoration: none; min-height: 24px; display: inline-flex; align-items: center; max-width: 100%; min-width: 0; overflow-wrap: anywhere; }
+.task-card .task-card-title a { color: inherit; text-decoration: none; min-height: 24px; display: inline-grid; grid-template-columns: minmax(0, 1fr); align-items: center; max-width: 100%; min-width: 0; overflow-wrap: break-word; word-break: normal; }
 .task-card h2 a:hover,
 .task-card .task-card-title a:hover { text-decoration: underline; }
 .task-status-line {
@@ -1030,7 +1033,6 @@ h3 { font-size: 1.02rem; font-weight: 580; line-height: 1.3; letter-spacing: -0.
 .member-list li:last-child, .invitation-list li:last-child { border-bottom: 0; }
 .member-list li > span { min-width: 0; overflow-wrap: anywhere; }
 .invitation-list li > div { display: grid; gap: 0.2rem; min-width: 0; overflow-wrap: anywhere; color: var(--ink-muted); font-size: 0.86rem; }
-.invitation-list strong { color: var(--ink); }
 .invitation-status-line { margin: 0; }
 .invitation-date, .invitation-created { display: block; min-width: 0; overflow-wrap: anywhere; }
 .status-pill {
@@ -1512,7 +1514,7 @@ h3 { font-size: 1.02rem; font-weight: 580; line-height: 1.3; letter-spacing: -0.
 
 @media (any-pointer: coarse) {
     .task-card h2 a,
-    .task-card .task-card-title a { min-height: 44px; display: inline-flex; align-items: center; max-width: 100%; }
+    .task-card .task-card-title a { min-height: 44px; display: inline-grid; grid-template-columns: minmax(0, 1fr); align-items: center; max-width: 100%; overflow-wrap: break-word; word-break: normal; }
     .card-action-link { min-height: 44px; padding: 0.35rem 0.45rem; }
     .card-secondary-actions { gap: 0.5rem 0.75rem; }
     .task-card .task-card-side .task-actions { gap: 0.5rem 0.75rem; }
@@ -1576,6 +1578,8 @@ h3 { font-size: 1.02rem; font-weight: 580; line-height: 1.3; letter-spacing: -0.
     .page-heading > div:not(.task-actions) { flex: 0 0 auto; width: 100%; }
     .page-heading .button { align-self: flex-start; }
     .page-heading .task-actions { width: 100%; flex-wrap: wrap; justify-content: flex-start; }
+    .page-context-header { align-items: flex-start; flex-direction: column; gap: 0.75rem; }
+    .page-context-copy { flex: 0 0 auto; width: 100%; }
     .history-card, .member-list li, .invitation-list li { align-items: flex-start; flex-direction: column; }
     .history-card-main { flex: 0 0 auto; width: 100%; }
     .form-actions { flex-wrap: wrap; }

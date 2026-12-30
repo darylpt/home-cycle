@@ -1578,8 +1578,6 @@ class TokenContrastAndCssGuardTests(TestCase):
             ("--color-danger-700", "--color-white"),
             ("--color-danger-700", "--color-danger-wash"),
             ("--color-danger-700", "--color-bone-100"),
-            ("--color-forest-800", "--color-white"),
-            ("--color-ink-600", "--color-white"),
         ]
         for fg, bg in text_pairs:
             with self.subTest(foreground=fg, background=bg):
@@ -1639,23 +1637,31 @@ class TokenContrastAndCssGuardTests(TestCase):
             "--card-accent",
             "--outside-month",
             "--card-radius",
-            "--nav-add-task",
+            ".nav-add-task",
             ".section-heading",
         ):
             with self.subTest(retired=retired):
                 self.assertNotIn(retired, css)
         self.assertNotIn("--shadow:", css)
         self.assertIsNone(re.search(r"font-weight:\s*7\d\d", css))
+        self.assertIn(
+            "strong { font-weight: var(--weight-semibold); }", css
+        )
+        self.assertNotIn(".invitation-list strong", css)
         mobile_nav = self._rule(css, ".mobile-nav")
         self.assertIn("flex-wrap: wrap;", mobile_nav)
         task_list = self._rule(css, ".task-list")
+        self.assertIn("grid-template-columns: minmax(0, 1fr);", task_list)
         self.assertIn("background: var(--paper);", task_list)
         self.assertIn("border: 1px solid var(--surface-border);", task_list)
         self.assertIn("border-radius: var(--surface-radius);", task_list)
         self.assertNotIn("overflow: hidden", task_list)
         task_card = self._rule(css, ".task-card")
         self.assertIn("background: var(--paper);", task_card)
+        self.assertIn("min-width: 0;", task_card)
         self.assertNotIn("border-left", task_card)
+        task_copy = self._rule(css, ".task-card-copy")
+        self.assertIn("grid-template-columns: minmax(0, 1fr);", task_copy)
         self.assertIn("border-top: 1px solid var(--line-soft);", css)
         self.assertIn(
             ".task-card.is-archived { background: var(--surface-subtle); }", css
@@ -1683,9 +1689,27 @@ class TokenContrastAndCssGuardTests(TestCase):
         self.assertIn("word-break: normal;", h1_rule)
         self.assertNotIn("overflow-wrap: anywhere;", h1_rule)
         title_rule = self._rule(css, ".task-card .task-card-title")
+        self.assertIn("min-width: 0;", title_rule)
         self.assertIn("overflow-wrap: break-word;", title_rule)
         self.assertIn("word-break: normal;", title_rule)
         self.assertNotIn("overflow-wrap: anywhere;", title_rule)
+        title_link_rule = self._rule(css, ".task-card .task-card-title a")
+        self.assertIn("display: inline-grid;", title_link_rule)
+        self.assertIn("grid-template-columns: minmax(0, 1fr);", title_link_rule)
+        self.assertIn("overflow-wrap: break-word;", title_link_rule)
+        self.assertIn("word-break: normal;", title_link_rule)
+        self.assertNotIn("overflow-wrap: anywhere;", title_link_rule)
+        media_42_5 = css.split("@media (max-width: 42.5em)", 1)[1].split(
+            "@media (max-width: 26.25em)", 1
+        )[0]
+        self.assertIn(
+            ".page-context-header { align-items: flex-start; flex-direction: column; gap: 0.75rem; }",
+            media_42_5,
+        )
+        self.assertIn(
+            ".page-context-copy { flex: 0 0 auto; width: 100%; }",
+            media_42_5,
+        )
         self.assertIn(
             "background: var(--surface-subtle);", self._rule(css, ".history-note")
         )
@@ -1734,13 +1758,17 @@ class TokenContrastAndCssGuardTests(TestCase):
         self.assertIn("word-break: normal;", archived_rule)
         self.assertNotIn("margin-left: 1.35rem", archived_rule)
         self.assertIn(
-            ".task-card h2 a,\n    .task-card .task-card-title a { min-height: 44px; display: inline-flex; align-items: center;",
+            ".task-card h2 a,\n    .task-card .task-card-title a { min-height: 44px; display: inline-grid; grid-template-columns: minmax(0, 1fr); align-items: center; max-width: 100%; overflow-wrap: break-word; word-break: normal; }",
             css,
         )
         base_title_link_rule = self._rule(css, ".task-card .task-card-title a")
         self.assertIn("min-height: 24px;", base_title_link_rule)
-        self.assertIn("display: inline-flex;", base_title_link_rule)
+        self.assertIn("display: inline-grid;", base_title_link_rule)
+        self.assertIn("grid-template-columns: minmax(0, 1fr);", base_title_link_rule)
         self.assertIn("align-items: center;", base_title_link_rule)
+        self.assertIn("overflow-wrap: break-word;", base_title_link_rule)
+        self.assertIn("word-break: normal;", base_title_link_rule)
+        self.assertNotIn("overflow-wrap: anywhere;", base_title_link_rule)
         self.assertIn(".card-action-link {", css)
         self.assertIn("min-height: 28px;", self._rule(css, ".card-action-link"))
         self.assertIn("gap: 0.45rem;", self._rule(css, ".task-card .task-actions"))

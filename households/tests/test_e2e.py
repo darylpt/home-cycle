@@ -5939,6 +5939,118 @@ async def top_level_header_dedup_font_and_focus_visibility(base_url):
             await browser.close()
 
 
+async def long_unbroken_task_names_fit_card_surfaces(base_url):
+    active_name = "Active" + "X" * 118
+    archived_name = "Archived" + "Y" * 118
+    async with async_playwright() as playwright:
+        browser = await playwright.chromium.launch(headless=True)
+        try:
+            user = await sync_to_async(User.objects.create_user)(
+                username="long-token-owner",
+                password="Sensible-care-pass-42!",
+            )
+            household = await sync_to_async(Household.objects.create)()
+            await sync_to_async(Membership.objects.create)(
+                user=user, household=household
+            )
+            await sync_to_async(Task.objects.create)(
+                household=household,
+                name=active_name,
+                target_interval_days=7,
+            )
+            await sync_to_async(Task.objects.create)(
+                household=household,
+                name=archived_name,
+                archived_at=timezone.now(),
+            )
+            page = await browser.new_page(viewport={"width": 1280, "height": 800})
+            page.set_default_timeout(8000)
+            await page.goto(f"{base_url}/login/")
+            await page.get_by_label("Username").fill("long-token-owner")
+            await page.get_by_label("Password").fill("Sensible-care-pass-42!")
+            await page.get_by_role("button", name="Sign in").click()
+            await expect(page).to_have_url(f"{base_url}/")
+
+            checks = (
+                ("/", active_name, ".task-card-title a"),
+                (
+                    "/tasks/archived/",
+                    archived_name,
+                    ".task-card.is-archived .task-card-copy h2",
+                ),
+            )
+            viewports = (
+                (1280, 800, False),
+                (768, 1024, False),
+                (390, 844, False),
+                (320, 700, False),
+                (1280, 800, True),
+                (390, 844, True),
+            )
+            for width, height, at_200_percent in viewports:
+                for path, task_name, title_selector in checks:
+                    await page.set_viewport_size(
+                        {"width": width, "height": height}
+                    )
+                    await page.goto(f"{base_url}{path}")
+                    if at_200_percent:
+                        await page.evaluate(
+                            '() => { document.documentElement.style.fontSize = "200%"; }'
+                        )
+                        await page.evaluate(
+                            "() => new Promise((resolve) => requestAnimationFrame(() => resolve()))"
+                        )
+                    metrics = await page.evaluate(
+                        """([taskName, titleSelector]) => {
+                            const title = [...document.querySelectorAll(titleSelector)]
+                                .find((el) => el.textContent.includes(taskName));
+                            const card = title ? title.closest(".task-card") : null;
+                            const titleBox = title ? title.getBoundingClientRect() : null;
+                            const cardBox = card ? card.getBoundingClientRect() : null;
+                            const rect = (box) => box ? {left: box.left, right: box.right, top: box.top, bottom: box.bottom, width: box.width, height: box.height} : null;
+                            return {
+                                scrollWidth: document.documentElement.scrollWidth,
+                                innerWidth: window.innerWidth,
+                                title: rect(titleBox),
+                                card: rect(cardBox),
+                            };
+                        }""",
+                        [task_name, title_selector],
+                    )
+                    label = (path, width, at_200_percent)
+                    assert metrics["scrollWidth"] <= metrics["innerWidth"], (
+                        label,
+                        metrics,
+                    )
+                    assert metrics["title"] is not None, (label, metrics)
+                    assert metrics["card"] is not None, (label, metrics)
+                    title_box = metrics["title"]
+                    card_box = metrics["card"]
+                    assert title_box["width"] > 0 and title_box["height"] > 0, (
+                        label,
+                        metrics,
+                    )
+                    assert title_box["left"] >= card_box["left"] - 1, (
+                        label,
+                        metrics,
+                    )
+                    assert title_box["right"] <= card_box["right"] + 1, (
+                        label,
+                        metrics,
+                    )
+                    assert title_box["width"] <= card_box["width"] + 1, (
+                        label,
+                        metrics,
+                    )
+                    assert card_box["left"] >= -1, (label, metrics)
+                    assert card_box["right"] <= metrics["innerWidth"] + 1, (
+                        label,
+                        metrics,
+                    )
+        finally:
+            await browser.close()
+
+
 class HomeCycleBrowserTests(StaticLiveServerTestCase):
     def test_new_member_can_create_account_and_open_empty_household(self):
         async_to_sync(sign_up_and_open_household)(self.live_server_url)
@@ -6061,5 +6173,10 @@ class HomeCycleBrowserTests(StaticLiveServerTestCase):
 
     def test_top_level_header_dedup_font_and_focus_visibility(self):
         async_to_sync(top_level_header_dedup_font_and_focus_visibility)(
+            self.live_server_url
+        )
+
+    def test_long_unbroken_task_names_fit_card_surfaces(self):
+        async_to_sync(long_unbroken_task_names_fit_card_surfaces)(
             self.live_server_url
         )
