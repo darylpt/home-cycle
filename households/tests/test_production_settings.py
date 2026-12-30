@@ -191,6 +191,9 @@ print(json.dumps({
             "trailing-slash": "https://homecycle.example.test/",
             "query": "https://homecycle.example.test?x=1",
             "wildcard": "https://*.example.test",
+            "empty-host": "https://:443",
+            "invalid-port": "https://example.com:bad",
+            "zero-port": "https://example.com:0",
         }
         for label, origin in origin_cases.items():
             with self.subTest(origin=label):

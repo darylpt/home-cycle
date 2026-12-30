@@ -32,7 +32,7 @@ python3 -m venv .venv
 
 Open `http://127.0.0.1:8000/` and create the first account. The app uses SQLite by default and stores its database in the repository root. For an isolated database, set `DATABASE_PATH` to an absolute path outside the repository.
 
-Set `HOUSEHOLD_TIMEZONE` to any valid IANA time zone (for example, `HOUSEHOLD_TIMEZONE=Asia/Manila`) to choose the local calendar day used for elapsed time, suggested dates, and future-date validation. It defaults to `UTC`; an invalid zone name fails at startup.
+Set `HOUSEHOLD_TIMEZONE` to any valid IANA time zone (for example, `HOUSEHOLD_TIMEZONE=Asia/Manila`) to choose the local calendar day used for elapsed time, suggested dates, and future-date validation. It defaults to `UTC`; an invalid zone name fails at startup. The host OS must provide IANA timezone data for Python's `zoneinfo` (for example, install the `tzdata` package on minimal Debian/Ubuntu images).
 
 The app serves its service worker at `/service-worker.js` with `/` scope. The worker precaches the context-free public `/offline/` page plus static CSS, JavaScript, and icons using credential-free requests, uses network-first navigation and static asset loading with an offline fallback (including a Try again button that opens the app home and automatic reload when back online), and never caches authenticated HTML. Offline editing remains out of scope.
 
@@ -47,7 +47,7 @@ The end-to-end suite uses Chromium through Playwright:
 
 The suite exercises the user-facing PWA with isolated test data, including two-account invitation and shared-history flows, calendar desktop/mobile layouts, next suggested dates and jump-to-month behavior, and service worker metadata.
 
-Non-browser tests cover models, review fixes, standalone improvements, and production/backup tooling:
+Non-browser tests cover models, review fixes, standalone improvements, slice-2 membership/calendar/audit behavior, and production/backup tooling:
 
 ```sh
 .venv/bin/python manage.py test households.tests.test_models households.tests.test_review_fixes households.tests.test_improvements households.tests.test_slice2 households.tests.test_production_settings households.tests.test_backup_tools
@@ -55,21 +55,21 @@ Non-browser tests cover models, review fixes, standalone improvements, and produ
 
 ## Production (Host 1) and live-readiness artifacts
 
-HomeCycle's production profile is `homecycle.settings_production` (set `DJANGO_SETTINGS_MODULE=homecycle.settings_production`). It fails closed unless explicit production environment values are supplied: a strong `SECRET_KEY`, explicit `ALLOWED_HOSTS`, explicit HTTPS `CSRF_TRUSTED_ORIGINS`, absolute `DATABASE_PATH` outside the repository, absolute `STATIC_ROOT`, and a valid `LOG_LEVEL`. HTTPS proxy headers, secure cookies, HSTS, clickjacking/nosniff protections, and invitation-token log redaction are enabled there.
+HomeCycle's production profile is `homecycle.settings_production` (set `DJANGO_SETTINGS_MODULE=homecycle.settings_production`). It fails closed unless explicit production environment values are supplied: a strong `SECRET_KEY`, explicit `ALLOWED_HOSTS`, explicit HTTPS `CSRF_TRUSTED_ORIGINS` with valid host/port, and an absolute `DATABASE_PATH` outside the repository. `STATIC_ROOT` is configurable (default `/opt/homecycle/staticfiles`) and `LOG_LEVEL` is validated (default `INFO`) with both paths still required to be valid if overridden. HTTPS proxy headers, secure cookies, HSTS, clickjacking/nosniff protections, and invitation-token log redaction are enabled there.
 
 Deployment templates and the full operator runbook live in [deploy/README.md](deploy/README.md): Host 1 topology, permission matrix, Gunicorn + Nginx + journald + systemd app/backup/health timer templates, backup/restore/health drills, smoke checks, rollback, and the operator-only live cutover checklist. The templates are local artifacts only; no live host, DNS, TLS, secrets, or systemd services are provisioned or executed by this repository. Household Assistant integration routes (`R5`) remain unbuilt and the Pantry `R4`/approval gate remains open.
 
 Backups use the SQLite online backup API (read-only source, timeout 20) and an OpenSSL AES-256-CBC PBKDF2/salted V2 envelope with per-backup salt, key material passed via stdin (never argv), and a separate Python-derived HMAC-SHA256 over the envelope header/salt/ciphertext; older manifest versions are rejected. Manifest/prune/restore checks fail closed on unsafe paths, symlinks, and insecure permissions.
 
-Run management commands with isolated paths and private backup directories/keys (for example `0700` backup dir, `0400` key file):
+Run management commands with isolated paths and private backup directories/keys (for example `0700` backup dir, `0400` key file). Production backup/health units are root-sandboxed with only `CAP_DAC_READ_SEARCH` and do not load the app env file; the app user `homecycle` cannot read the root-only key or backups. Restore supports `--owner`/`--group` so production restores preserve `homecycle:homecycle` ownership:
 
 ```sh
-# Encrypted, verified SQLite online backup + manifest.
+# Encrypted, verified SQLite online backup + manifest (production: run as root via systemd/sudo env DJANGO_SETTINGS_MODULE=homecycle.settings).
 .venv/bin/python manage.py homecycle_backup --database /var/lib/homecycle/homecycle.sqlite3 --backup-dir /var/backups/homecycle --key-file /etc/homecycle/backup.key
 
-# Verify and restore (stop the service first; --force replaces an existing DB/sidecars).
-.venv/bin/python manage.py homecycle_restore --backup-file /var/backups/homecycle/<file>.backup --manifest /var/backups/homecycle/<file>.manifest.json --key-file /etc/homecycle/backup.key --database /var/lib/homecycle/homecycle.sqlite3 --force
+# Verify and restore (stop the service first; --force replaces an existing DB/sidecars; --owner/--group set restored DB ownership).
+.venv/bin/python manage.py homecycle_restore --backup-file /var/backups/homecycle/<file>.backup --manifest /var/backups/homecycle/<file>.manifest.json --key-file /etc/homecycle/backup.key --database /var/lib/homecycle/homecycle.sqlite3 --owner homecycle --group homecycle --force
 
-# Read-only health check: exit 0 ok, 2 degraded, 1 error; JSON output.
-.venv/bin/python manage.py homecycle_health --database /var/lib/homecycle/homecycle.sqlite3 --backup-dir /var/backups/homecycle
+# Read-only health check: exit 0 ok, 2 degraded, 1 error; JSON output. Pass --key-file to verify HMAC (production health unit does).
+.venv/bin/python manage.py homecycle_health --database /var/lib/homecycle/homecycle.sqlite3 --backup-dir /var/backups/homecycle --key-file /etc/homecycle/backup.key
 ```

@@ -5,6 +5,7 @@ __pycache__/
 *.sqlite3-*
 /staticfiles/
 playwright-report/
+test-results/
 .env*
 !.env.example
 .omp/ls

@@ -18,6 +18,7 @@
             <h1 id="offline-title">You are offline</h1>
             <p>HomeCycle needs a connection to load your household schedule. Reconnect and try again.</p>
             <button class="button button-primary" type="button" data-offline-retry>Try again</button>
+            <p class="copy-status" aria-live="polite" data-offline-status></p>
         </section>
     </main>
     <script src="{% static 'households/app.js' %}" defer></script>

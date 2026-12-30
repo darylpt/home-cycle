@@ -1,5 +1,7 @@
+import grp
 import json
 import os
+import pwd
 import secrets
 import shutil
 import sqlite3
@@ -86,7 +88,17 @@ class BackupToolTests(SimpleTestCase):
         )
         return json.loads(output.getvalue())
 
-    def run_restore(self, backup_file, manifest, *, database, key_file=None, force=False):
+    def run_restore(
+        self,
+        backup_file,
+        manifest,
+        *,
+        database,
+        key_file=None,
+        force=False,
+        owner=None,
+        group=None,
+    ):
         output = StringIO()
         call_command(
             "homecycle_restore",
@@ -95,6 +107,8 @@ class BackupToolTests(SimpleTestCase):
             key_file=str(key_file or self.key_path),
             database=str(database),
             force=force,
+            owner=owner,
+            group=group,
             stdout=output,
         )
         return json.loads(output.getvalue())
@@ -566,6 +580,114 @@ class BackupToolTests(SimpleTestCase):
         self.assertTrue(backup_path.is_symlink())
         self.assertTrue(dummy.exists())
 
+    def test_prune_fails_closed_on_symlink_malformed_or_insecure_files(self):
+        summary = self.run_backup()
+        backup_path = Path(summary["backup_file"])
+        manifest_path = Path(summary["manifest"])
+
+        symlink_manifest = self.backup_dir / "symlink.manifest.json"
+        symlink_manifest.symlink_to(manifest_path)
+        with self.assertRaises(BackupError):
+            prune_backups(self.backup_dir, keep_count=14, keep_days=28)
+        symlink_manifest.unlink()
+
+        malformed_manifest = self.backup_dir / "malformed.manifest.json"
+        malformed_manifest.write_text("{not-json", encoding="utf-8")
+        os.chmod(malformed_manifest, 0o600)
+        with self.assertRaises(BackupError):
+            prune_backups(self.backup_dir, keep_count=14, keep_days=28)
+        malformed_manifest.unlink()
+
+        os.chmod(backup_path, 0o644)
+        with self.assertRaises(BackupError):
+            prune_backups(self.backup_dir, keep_count=14, keep_days=28)
+        os.chmod(backup_path, 0o600)
+
+        os.chmod(manifest_path, 0o644)
+        with self.assertRaises(BackupError):
+            prune_backups(self.backup_dir, keep_count=14, keep_days=28)
+        os.chmod(manifest_path, 0o600)
+
+    def test_restore_owner_group_defaults_flags_and_validation(self):
+        summary = self.run_backup()
+        backup_path = Path(summary["backup_file"])
+        manifest_path = Path(summary["manifest"])
+        current_uid = os.geteuid()
+        current_gid = os.getegid()
+        current_user = pwd.getpwuid(current_uid).pw_name
+        current_group = grp.getgrgid(current_gid).gr_name
+
+        default_target = self.root / "default-owner-target.sqlite3"
+        default_restored = self.run_restore(
+            backup_path,
+            manifest_path,
+            database=default_target,
+        )
+        self.assertEqual(default_restored["owner_uid"], current_uid)
+        self.assertEqual(default_restored["group_gid"], current_gid)
+        default_stat = default_target.lstat()
+        self.assertEqual((default_stat.st_uid, default_stat.st_gid), (current_uid, current_gid))
+        self.assertEqual(stat.S_IMODE(default_stat.st_mode), 0o600)
+
+        named_target = self.root / "named-owner-target.sqlite3"
+        named_restored = self.run_restore(
+            backup_path,
+            manifest_path,
+            database=named_target,
+            owner=current_user,
+            group=current_group,
+        )
+        self.assertEqual(named_restored["owner_uid"], current_uid)
+        self.assertEqual(named_restored["group_gid"], current_gid)
+        named_stat = named_target.lstat()
+        self.assertEqual((named_stat.st_uid, named_stat.st_gid), (current_uid, current_gid))
+
+        numeric_target = self.root / "numeric-owner-target.sqlite3"
+        numeric_restored = self.run_restore(
+            backup_path,
+            manifest_path,
+            database=numeric_target,
+            owner=str(current_uid),
+            group=str(current_gid),
+        )
+        self.assertEqual(numeric_restored["owner_uid"], current_uid)
+        self.assertEqual(numeric_restored["group_gid"], current_gid)
+
+        existing_target = self.root / "existing-owner-target.sqlite3"
+        existing_target.write_bytes(b"existing-db")
+        with self.assertRaises(CommandError):
+            self.run_restore(
+                backup_path,
+                manifest_path,
+                database=existing_target,
+                owner="definitely-not-a-real-owner",
+                force=True,
+            )
+        self.assertEqual(existing_target.read_bytes(), b"existing-db")
+        replaced = self.run_restore(
+            backup_path,
+            manifest_path,
+            database=existing_target,
+            force=True,
+        )
+        self.assertEqual(replaced["owner_uid"], current_uid)
+        self.assertEqual(replaced["group_gid"], current_gid)
+        replaced_stat = existing_target.lstat()
+        self.assertEqual(
+            (replaced_stat.st_uid, replaced_stat.st_gid),
+            (current_uid, current_gid),
+        )
+
+        missing_target = self.root / "missing-owner-target.sqlite3"
+        with self.assertRaises(CommandError):
+            self.run_restore(
+                backup_path,
+                manifest_path,
+                database=missing_target,
+                group="definitely-not-a-real-group",
+            )
+        self.assertFalse(missing_target.exists())
+
     def test_prune_keeps_backup_file_referenced_by_kept_manifest(self):
         shared_dir = self.root / "shared-retention"
         shared_dir.mkdir(mode=0o700)
@@ -694,14 +816,15 @@ class BackupToolTests(SimpleTestCase):
 
     def test_health_catches_directory_oserror_and_emits_json(self):
         self.run_backup()
-        try:
-            os.chmod(self.backup_dir, 0o000)
+        with patch(
+            "households.backup.os.scandir",
+            side_effect=PermissionError("directory denied"),
+        ):
             exit_code, report = self.run_health(min_disk_free_mb=0)
-        finally:
-            os.chmod(self.backup_dir, 0o700)
         self.assertEqual(exit_code, 1)
         self.assertEqual(report["status"], "error")
         self.assertFalse(report["backup"]["ok"])
+        self.assertIn("directory denied", report["backup"]["error"])
 
     def test_health_ok_degraded_error_and_read_only(self):
         summary = self.run_backup()

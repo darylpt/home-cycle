@@ -38,11 +38,28 @@
     const firstInvalid = document.querySelector('.field [aria-invalid="true"]');
     if (firstInvalid) {
         firstInvalid.focus();
+    } else {
+        const formErrors = document.querySelector(
+            '.form-errors[role="alert"], .form-errors'
+        );
+        if (formErrors) {
+            formErrors.focus();
+        }
     }
 
     const offlineState = document.querySelector("[data-offline-state]");
     if (offlineState) {
+        const offlineStatus = document.querySelector("[data-offline-status]");
+        const announceOffline = (text) => {
+            if (offlineStatus) {
+                offlineStatus.textContent = text;
+            }
+        };
         const retry = () => {
+            if (!navigator.onLine) {
+                announceOffline("Still offline. Reconnect and try again.");
+                return;
+            }
             if (window.location.pathname === "/offline/") {
                 window.location.assign("/");
             } else {

@@ -30,16 +30,16 @@ For future scoped feature and bug-fix tasks, commit locally after the required r
 
 When executing `/poteto-mode` for UI tasks:
 
-1. **Pass 1 (UX Architecture):** 
-   - Skill: `ui-ux-pro-max-skill`
+1. **Pass 1 (UX Architecture):**
+   - Skill: `ui-ux-pro-max`
    - Focus: Component layout, state handling, copywriting, WCAG compliance.
 
-2. **Pass 2 (Aesthetic & Visual Identity):** 
+2. **Pass 2 (Aesthetic & Visual Identity):**
    - Skill: `frontend-design`
-   - Focus: Color palette, typography scale, visual hierarchy. 
+   - Focus: Color palette, typography scale, visual hierarchy.
    - Guardrails: No generic purple gradients, no tracked-out ALL-CAPS headers, no generic card overload.
 
-3. **Pass 3 (Senior Engineering & Verification):** 
+3. **Pass 3 (Senior Engineering & Verification):**
    - Skill: `senior-frontend`
    - Focus: Production-grade React, TypeScript, Tailwind CSS, clean modular structure, zero console logs.
    - Verification: Run the repository-appropriate domain and Playwright gates from `docs/agents/workflow.md` before the affected commit; do not invent lint/type-check commands for tools absent from this stack.

@@ -20,6 +20,38 @@ class TaskCategoryTests(TestCase):
             TaskCategory.objects.filter(household=self.household).count(), 2
         )
 
+    def test_resolve_reuses_non_ascii_casefold_labels(self):
+        umlaut = TaskCategory.resolve(self.household, "Ä", None)
+        lower_umlaut = TaskCategory.resolve(self.household, "ä", None)
+        self.assertEqual(umlaut.pk, lower_umlaut.pk)
+
+        subcategory = TaskCategory.resolve(self.household, "Ä", "Straße")
+        same_subcategory = TaskCategory.resolve(self.household, "ä", "STRASSE")
+        self.assertEqual(subcategory.pk, same_subcategory.pk)
+        self.assertEqual(
+            TaskCategory.objects.filter(household=self.household).count(),
+            2,
+        )
+
+    def test_clean_rejects_casefold_duplicate_siblings(self):
+        TaskCategory.resolve(self.household, "Ä", None)
+        duplicate = TaskCategory(household=self.household, label="ä")
+        with self.assertRaises(ValidationError):
+            duplicate.save()
+
+        parent = TaskCategory.objects.get(household=self.household, label="Ä")
+        TaskCategory.resolve(self.household, "Ä", "Straße")
+        duplicate_sub = TaskCategory(
+            household=self.household,
+            parent=parent,
+            label="STRASSE",
+        )
+        with self.assertRaises(ValidationError):
+            duplicate_sub.save()
+
+        other = TaskCategory.resolve(self.other_household, "ä", None)
+        self.assertEqual(other.household, self.other_household)
+
     def test_resolve_keeps_categories_household_scoped(self):
         dogs = TaskCategory.resolve(self.household, "Dogs", None)
         other_dogs = TaskCategory.resolve(self.other_household, "Dogs", None)

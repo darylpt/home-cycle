@@ -135,6 +135,7 @@ def household_members_context(household, invitation_url=None):
 
 
 @login_required
+@require_safe
 def household_members(request):
     household = household_for_user(request.user)
     invitation_url = request.session.pop("new_invitation_url", None)
@@ -387,7 +388,7 @@ def calendar_weeks(selected_month, today, entries_by_date):
 
 
 def calendar_query(selected_month, **params):
-    values = {"month": selected_month.strftime("%Y-%m")}
+    values = {"month": f"{selected_month.year:04d}-{selected_month.month:02d}"}
     values.update({key: value for key, value in params.items() if value})
     return "?" + urlencode(values)
 
@@ -542,7 +543,6 @@ def calendar_context(request, household, selected_month, today):
     days = [
         day for week in weeks for day in week if day["in_month"] and day["entries"]
     ]
-
 
     used_roots = {}
     used_subcategories = {}
@@ -748,6 +748,7 @@ def task_archive(request, task_id):
 
 
 @login_required
+@require_safe
 def archived_tasks(request):
     membership = get_object_or_404(Membership.objects.select_related("household"), user=request.user)
     tasks = Task.objects.filter(
@@ -778,6 +779,7 @@ def task_restore(request, task_id):
 
 
 @login_required
+@require_safe
 def task_detail(request, task_id):
     household = household_for_user(request.user)
     task = get_object_or_404(

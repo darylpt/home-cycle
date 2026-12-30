@@ -31,6 +31,22 @@ class Command(BaseCommand):
             action="store_true",
             help="Required to replace an existing database or sidecar files.",
         )
+        parser.add_argument(
+            "--owner",
+            default=None,
+            help=(
+                "Optional owner username or numeric uid for the restored database "
+                "(defaults to the existing target owner, or current user for a new target)."
+            ),
+        )
+        parser.add_argument(
+            "--group",
+            default=None,
+            help=(
+                "Optional group name or numeric gid for the restored database "
+                "(defaults to the existing target group, or current group for a new target)."
+            ),
+        )
 
     def handle(self, *args, **options):
         backup_file = Path(options["backup_file"])
@@ -47,6 +63,8 @@ class Command(BaseCommand):
                 options["key_file"],
                 database_path,
                 force=options["force"],
+                owner=options["owner"],
+                group=options["group"],
             )
         except (BackupError, OSError) as exc:
             raise CommandError(str(exc)) from exc

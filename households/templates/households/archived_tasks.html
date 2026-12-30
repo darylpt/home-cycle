@@ -28,8 +28,8 @@
         {% endfor %}
     </section>
 {% else %}
-    <section class="empty-state">
-        <h2>No archived tasks</h2>
+    <section class="empty-state" aria-labelledby="empty-archive-title">
+        <h2 id="empty-archive-title">No archived tasks</h2>
         <p>Tasks you archive will appear here.</p>
     </section>
 {% endif %}

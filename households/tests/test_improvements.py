@@ -2,6 +2,7 @@ import hashlib
 import json
 import os
 import re
+import struct
 from datetime import date, datetime, timedelta, timezone as dt_timezone
 from pathlib import Path
 from unittest.mock import patch
@@ -372,6 +373,12 @@ class PublicPwaAndAssetTests(TestCase):
         )
         self.assertTrue(any(icon["type"] == "image/svg+xml" for icon in manifest["icons"]))
         static_dir = manifest_path.parent
+        png_dimensions = {
+            Path(icon["src"]).name: tuple(
+                int(part) for part in icon["sizes"].split("x")
+            )
+            for icon in png_icons
+        }
         for name in (
             "icon-192.png",
             "icon-512.png",
@@ -382,6 +389,10 @@ class PublicPwaAndAssetTests(TestCase):
             self.assertTrue(png_path.is_file())
             data = png_path.read_bytes()
             self.assertEqual(data[:8], b"\x89PNG\r\n\x1a\n")
+            self.assertEqual(data[12:16], b"IHDR")
+            width, height = struct.unpack(">II", data[16:24])
+            expected = png_dimensions.get(name, (180, 180))
+            self.assertEqual((width, height), expected)
             # PNG IHDR color type 2 means opaque RGB with no alpha channel.
             self.assertEqual(data[25], 2)
 
@@ -513,20 +524,143 @@ class FormAndTemplateImprovementTests(TestCase):
         self.assertIn('type="text" readonly value=', html)
         self.assertIn("data-copy-invite", html)
         self.assertIn('aria-live="polite"', html)
+        self.assertIn('aria-labelledby="invite-link-title"', html)
+        self.assertIn('id="invite-link-title"', html)
+        self.assertNotRegex(html, r'<section class="invite-link"[^>]*role="status"')
+        self.assertRegex(
+            html,
+            r'<p class="copy-status" role="status" aria-live="polite" data-copy-status>',
+        )
         self.assertNotRegex(html, r'<section class="invite-link"[^>]*>.*<a href="http')
+
+        other = User.objects.create_user(
+            username="remove-button-member",
+            password="Remove-pass-42!",
+        )
+        Membership.objects.create(user=other, household=self.household)
+        members = self.client.get(reverse("household_members"))
+        self.assertContains(members, 'aria-label="Remove remove-button-member"')
+        self.assertRegex(
+            members.content.decode(),
+            r'<button class="button button-quiet button-danger" type="submit" '
+            r'aria-label="Remove remove-button-member">Remove</button>',
+        )
+
+    def test_completion_forms_hide_duplicate_primary_add_task_cta(self):
+        completion = Completion.objects.create(
+            task=self.task,
+            completed_on=timezone.localdate(),
+        )
+        create = self.client.get(reverse("completion_create", args=[self.task.pk]))
+        edit = self.client.get(
+            reverse("completion_edit", args=[self.task.pk, completion.pk])
+        )
+        self.assertNotContains(create, "+ Add task")
+        self.assertNotContains(edit, "+ Add task")
+        detail = self.client.get(reverse("task_detail", args=[self.task.pk]))
+        self.assertContains(detail, "+ Add task")
+
+    def test_read_only_views_reject_post_and_signup_rejects_other_methods(self):
+        self.task.archived_at = timezone.now()
+        self.task.save(update_fields=("archived_at",))
+        for name, kwargs in (
+            ("household_members", {}),
+            ("archived_tasks", {}),
+            ("task_detail", {"task_id": self.task.pk}),
+        ):
+            with self.subTest(view=name):
+                response = self.client.post(reverse(name, kwargs=kwargs))
+                self.assertEqual(response.status_code, 405)
+        self.task.refresh_from_db()
+        self.assertIsNotNone(self.task.archived_at)
+
+        self.client.logout()
+        for method in (self.client.put, self.client.delete):
+            response = method(reverse("signup"))
+            self.assertEqual(response.status_code, 405)
+
+    def test_archived_empty_state_and_no_household_manifest_markup(self):
+        response = self.client.get(reverse("archived_tasks"))
+        self.assertContains(response, 'aria-labelledby="empty-archive-title"')
+        self.assertContains(response, 'id="empty-archive-title"')
+
+        memberless = User.objects.create_user(
+            username="no-household-manifest-user",
+            password="No-household-pass-42!",
+        )
+        self.client.force_login(memberless)
+        response = self.client.get(reverse("schedule"))
+        self.assertEqual(response.status_code, 403)
+        self.assertContains(
+            response,
+            'rel="manifest"',
+            status_code=403,
+        )
+
+    def test_offline_page_has_status_region_and_client_feedback_hooks(self):
+        response = self.client.get(reverse("offline"))
+        html = response.content.decode()
+        self.assertIn('data-offline-status', html)
+        self.assertIn('aria-live="polite"', html)
+
+        static_dir = Path(__file__).resolve().parents[2] / "static" / "households"
+        app_js = (static_dir / "app.js").read_text(encoding="utf-8")
+        self.assertIn("form-errors[role=\"alert\"], .form-errors", app_js)
+        self.assertIn("data-offline-status", app_js)
+        self.assertIn("Still offline. Reconnect and try again.", app_js)
+        app_css = (static_dir / "app.css").read_text(encoding="utf-8")
+        self.assertNotIn("--panel-radius", app_css)
+        self.assertIn('[tabindex]:not([tabindex="-1"]):focus-visible', app_css)
+        self.assertIn('[tabindex="-1"]:focus-visible { outline: none; }', app_css)
+        self.assertIn("overflow-wrap: anywhere", app_css)
+        self.assertIn("minmax(min(13rem, 100%), 1fr)", app_css)
+        self.assertIn(".auth-switch a { white-space: nowrap; }", app_css)
+        self.assertIn(".revision-history > summary:hover", app_css)
+        self.assertIn(".calendar-filters > summary:hover", app_css)
+        self.assertIn("@media (max-width: 420px)", app_css)
+
+    def test_invalid_login_renders_focusable_error_summary(self):
+        self.client.logout()
+        response = self.client.post(
+            reverse("login"),
+            {
+                "username": "form-member",
+                "password": "Wrong-pass-42!",
+            },
+        )
+        self.assertEqual(response.status_code, 200)
+        html = response.content.decode()
+        self.assertIn(
+            'class="form-errors" role="alert" tabindex="-1" '
+            'id="form-non-field-errors"',
+            html,
+        )
 
     def test_task_category_resolve_retries_after_concurrent_integrity_error(self):
         existing = TaskCategory.objects.create(
             household=self.household,
             label="Dogs",
         )
+        real_filter = TaskCategory.objects.filter
+        calls = {"count": 0}
+
+        def racing_filter(*args, **kwargs):
+            calls["count"] += 1
+            if calls["count"] == 1:
+                return TaskCategory.objects.none()
+            return real_filter(*args, **kwargs)
+
         with patch.object(
             TaskCategory.objects,
-            "get_or_create",
-            side_effect=IntegrityError("unique"),
+            "filter",
+            side_effect=racing_filter,
         ):
             resolved = TaskCategory.resolve(self.household, "dogs", None)
         self.assertEqual(resolved.pk, existing.pk)
+        self.assertEqual(
+            TaskCategory.objects.filter(household=self.household).count(),
+            1,
+        )
 
     def test_task_form_metadata_attrs(self):
         form = TaskForm(household=self.household)

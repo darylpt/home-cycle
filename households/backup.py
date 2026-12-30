@@ -1,7 +1,9 @@
+import grp
 import hashlib
 import hmac
 import json
 import os
+import pwd
 import shutil
 import sqlite3
 import stat
@@ -596,28 +598,14 @@ def prune_backups(
     backup_dir = _require_private_directory(backup_dir, "Backup directory")
     now = now or utc_now()
     entries = []
-    for manifest_path in sorted(backup_dir.glob("*.manifest.json")):
-        try:
-            manifest = load_manifest(manifest_path)
-            created_at = parse_utc(manifest["created_at"])
-        except BackupError:
-            continue
+    for manifest_path in sorted(_list_manifest_paths(backup_dir)):
+        manifest = load_manifest(manifest_path)
+        created_at = parse_utc(manifest["created_at"])
         backup_file_name = manifest["backup_file"]
-        backup_path = backup_dir / backup_file_name
-        try:
-            info = backup_path.lstat()
-        except FileNotFoundError:
-            continue
-        except OSError as exc:
-            raise BackupError(f"Cannot inspect backup file: {exc}") from exc
-        if stat.S_ISLNK(info.st_mode):
-            raise BackupError(
-                f"Backup file must not be a symlink: {backup_file_name}"
-            )
-        if not stat.S_ISREG(info.st_mode):
-            raise BackupError(
-                f"Backup file must be a regular file: {backup_file_name}"
-            )
+        backup_path = _require_private_regular_file(
+            backup_dir / backup_file_name,
+            "Backup file",
+        )
         entries.append(
             {
                 "manifest_path": manifest_path,
@@ -831,6 +819,42 @@ def _unique_side_path(path, timestamp):
     return candidate
 
 
+def _resolve_owner_id(owner):
+    if owner is None:
+        return None
+    if isinstance(owner, int) and not isinstance(owner, bool):
+        if owner < 0:
+            raise BackupError("Owner uid must not be negative.")
+        return owner
+    value = str(owner).strip()
+    if not value:
+        raise BackupError("Owner must not be empty.")
+    if value.isdigit():
+        return int(value)
+    try:
+        return pwd.getpwnam(value).pw_uid
+    except KeyError as exc:
+        raise BackupError(f"Unknown owner: {value}") from exc
+
+
+def _resolve_group_id(group):
+    if group is None:
+        return None
+    if isinstance(group, int) and not isinstance(group, bool):
+        if group < 0:
+            raise BackupError("Group gid must not be negative.")
+        return group
+    value = str(group).strip()
+    if not value:
+        raise BackupError("Group must not be empty.")
+    if value.isdigit():
+        return int(value)
+    try:
+        return grp.getgrnam(value).gr_gid
+    except KeyError as exc:
+        raise BackupError(f"Unknown group: {value}") from exc
+
+
 def _collect_existing_target_paths(target):
     sidecars = [
         Path(f"{target}-wal"),
@@ -855,10 +879,14 @@ def restore_backup(
     database_path,
     *,
     force=False,
+    owner=None,
+    group=None,
 ):
     backup_path = Path(backup_file)
     manifest_path = Path(manifest_file)
     target = Path(database_path)
+    requested_uid = _resolve_owner_id(owner)
+    requested_gid = _resolve_group_id(group)
     manifest = load_manifest(manifest_path)
     if backup_path.name != manifest["backup_file"]:
         raise BackupError(
@@ -875,6 +903,12 @@ def restore_backup(
         raise BackupError(
             "Target database or sidecar files exist; stop the service and pass --force to replace them."
         )
+    original_target_stat = None
+    if target in existing:
+        try:
+            original_target_stat = target.lstat()
+        except OSError as exc:
+            raise BackupError(f"Cannot inspect target ownership: {exc}") from exc
 
     temp_root = Path(
         tempfile.mkdtemp(
@@ -924,6 +958,43 @@ def restore_backup(
             raise BackupError(
                 "Target database or sidecar files appeared before restore; stop the service and pass --force to replace them."
             )
+        desired_target_stat = original_target_stat
+        if desired_target_stat is None and target in existing:
+            try:
+                desired_target_stat = target.lstat()
+            except OSError as exc:
+                raise BackupError(f"Cannot inspect target ownership: {exc}") from exc
+        desired_uid = (
+            requested_uid
+            if requested_uid is not None
+            else (
+                desired_target_stat.st_uid
+                if desired_target_stat is not None
+                else os.geteuid()
+            )
+        )
+        desired_gid = (
+            requested_gid
+            if requested_gid is not None
+            else (
+                desired_target_stat.st_gid
+                if desired_target_stat is not None
+                else os.getegid()
+            )
+        )
+        temp_stat = temp_target.lstat()
+        if temp_stat.st_uid != desired_uid or temp_stat.st_gid != desired_gid:
+            try:
+                os.chown(temp_target, desired_uid, desired_gid)
+            except OSError as exc:
+                raise BackupError(
+                    f"Cannot set restored database ownership: {exc}"
+                ) from exc
+            temp_stat = temp_target.lstat()
+            if temp_stat.st_uid != desired_uid or temp_stat.st_gid != desired_gid:
+                raise BackupError(
+                    "Restored database ownership does not match requested ownership."
+                )
 
         timestamp = utc_now().strftime("%Y%m%dT%H%M%S%fZ")
         for path in existing:
@@ -936,6 +1007,11 @@ def restore_backup(
         target_placed = True
         os.chmod(target, 0o600)
         _fsync_directory(target.parent)
+        final_stat = target.lstat()
+        if final_stat.st_uid != desired_uid or final_stat.st_gid != desired_gid:
+            raise BackupError(
+                "Restored database ownership does not match the expected ownership."
+            )
         restored_meta = inspect_sqlite_database(
             target,
             integrity_check=True,
@@ -948,6 +1024,8 @@ def restore_backup(
             "backup_file": str(backup_path),
             "manifest": str(manifest_path),
             "moved_aside": [str(destination) for destination, _ in moved],
+            "owner_uid": desired_uid,
+            "group_gid": desired_gid,
             "sqlite": restored_meta,
             "integrity": "ok",
         }

@@ -11,8 +11,8 @@
 </section>
 
 {% if invitation_url %}
-    <section class="invite-link" aria-label="New private invitation link" role="status">
-        <h2>Share this private link</h2>
+    <section class="invite-link" aria-labelledby="invite-link-title">
+        <h2 id="invite-link-title">Share this private link</h2>
         <p>It can be used once and expires in seven days. Anyone with the link can join.</p>
         <p class="invite-warning">Copy it now — it won't be shown again after you leave this page.</p>
         <div class="invite-link-row">
@@ -20,7 +20,7 @@
             <input id="invitation-url" class="invite-url" type="text" readonly value="{{ invitation_url }}" data-invite-url>
             <button class="button button-quiet" type="button" data-copy-invite>Copy link</button>
         </div>
-        <p class="copy-status" aria-live="polite" data-copy-status></p>
+        <p class="copy-status" role="status" aria-live="polite" data-copy-status></p>
     </section>
 {% endif %}
 
@@ -39,7 +39,7 @@
                 {% if member.user_id != request.user.pk %}
                     <form method="post" action="{% url 'member_remove' member.pk %}" data-confirm="Remove {{ member.user.username }} from this household? Their past completion records will stay in the history.">
                         {% csrf_token %}
-                        <button class="button button-quiet button-danger" type="submit">Remove {{ member.user.username }}</button>
+                        <button class="button button-quiet button-danger" type="submit" aria-label="Remove {{ member.user.username }}">Remove</button>
                     </form>
                 {% endif %}
             </li>

@@ -52,9 +52,17 @@ if not CSRF_TRUSTED_ORIGINS:
     )
 for origin in CSRF_TRUSTED_ORIGINS:
     parsed = urlparse(origin)
+    try:
+        hostname = parsed.hostname
+        port = parsed.port
+    except ValueError as exc:
+        raise RuntimeError(
+            "CSRF_TRUSTED_ORIGINS entries must be plain https:// origins with a valid host and port."
+        ) from exc
     if (
         parsed.scheme != "https"
         or not parsed.netloc
+        or not hostname
         or parsed.path
         or parsed.params
         or parsed.query
@@ -62,6 +70,7 @@ for origin in CSRF_TRUSTED_ORIGINS:
         or parsed.username is not None
         or parsed.password is not None
         or "*" in parsed.netloc
+        or (port is not None and not 1 <= port <= 65535)
     ):
         raise RuntimeError(
             "CSRF_TRUSTED_ORIGINS entries must be plain https:// origins without paths or wildcards."

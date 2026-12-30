@@ -75,6 +75,18 @@ class TaskCategory(models.Model):
                 raise ValidationError(
                     {"parent": "Categories support only one level of subcategories."}
                 )
+        siblings = type(self).objects.filter(
+            household=self.household,
+            parent=self.parent,
+        )
+        if self.pk:
+            siblings = siblings.exclude(pk=self.pk)
+        target_label = (self.label or "").casefold()
+        for sibling in siblings.only("label"):
+            if sibling.label.casefold() == target_label:
+                raise ValidationError(
+                    {"label": "A category with this label already exists."}
+                )
         if not self.pk:
             return
         previous_household_id = (
@@ -117,20 +129,34 @@ class TaskCategory(models.Model):
 
     @classmethod
     def _label_node(cls, household, label, parent):
-        try:
-            with transaction.atomic():
-                return cls.objects.get_or_create(
-                    household=household,
-                    parent=parent,
-                    label__iexact=label,
-                    defaults={"label": label},
-                )[0]
-        except IntegrityError:
-            existing = cls.objects.filter(
+        target_label = label.casefold()
+
+        def find_existing():
+            candidates = cls.objects.filter(
                 household=household,
                 parent=parent,
-                label__iexact=label,
-            ).first()
+            ).order_by("label", "pk")
+            return next(
+                (
+                    candidate
+                    for candidate in candidates
+                    if candidate.label.casefold() == target_label
+                ),
+                None,
+            )
+
+        try:
+            with transaction.atomic():
+                existing = find_existing()
+                if existing is not None:
+                    return existing
+                return cls.objects.create(
+                    household=household,
+                    parent=parent,
+                    label=label,
+                )
+        except (IntegrityError, ValidationError):
+            existing = find_existing()
             if existing is not None:
                 return existing
             raise

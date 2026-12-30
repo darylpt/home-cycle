@@ -163,6 +163,17 @@ async def signup_exposes_installable_pwa(base_url):
             await expect(
                 offline_page.get_by_role("heading", name="Sign in to HomeCycle")
             ).to_be_visible()
+            await offline_page.goto(f"{base_url}/offline/")
+            await offline_page.context.set_offline(True)
+            await offline_page.get_by_role("button", name="Try again").click()
+            await expect(
+                offline_page.locator("[data-offline-status]")
+            ).to_have_text("Still offline. Reconnect and try again.")
+            assert (
+                await offline_page.evaluate("window.location.pathname")
+                == "/offline/"
+            )
+            await offline_page.context.set_offline(False)
             await offline_page.close()
 
             await page.wait_for_function(
@@ -284,6 +295,7 @@ async def log_correct_and_undo_completion(base_url):
             await page.get_by_role("link", name="View history").click()
 
             await page.get_by_role("link", name="Log completion").click()
+            await expect(page.get_by_role("link", name="+ Add task")).to_have_count(0)
             date_field = page.get_by_label("Completion date")
             await expect(date_field).to_have_value(today.isoformat())
             await expect(
@@ -306,6 +318,7 @@ async def log_correct_and_undo_completion(base_url):
 
             completion = page.get_by_role("article", name=f"Completion {today.isoformat()}")
             await completion.get_by_role("link", name="Correct completion").click()
+            await expect(page.get_by_role("link", name="+ Add task")).to_have_count(0)
             await page.get_by_role("button", name="Save correction").click()
             await expect(page.get_by_text("No changes to save.")).to_be_visible()
             await expect(page.locator(".message-info")).to_be_visible()
@@ -1067,6 +1080,243 @@ async def global_calendar_filters_classified_tasks_and_keeps_undated_tasks(base_
             await browser.close()
 
 
+async def invalid_login_focuses_error_summary_and_skip_link(base_url):
+    async with async_playwright() as playwright:
+        browser = await playwright.chromium.launch(headless=True)
+        try:
+            page = await browser.new_page()
+            page.set_default_timeout(5000)
+            await page.goto(f"{base_url}/signup/")
+            skip_link = page.locator(".skip-link")
+            await page.keyboard.press("Tab")
+            await expect(skip_link).to_be_focused()
+            await expect(skip_link).to_be_visible()
+            assert (
+                await skip_link.evaluate(
+                    "(el) => getComputedStyle(el).outlineStyle"
+                )
+                != "none"
+            )
+            await page.keyboard.press("Enter")
+            main = page.locator("#main-content")
+            await expect(main).to_be_focused()
+            assert await main.evaluate(
+                "(el) => getComputedStyle(el).outlineStyle"
+            ) == "none"
+
+            await page.goto(f"{base_url}/signup/")
+            await page.get_by_label("Username").fill("focus-invalid-user")
+            await page.get_by_label("Password", exact=True).fill(
+                "Sensible-care-pass-42!"
+            )
+            await page.get_by_label("Confirm password").fill(
+                "Different-care-pass-42!"
+            )
+            await page.get_by_role("button", name="Create account").click()
+            await expect(page.locator("#id_password2")).to_be_focused()
+
+            await page.goto(f"{base_url}/login/")
+            await page.get_by_label("Username").fill("missing-user")
+            await page.get_by_label("Password").fill("Wrong-pass-42!")
+            await page.get_by_role("button", name="Sign in").click()
+            error_summary = page.locator("#form-non-field-errors")
+            await expect(error_summary).to_be_visible()
+            await expect(error_summary).to_be_focused()
+            assert await page.evaluate("document.activeElement !== document.body")
+            assert (
+                await page.evaluate("document.activeElement.id")
+                == "form-non-field-errors"
+            )
+        finally:
+            await browser.close()
+
+
+async def long_content_does_not_overflow_small_viewports(base_url):
+    long_username = "long-username-" + "x" * 70
+    long_invitee = "long-remove-target-" + "y" * 60
+    long_category = "LongCategory" + "c" * 48
+    long_task = "LongTask" + "t" * 112
+
+    async with async_playwright() as playwright:
+        browser = await playwright.chromium.launch(headless=True)
+        try:
+            page = await browser.new_page()
+            page.set_default_timeout(5000)
+            await page.goto(f"{base_url}/signup/")
+            await page.get_by_label("Username").fill(long_username)
+            await page.get_by_label("Password", exact=True).fill(
+                "Sensible-care-pass-42!"
+            )
+            await page.get_by_label("Confirm password").fill(
+                "Sensible-care-pass-42!"
+            )
+            await page.get_by_role("button", name="Create account").click()
+            await expect(page).to_have_url(f"{base_url}/")
+
+            await page.get_by_role("link", name="Add your first task").click()
+            await page.get_by_label("Task name").fill(long_task)
+            await page.get_by_label("Category", exact=True).fill(long_category)
+            await page.get_by_label("Target interval in days").fill("7")
+            await page.get_by_role("button", name="Save task").click()
+            await expect(page).to_have_url(f"{base_url}/")
+            await page.get_by_role("article", name=long_task).get_by_role(
+                "button", name="Log done today"
+            ).click()
+            await expect(page).to_have_url(f"{base_url}/")
+
+            await page.get_by_role("link", name="Household members").click()
+            await page.get_by_role("button", name="Create invitation link").click()
+            invite_url = await page.locator(".invite-link input").input_value()
+            invitee = await browser.new_page()
+            invitee.set_default_timeout(5000)
+            response = await invitee.goto(invite_url)
+            assert response is not None and response.status == 200
+            await invitee.get_by_label("Username").fill(long_invitee)
+            await invitee.get_by_label("Password", exact=True).fill(
+                "Sensible-care-pass-42!"
+            )
+            await invitee.get_by_label("Confirm password").fill(
+                "Sensible-care-pass-42!"
+            )
+            await invitee.get_by_role("button", name="Create account and join").click()
+            await expect(
+                invitee.get_by_role("heading", name="Tasks", exact=True)
+            ).to_be_visible()
+            await invitee.close()
+
+            await page.goto(f"{base_url}/members/")
+            remove_button = page.get_by_role(
+                "button", name=f"Remove {long_invitee}"
+            )
+            await expect(remove_button).to_be_visible()
+
+            for width in (320, 390, 768):
+                await page.set_viewport_size({"width": width, "height": 900})
+                for path in (
+                    f"{base_url}/members/",
+                    f"{base_url}/calendar/",
+                    f"{base_url}/",
+                ):
+                    await page.goto(path)
+                    await expect(page.locator("#main-content")).to_be_visible()
+                    assert await page.evaluate(
+                        "document.documentElement.scrollWidth <= window.innerWidth"
+                    ), (path, width)
+                    if path.endswith("/members/"):
+                        member_text = page.locator(".member-list li > span").filter(
+                            has_text=long_username
+                        )
+                        await expect(member_text).to_be_visible()
+                        await expect(remove_button).to_be_visible()
+                        for selector in (".member-list", ".member-section"):
+                            container = page.locator(selector).first
+                            assert await container.evaluate(
+                                "(el) => el.scrollWidth <= el.clientWidth + 1"
+                            ), (selector, width)
+                    elif path.endswith("/calendar/"):
+                        agenda = page.locator(".calendar-agenda")
+                        await expect(
+                            agenda.get_by_role("link", name=long_task, exact=True)
+                        ).to_be_visible()
+                        if width <= 420:
+                            first_item = page.locator(
+                                ".calendar-agenda-list > li"
+                            ).first
+                            heading_box = await first_item.locator(
+                                "h3"
+                            ).bounding_box()
+                            entries_box = await first_item.locator(
+                                "ul"
+                            ).bounding_box()
+                            assert (
+                                heading_box is not None
+                                and entries_box is not None
+                                and entries_box["y"]
+                                >= heading_box["y"] + heading_box["height"] - 1
+                            )
+                        for selector in (".calendar-agenda", ".next-dates"):
+                            container = page.locator(selector)
+                            if await container.count():
+                                assert await container.first.evaluate(
+                                    "(el) => el.scrollWidth <= el.clientWidth + 1"
+                                ), (selector, width)
+                    else:
+                        await expect(
+                            page.get_by_role("article", name=long_task)
+                        ).to_be_visible()
+                        await expect(
+                            page.locator(".task-kind").first
+                        ).to_contain_text(long_category)
+        finally:
+            await browser.close()
+
+
+async def service_worker_offline_fallback_never_caches_authenticated_html(
+    base_url,
+):
+    async with async_playwright() as playwright:
+        browser = await playwright.chromium.launch(headless=True)
+        try:
+            page = await browser.new_page()
+            page.set_default_timeout(8000)
+            await page.goto(f"{base_url}/signup/")
+            await page.get_by_label("Username").fill("offline-cache-user")
+            await page.get_by_label("Password", exact=True).fill(
+                "Sensible-care-pass-42!"
+            )
+            await page.get_by_label("Confirm password").fill(
+                "Sensible-care-pass-42!"
+            )
+            await page.get_by_role("button", name="Create account").click()
+            await expect(page).to_have_url(f"{base_url}/")
+
+            await page.wait_for_function(
+                "navigator.serviceWorker && "
+                "navigator.serviceWorker.ready.then(() => true)"
+            )
+            await page.reload()
+            await page.wait_for_function(
+                "Boolean(navigator.serviceWorker.controller)"
+            )
+            await page.wait_for_function(
+                """async () => {
+                    const names = await caches.keys();
+                    for (const name of names) {
+                        const cache = await caches.open(name);
+                        if (await cache.match("/offline/")) {
+                            return true;
+                        }
+                    }
+                    return false;
+                }"""
+            )
+            cached_paths = await page.evaluate(
+                """async () => {
+                    const names = await caches.keys();
+                    const urls = [];
+                    for (const name of names) {
+                        const cache = await caches.open(name);
+                        for (const request of await cache.keys()) {
+                            urls.push(new URL(request.url).pathname);
+                        }
+                    }
+                    return urls;
+                }"""
+            )
+            assert "/offline/" in cached_paths
+            assert "/" not in cached_paths
+            assert "/members/" not in cached_paths
+
+            await page.context.set_offline(True)
+            await page.goto(f"{base_url}/", wait_until="domcontentloaded")
+            await expect(
+                page.get_by_role("heading", name="You are offline")
+            ).to_be_visible()
+            html = await page.content()
+            assert "offline-cache-user" not in html
+            await page.context.set_offline(False)
+        finally:
+            await browser.close()
 
 
 class HomeCycleBrowserTests(StaticLiveServerTestCase):
@@ -1098,4 +1348,19 @@ class HomeCycleBrowserTests(StaticLiveServerTestCase):
     def test_global_calendar_filters_classified_tasks_and_keeps_undated_tasks(self):
         async_to_sync(
             global_calendar_filters_classified_tasks_and_keeps_undated_tasks
+        )(self.live_server_url)
+
+    def test_invalid_login_focuses_error_summary_and_skip_link(self):
+        async_to_sync(invalid_login_focuses_error_summary_and_skip_link)(
+            self.live_server_url
+        )
+
+    def test_long_content_does_not_overflow_small_viewports(self):
+        async_to_sync(long_content_does_not_overflow_small_viewports)(
+            self.live_server_url
+        )
+
+    def test_service_worker_offline_fallback_never_caches_authenticated_html(self):
+        async_to_sync(
+            service_worker_offline_fallback_never_caches_authenticated_html
         )(self.live_server_url)

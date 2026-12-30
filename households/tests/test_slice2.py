@@ -19,6 +19,7 @@ from households.models import (
     Task,
     TaskCategory,
 )
+from households.views import calendar_query, month_from_query
 
 
 class Slice2BaseTestCase(TestCase):
@@ -906,6 +907,156 @@ class CalendarNextDatesTests(Slice2BaseTestCase):
         self.assertContains(
             response,
             f"Jump to {target.strftime('%B %Y')}",
+        )
+
+    def test_calendar_query_pads_small_years(self):
+        month = date(999, 12, 1)
+        self.assertEqual(calendar_query(month), "?month=0999-12")
+        self.assertEqual(month_from_query("0999-12", self.today), month)
+
+        response = self.client.get(reverse("calendar"), {"month": "0999-12"})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context["selected_month"], month)
+        self.assertEqual(response.context["previous_month_url"], "?month=0999-11")
+        self.assertEqual(response.context["next_month_url"], "?month=1000-01")
+
+
+class CrossHouseholdAuthorizationTests(Slice2BaseTestCase):
+    def setUp(self):
+        super().setUp()
+        self.other_user = User.objects.create_user(
+            username="other-household-member",
+            password="Other-pass-42!",
+        )
+        self.other_household = Household.objects.create()
+        self.other_membership = Membership.objects.create(
+            user=self.other_user,
+            household=self.other_household,
+        )
+        self.other_task = Task.objects.create(
+            household=self.other_household,
+            name="Other care",
+            target_interval_days=5,
+        )
+        self.other_archived_task = Task.objects.create(
+            household=self.other_household,
+            name="Other archived care",
+            archived_at=timezone.now(),
+        )
+        self.other_completion = Completion.objects.create(
+            task=self.other_task,
+            completed_on=self.today,
+        )
+        self.client.force_login(self.other_user)
+        self.client.post(
+            reverse(
+                "completion_edit",
+                args=[self.other_task.pk, self.other_completion.pk],
+            ),
+            {"completed_on": (self.today - timedelta(days=1)).isoformat(), "attributed_to": ""},
+        )
+        self.other_completion.refresh_from_db()
+        self.other_revision = CompletionRevision.objects.get(
+            completion=self.other_completion
+        )
+        self.other_invitation = Invitation.objects.create(
+            household=self.other_household,
+            created_by=self.other_user,
+            token_digest=hashlib.sha256(b"other-invite-token").hexdigest(),
+            expires_at=timezone.now() + timedelta(days=7),
+        )
+        self.client.force_login(self.user)
+
+    def test_foreign_task_and_completion_ids_return_404_without_mutation(self):
+        self.assertEqual(
+            self.client.get(
+                reverse("task_detail", args=[self.other_task.pk])
+            ).status_code,
+            404,
+        )
+        self.assertEqual(
+            self.client.get(
+                reverse("task_edit", args=[self.other_task.pk])
+            ).status_code,
+            404,
+        )
+        edit_response = self.client.post(
+            reverse("task_edit", args=[self.other_task.pk]),
+            {"name": "Hijacked task", "target_interval_days": "3"},
+        )
+        self.assertEqual(edit_response.status_code, 404)
+        self.other_task.refresh_from_db()
+        self.assertEqual(self.other_task.name, "Other care")
+        self.assertEqual(self.other_task.target_interval_days, 5)
+
+        archive_response = self.client.post(
+            reverse("task_archive", args=[self.other_task.pk])
+        )
+        self.assertEqual(archive_response.status_code, 404)
+        self.other_task.refresh_from_db()
+        self.assertIsNone(self.other_task.archived_at)
+
+        restore_response = self.client.post(
+            reverse("task_restore", args=[self.other_archived_task.pk])
+        )
+        self.assertEqual(restore_response.status_code, 404)
+        self.other_archived_task.refresh_from_db()
+        self.assertIsNotNone(self.other_archived_task.archived_at)
+
+        original_completion_date = self.other_completion.completed_on
+        revision_count = CompletionRevision.objects.filter(
+            completion=self.other_completion
+        ).count()
+        edit_url = reverse(
+            "completion_edit",
+            args=[self.other_task.pk, self.other_completion.pk],
+        )
+        self.assertEqual(self.client.get(edit_url).status_code, 404)
+        completion_edit_response = self.client.post(
+            edit_url,
+            {
+                "completed_on": (self.today - timedelta(days=2)).isoformat(),
+                "attributed_to": "",
+            },
+        )
+        self.assertEqual(completion_edit_response.status_code, 404)
+        self.other_completion.refresh_from_db()
+        self.assertEqual(self.other_completion.completed_on, original_completion_date)
+        self.assertEqual(
+            CompletionRevision.objects.filter(
+                completion=self.other_completion
+            ).count(),
+            revision_count,
+        )
+
+        undo_response = self.client.post(
+            reverse(
+                "completion_undo",
+                args=[
+                    self.other_task.pk,
+                    self.other_completion.pk,
+                    self.other_revision.pk,
+                ],
+            )
+        )
+        self.assertEqual(undo_response.status_code, 404)
+        self.other_revision.refresh_from_db()
+        self.assertIsNone(self.other_revision.undone_at)
+
+    def test_foreign_invitation_and_membership_ids_return_404_without_mutation(self):
+        revoke_response = self.client.post(
+            reverse("invitation_revoke", args=[self.other_invitation.pk])
+        )
+        self.assertEqual(revoke_response.status_code, 404)
+        self.other_invitation.refresh_from_db()
+        self.assertIsNone(self.other_invitation.revoked_at)
+
+        remove_response = self.client.post(
+            reverse("member_remove", args=[self.other_membership.pk])
+        )
+        self.assertEqual(remove_response.status_code, 404)
+        self.assertTrue(
+            Membership.objects.filter(pk=self.other_membership.pk).exists()
         )
 
 
