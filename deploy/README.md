@@ -53,7 +53,7 @@ The app commands fail closed if the backup key/backup directory/manifest/backup 
 2. **Install release code and runtime venv under `/opt/homecycle`.**
    ```sh
    # Copy the local main checkout (commit recorded in your change ticket) without .git/.venv/sqlite/tests artifacts as appropriate.
-   sudo rsync -a --delete --exclude .git --exclude .venv --exclude '*.sqlite3' --exclude staticfiles --exclude playwright-report ./ /opt/homecycle/
+   sudo rsync -a --delete --exclude .git --exclude .venv --exclude '*.sqlite3' --exclude '*.sqlite3-*' --exclude '.env*' --exclude staticfiles --exclude playwright-report ./ /opt/homecycle/
    sudo python3 -m venv /opt/homecycle/.venv
    sudo /opt/homecycle/.venv/bin/python -m pip install --upgrade pip
    sudo /opt/homecycle/.venv/bin/python -m pip install -r /opt/homecycle/requirements.txt
@@ -66,8 +66,7 @@ The app commands fail closed if the backup key/backup directory/manifest/backup 
    sudo install -o root -g homecycle -m 0640 deploy/config/homecycle.env.example /etc/homecycle/homecycle.env
    # Edit /etc/homecycle/homecycle.env: set unique SECRET_KEY (>=50 chars), ALLOWED_HOSTS,
    # CSRF_TRUSTED_ORIGINS (https://...), DATABASE_PATH, HOUSEHOLD_TIMEZONE, STATIC_ROOT.
-   umask 077
-   openssl rand -hex 32 | sudo tee /etc/homecycle/backup.key >/dev/null
+   sudo bash -c 'umask 077; openssl rand -hex 32 > /etc/homecycle/backup.key'
    sudo chown homecycle:homecycle /etc/homecycle/backup.key
    sudo chmod 0400 /etc/homecycle/backup.key
    ```
@@ -75,9 +74,9 @@ The app commands fail closed if the backup key/backup directory/manifest/backup 
 4. **Collect static files as root and migrate as `homecycle`.**
    ```sh
    sudo bash -c 'set -a; . /etc/homecycle/homecycle.env; set +a; /opt/homecycle/.venv/bin/python /opt/homecycle/manage.py collectstatic --noinput'
-   sudo -u homecycle bash -c 'set -a; . /etc/homecycle/homecycle.env; set +a; /opt/homecycle/.venv/bin/python /opt/homecycle/manage.py migrate --noinput'
+   sudo -u homecycle bash -c 'umask 077; set -a; . /etc/homecycle/homecycle.env; set +a; /opt/homecycle/.venv/bin/python /opt/homecycle/manage.py migrate --noinput'
    ```
-   Do not start the service before migrations complete; the unit intentionally has no ExecStartPre migration step.
+   The `umask 077` keeps the newly created SQLite database mode `0600`. Do not start the service before migrations complete; the unit intentionally has no ExecStartPre migration step.
 5. **Install systemd units and timers.**
    ```sh
    sudo install -o root -g root -m 0644 deploy/systemd/homecycle.service /etc/systemd/system/
@@ -91,6 +90,7 @@ The app commands fail closed if the backup key/backup directory/manifest/backup 
    ```
 6. **Install Nginx template and journald drop-in.**
    ```sh
+   sudo install -d -o root -g root -m 0755 /var/www/acme
    sudo install -o root -g root -m 0644 deploy/nginx/homecycle.conf.example /etc/nginx/sites-available/homecycle.conf
    # Replace homecycle.example.invalid and certificate paths; then enable and test.
    sudo ln -s /etc/nginx/sites-available/homecycle.conf /etc/nginx/sites-enabled/homecycle.conf
@@ -99,7 +99,7 @@ The app commands fail closed if the backup key/backup directory/manifest/backup 
    sudo install -o root -g root -m 0644 deploy/journald/homecycle.conf.example /etc/systemd/journald.conf.d/homecycle.conf
    sudo systemctl restart systemd-journald
    ```
-   Obtain TLS certificates through your approved ACME/DNS process before enabling the 443 server; keep certificate keys root-only. The template disables Nginx access logs (invitation tokens appear in `/invitations/<token>/` paths) and Gunicorn access logs (`--access-logfile /dev/null`). Django logs are filtered to redact invitation tokens; do not enable token-bearing access logs on the reverse proxy.
+   Obtain TLS certificates through your approved ACME/DNS process before enabling the 443 server; keep certificate keys root-only. The template disables Nginx access logs (invitation tokens appear in `/invitations/<token>/` paths) and Gunicorn access logs (`--access-logfile /dev/null`). Django logs are filtered/rendered through redaction that also covers URL-encoded paths and tracebacks; do not enable token-bearing access logs on the reverse proxy. **Nginx `error_log` may still contain request URIs on upstream errors**, so keep it restricted (root-readable), rotated, and out of shared log aggregation. The port-80 redirect uses the canonical `$server_name` and also disables access logging/tokens. Nginx hides duplicate upstream security-header copies so HSTS, nosniff, frame, referrer, and service-worker cache headers are emitted once.
 
 ## Backup, restore, and health drills
 
@@ -109,8 +109,9 @@ Use isolated temp paths for drills unless performing a live operator restore.
 ```sh
 sudo -u homecycle bash -c 'set -a; . /etc/homecycle/homecycle.env; set +a; /opt/homecycle/.venv/bin/python /opt/homecycle/manage.py homecycle_backup --database /var/lib/homecycle/homecycle.sqlite3 --backup-dir /var/backups/homecycle --key-file /etc/homecycle/backup.key'
 ```
-- Uses the SQLite online backup API (never copies the live DB file), verifies `integrity_check` + `foreign_key_check`, records `user_version`, schema SHA-256, and migration count.
-- Encrypts with OpenSSL AES-256-CBC and encrypt-then-MAC HMAC-SHA256 over IV+ciphertext in a versioned envelope; writes `0600` files/manifests and prunes to 14 recent backups within a 28-day ceiling (always keeping at least 1).
+- Uses the SQLite online backup API with chunked pages (never copies the live DB file), read-only source with `timeout=20`/`PRAGMA query_only=ON`, verifies `integrity_check` + `foreign_key_check`, records `user_version`, schema SHA-256, and migration count.
+- Encrypts with OpenSSL AES-256-CBC using `-pbkdf2 -iter 200000 -salt` with key material passed via stdin (never `-K`/`-iv` on argv), a per-backup salt from OpenSSL's `Salted__` header, and a separate Python-derived HMAC-SHA256 key over `HOMECYCLE_BACKUP_ENVELOPE_V2` + salt + ciphertext in a v2 manifest/envelope (v1 rejected); writes `0600` files/manifests and prunes to 14 recent backups within a 28-day ceiling (always keeping at least 1).
+- **SQLite journal mode must remain the default Django `DELETE` mode (WAL disabled)** while `/var/lib/homecycle` is mounted `ReadOnlyPaths` in the backup/health units, because read-only SQLite connections cannot create WAL `-wal`/`-shm` sidecars. If you ever enable WAL, update the unit paths and re-test backups/health first.
 
 **Restore drill (stop the service before any real restore; default refuses existing DB/sidecars without `--force`):**
 ```sh
@@ -118,7 +119,7 @@ sudo systemctl stop homecycle.service
 sudo -u homecycle bash -c 'set -a; . /etc/homecycle/homecycle.env; set +a; /opt/homecycle/.venv/bin/python /opt/homecycle/manage.py homecycle_restore --backup-file /var/backups/homecycle/<file>.backup --manifest /var/backups/homecycle/<file>.manifest.json --key-file /etc/homecycle/backup.key --database /var/lib/homecycle/homecycle.sqlite3 --force'
 sudo systemctl start homecycle.service
 ```
-- Verifies manifest/envelope/hash/HMAC/decryption/plaintext SHA-256/SQLite integrity/foreign keys/schema metadata before touching the target.
+- Verifies manifest/envelope/hash/HMAC/decryption/plaintext SHA-256/SQLite integrity/foreign keys/schema metadata before touching the target, re-checks target/sidecars immediately before the swap, and uses a private temp dir inside the target directory with directory fsync after atomic replacement.
 - Moves existing DB and `-wal`/`-shm`/`-journal` sidecars aside as private `.replaced-<timestamp>` files; writes the restored DB `0600`; rolls back moved files if the final verification fails.
 - For a non-destructive drill, restore to a temp sibling path (for example `/tmp/homecycle-restore-drill/homecycle.sqlite3`) and verify, then remove the temp directory.
 
@@ -126,7 +127,7 @@ sudo systemctl start homecycle.service
 ```sh
 sudo -u homecycle bash -c 'set -a; . /etc/homecycle/homecycle.env; set +a; /opt/homecycle/.venv/bin/python /opt/homecycle/manage.py homecycle_health --database /var/lib/homecycle/homecycle.sqlite3 --backup-dir /var/backups/homecycle'
 ```
-- Read-only (`mode=ro`): `PRAGMA quick_check`/SELECT, backup freshness <=26h, latest manifest/envelope/ciphertext hashes, disk free threshold (default 512 MiB). Optional `--key-file` additionally verifies HMAC; without it freshness/hash checks still run and report `hmac_verified: false`.
+- Read-only (`mode=ro`, `timeout=20`, `PRAGMA query_only=ON`): `PRAGMA quick_check`/SELECT, backup freshness <=26h, latest manifest chosen by parsed `created_at` (symlink manifests/backups rejected), latest envelope/ciphertext/hash verification, disk free threshold (default 512 MiB). Optional `--key-file` additionally verifies HMAC; without it freshness/hash checks still run and report `hmac_verified: false`.
 - Exits `0` ok, `2` degraded (stale/missing backup or low disk), `1` error (DB failure or backup integrity failure); outputs JSON with no secrets.
 
 ## Production smoke checks (after operator cutover only)

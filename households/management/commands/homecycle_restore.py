@@ -15,7 +15,10 @@ class Command(BaseCommand):
         parser.add_argument(
             "--manifest",
             default=None,
-            help="Manifest JSON path (defaults to <backup-file>.manifest.json).",
+            help=(
+                "Manifest JSON path (defaults to the backup filename with its "
+                ".backup suffix replaced by .manifest.json)."
+            ),
         )
         parser.add_argument("--key-file", required=True)
         parser.add_argument(

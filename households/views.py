@@ -604,7 +604,16 @@ def calendar_context(request, household, selected_month, today):
     next_dates = next_suggested_dates(filtered_tasks, today)
     jump_month = None
     jump_url = None
-    future_dates = [entry["date"] for entry in next_dates if entry["date"] > last_day]
+    future_dates = sorted(
+        {
+            task.suggested_date
+            for task in filtered_tasks
+            if task.archived_at is None
+            and task.suggested_date is not None
+            and task.suggested_date >= today
+            and task.suggested_date > last_day
+        }
+    )
     if not days and future_dates:
         jump_month = future_dates[0].replace(day=1)
         jump_url = calendar_query(jump_month, **active_filters)
@@ -629,6 +638,7 @@ def calendar_context(request, household, selected_month, today):
         "jump_url": jump_url,
         "agenda_title": "Activity",
         "next_dates": next_dates,
+        "today": today,
         "undated_tasks": undated_tasks,
         "undated_empty_note": undated_empty_note,
         "category_links": category_links,

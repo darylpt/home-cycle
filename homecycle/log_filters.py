@@ -1,14 +1,19 @@
 import logging
 import re
 
-INVITATION_PATH_PATTERN = re.compile(r"(/invitations/)([^/\s?#]+)")
+INVITATION_PATH_PATTERN = re.compile(r"(/invitations/)([^/\s?#&\"']+)")
+ENCODED_INVITATION_PATH_PATTERN = re.compile(
+    r"(%2finvitations%2f)([^%/\s?#&\"']+)(?=%2f|[?#\s&\"']|$)",
+    re.IGNORECASE,
+)
 REDACTED = "<redacted>"
 
 
 def redact_invitation_tokens(value):
     if not isinstance(value, str):
         return value
-    return INVITATION_PATH_PATTERN.sub(rf"\1{REDACTED}", value)
+    value = INVITATION_PATH_PATTERN.sub(rf"\1{REDACTED}", value)
+    return ENCODED_INVITATION_PATH_PATTERN.sub(rf"\1{REDACTED}", value)
 
 
 class RedactInvitationTokensFilter(logging.Filter):
@@ -24,3 +29,10 @@ class RedactInvitationTokensFilter(logging.Filter):
                 for key, value in record.args.items()
             }
         return True
+
+
+class RedactingFormatter(logging.Formatter):
+    """Redact invitation tokens from the fully rendered log output."""
+
+    def format(self, record):
+        return redact_invitation_tokens(super().format(record))

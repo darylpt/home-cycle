@@ -7,17 +7,20 @@ import sqlite3
 import stat
 import subprocess
 import tempfile
-import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import quote
 
 BACKUP_FORMAT = "homecycle-backup"
-BACKUP_VERSION = 1
-ENVELOPE_MAGIC = b"HOMECYCLE_BACKUP_ENVELOPE_V1\n"
+BACKUP_VERSION = 2
+ENVELOPE_MAGIC = b"HOMECYCLE_BACKUP_ENVELOPE_V2\n"
+OPENSSL_SALTED_MAGIC = b"Salted__"
+SALT_SIZE = 8
 ENVELOPE_CIPHER = "aes-256-cbc"
 ENVELOPE_MAC = "hmac-sha256"
-IV_SIZE = 16
+ENVELOPE_KDF = "openssl-pbkdf2"
+PBKDF2_ITERATIONS = 200000
+ENVELOPE_DIGEST = "sha256"
 MAC_SIZE = 32
 KEY_MIN_BYTES = 32
 DEFAULT_RETENTION_COUNT = 14
@@ -28,6 +31,8 @@ EXIT_OK = 0
 EXIT_ERROR = 1
 EXIT_DEGRADED = 2
 CHUNK_SIZE = 1024 * 1024
+SQLITE_TIMEOUT = 20
+SQLITE_BACKUP_PAGES = 256
 
 
 class BackupError(Exception):
@@ -71,6 +76,20 @@ def sha256_file(path):
             digest.update(chunk)
             size += len(chunk)
     return digest.hexdigest(), size
+
+
+def _fsync_directory(path):
+    flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+    try:
+        descriptor = os.open(path, flags)
+    except OSError as exc:
+        raise BackupError(f"Cannot open directory for fsync: {exc}") from exc
+    try:
+        os.fsync(descriptor)
+    except OSError as exc:
+        raise BackupError(f"Cannot fsync directory: {exc}") from exc
+    finally:
+        os.close(descriptor)
 
 
 def _require_private_regular_file(path, label):
@@ -123,15 +142,14 @@ def load_key_material(key_file):
         material = path.read_bytes().strip()
     except OSError as exc:
         raise BackupError(f"Cannot read backup key file: {exc}") from exc
+    if b"\n" in material or b"\r" in material:
+        raise BackupError("Backup key file must contain a single-line secret.")
     if len(material) < KEY_MIN_BYTES:
         raise BackupError(
             f"Backup key file must contain at least {KEY_MIN_BYTES} bytes of secret material."
         )
-    encryption_key = hashlib.sha256(
-        b"homecycle-backup-encryption-v1:" + material
-    ).digest()
-    mac_key = hashlib.sha256(b"homecycle-backup-mac-v1:" + material).digest()
-    return encryption_key, mac_key
+    mac_key = hashlib.sha256(b"homecycle-backup-mac-v2:" + material).digest()
+    return material, mac_key
 
 
 def _openssl_binary():
@@ -141,10 +159,11 @@ def _openssl_binary():
     return binary
 
 
-def _run_openssl(args):
+def _run_openssl(args, *, input_bytes=None):
     try:
         result = subprocess.run(
             [_openssl_binary(), *args],
+            input=input_bytes,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             check=False,
@@ -156,9 +175,77 @@ def _run_openssl(args):
         raise BackupError(f"openssl failed with exit code {result.returncode}: {message}")
 
 
+def _openssl_encrypt(plain_path, cipher_path, key_material):
+    _run_openssl(
+        [
+            "enc",
+            "-aes-256-cbc",
+            "-pbkdf2",
+            "-iter",
+            str(PBKDF2_ITERATIONS),
+            "-salt",
+            "-md",
+            ENVELOPE_DIGEST,
+            "-pass",
+            "stdin",
+            "-in",
+            str(plain_path),
+            "-out",
+            str(cipher_path),
+        ],
+        input_bytes=key_material + b"\n",
+    )
+
+
+def _openssl_decrypt(salted_path, plain_path, key_material):
+    _run_openssl(
+        [
+            "enc",
+            "-d",
+            "-aes-256-cbc",
+            "-pbkdf2",
+            "-iter",
+            str(PBKDF2_ITERATIONS),
+            "-md",
+            ENVELOPE_DIGEST,
+            "-pass",
+            "stdin",
+            "-in",
+            str(salted_path),
+            "-out",
+            str(plain_path),
+        ],
+        input_bytes=key_material + b"\n",
+    )
+
+
+def _parse_openssl_salted_header(cipher_path):
+    try:
+        with Path(cipher_path).open("rb") as handle:
+            header = handle.read(len(OPENSSL_SALTED_MAGIC) + SALT_SIZE)
+    except OSError as exc:
+        raise BackupError(f"Cannot read OpenSSL output: {exc}") from exc
+    if (
+        len(header) != len(OPENSSL_SALTED_MAGIC) + SALT_SIZE
+        or header[: len(OPENSSL_SALTED_MAGIC)] != OPENSSL_SALTED_MAGIC
+    ):
+        raise BackupError("OpenSSL output is missing the expected Salted__ header.")
+    return header[len(OPENSSL_SALTED_MAGIC) :]
+
+
 def _sqlite_uri(path, mode="ro"):
     resolved = Path(path).resolve()
     return f"file:{quote(str(resolved), safe='/')}?mode={mode}"
+
+
+def _sqlite_readonly_connection(path):
+    connection = sqlite3.connect(
+        _sqlite_uri(path, "ro"),
+        uri=True,
+        timeout=SQLITE_TIMEOUT,
+    )
+    connection.execute("PRAGMA query_only = ON")
+    return connection
 
 
 def create_sqlite_snapshot(source_path, destination_path):
@@ -174,11 +261,14 @@ def create_sqlite_snapshot(source_path, destination_path):
         )
         os.close(descriptor)
         os.chmod(destination_path, 0o600)
-        source = sqlite3.connect(_sqlite_uri(source_path, "ro"), uri=True)
+        source = _sqlite_readonly_connection(source_path)
         try:
-            destination = sqlite3.connect(str(destination_path))
+            destination = sqlite3.connect(
+                str(destination_path),
+                timeout=SQLITE_TIMEOUT,
+            )
             try:
-                source.backup(destination)
+                source.backup(destination, pages=SQLITE_BACKUP_PAGES)
             finally:
                 destination.close()
         finally:
@@ -195,9 +285,8 @@ def inspect_sqlite_database(path, *, integrity_check=True, foreign_key_check=Tru
     if path.is_symlink() or not path.is_file():
         raise BackupError(f"SQLite database not found: {path}")
     try:
-        connection = sqlite3.connect(_sqlite_uri(path, "ro"), uri=True)
+        connection = _sqlite_readonly_connection(path)
         try:
-            connection.execute("PRAGMA query_only = ON")
             if integrity_check:
                 rows = connection.execute("PRAGMA integrity_check").fetchall()
                 if rows != [("ok",)]:
@@ -255,7 +344,7 @@ def quick_check_sqlite_database(path):
     if path.is_symlink() or not path.is_file():
         raise BackupError(f"Database file not found: {path}")
     try:
-        connection = sqlite3.connect(_sqlite_uri(path, "ro"), uri=True)
+        connection = _sqlite_readonly_connection(path)
         try:
             rows = connection.execute("PRAGMA quick_check").fetchall()
             if rows != [("ok",)]:
@@ -277,6 +366,10 @@ def _is_hex(value, length):
     return True
 
 
+def _is_non_bool_int(value):
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
 def load_manifest(manifest_path):
     path = _require_private_regular_file(manifest_path, "Backup manifest")
     try:
@@ -296,8 +389,9 @@ def load_manifest(manifest_path):
         "envelope_sha256",
         "ciphertext_size",
         "ciphertext_sha256",
-        "iv_hex",
+        "salt_hex",
         "hmac_sha256",
+        "envelope",
         "sqlite",
     )
     for key in required:
@@ -308,33 +402,39 @@ def load_manifest(manifest_path):
     if (
         not isinstance(backup_file, str)
         or not backup_file
+        or backup_file in {".", ".."}
+        or backup_file == ".backup"
+        or "/" in backup_file
+        or "\\" in backup_file
+        or "\x00" in backup_file
+        or backup_file != backup_file.strip()
+        or not backup_file.endswith(".backup")
         or Path(backup_file).name != backup_file
     ):
-        raise BackupError("Backup manifest backup_file must be a plain filename.")
+        raise BackupError(
+            "Backup manifest backup_file must be a plain .backup filename without path separators."
+        )
     for field in ("envelope_sha256", "plaintext_sha256", "ciphertext_sha256"):
         if not _is_hex(raw[field], 64):
             raise BackupError(f"Backup manifest field {field} is invalid.")
-    if not _is_hex(raw["iv_hex"], IV_SIZE * 2):
-        raise BackupError("Backup manifest IV is invalid.")
+    if not _is_hex(raw["salt_hex"], SALT_SIZE * 2):
+        raise BackupError("Backup manifest salt is invalid.")
     if not _is_hex(raw["hmac_sha256"], MAC_SIZE * 2):
         raise BackupError("Backup manifest HMAC is invalid.")
     for field in ("plaintext_size", "envelope_size", "ciphertext_size"):
-        if (
-            not isinstance(raw[field], int)
-            or isinstance(raw[field], bool)
-            or raw[field] < 0
-        ):
+        if not _is_non_bool_int(raw[field]) or raw[field] < 0:
             raise BackupError(f"Backup manifest field {field} is invalid.")
     if not isinstance(raw["sqlite"], dict):
         raise BackupError("Backup manifest sqlite metadata is invalid.")
     sqlite_meta = raw["sqlite"]
-    if not isinstance(sqlite_meta.get("user_version"), int):
+    if not _is_non_bool_int(sqlite_meta.get("user_version")):
         raise BackupError("Backup manifest sqlite user_version is invalid.")
     if not _is_hex(sqlite_meta.get("schema_sha256"), 64):
         raise BackupError("Backup manifest sqlite schema hash is invalid.")
-    if not isinstance(sqlite_meta.get("migration_count"), int) or sqlite_meta.get(
-        "migration_count"
-    ) < 0:
+    if (
+        not _is_non_bool_int(sqlite_meta.get("migration_count"))
+        or sqlite_meta["migration_count"] < 0
+    ):
         raise BackupError("Backup manifest sqlite migration_count is invalid.")
     if "latest_migration" in sqlite_meta and not (
         sqlite_meta["latest_migration"] is None
@@ -349,6 +449,9 @@ def load_manifest(manifest_path):
         or envelope.get("cipher") != ENVELOPE_CIPHER
         or envelope.get("mac") != ENVELOPE_MAC
         or envelope.get("version") != BACKUP_VERSION
+        or envelope.get("kdf") != ENVELOPE_KDF
+        or envelope.get("pbkdf2_iterations") != PBKDF2_ITERATIONS
+        or envelope.get("digest") != ENVELOPE_DIGEST
     ):
         raise BackupError("Backup manifest envelope algorithm/version is unsupported.")
     return raw
@@ -361,55 +464,60 @@ def verify_envelope(manifest, backup_path, *, mac_key=None):
             "Selected backup file does not match manifest backup_file."
         )
     backup_path = _require_private_regular_file(backup_path, "Backup file")
-    actual_envelope_hash, actual_envelope_size = sha256_file(backup_path)
+    try:
+        actual_envelope_size = backup_path.lstat().st_size
+    except OSError as exc:
+        raise BackupError(f"Cannot inspect backup file: {exc}") from exc
     if actual_envelope_size != manifest["envelope_size"]:
         raise BackupError("Backup envelope size does not match manifest.")
-    if actual_envelope_hash != manifest["envelope_sha256"]:
-        raise BackupError("Backup envelope SHA-256 does not match manifest.")
     expected_cipher_size = manifest["ciphertext_size"]
     if (
         manifest["envelope_size"]
-        != len(ENVELOPE_MAGIC) + IV_SIZE + expected_cipher_size + MAC_SIZE
+        != len(ENVELOPE_MAGIC) + SALT_SIZE + expected_cipher_size + MAC_SIZE
     ):
         raise BackupError("Backup manifest envelope sizes are inconsistent.")
 
     envelope_hash = hashlib.sha256()
     cipher_hash = hashlib.sha256()
     mac = hmac.new(mac_key, digestmod=hashlib.sha256) if mac_key is not None else None
-    with backup_path.open("rb") as handle:
-        magic = handle.read(len(ENVELOPE_MAGIC))
-        if magic != ENVELOPE_MAGIC:
-            raise BackupError("Backup envelope magic/version is invalid.")
-        iv = handle.read(IV_SIZE)
-        if len(iv) != IV_SIZE:
-            raise BackupError("Backup envelope is truncated.")
-        envelope_hash.update(magic)
-        envelope_hash.update(iv)
-        if mac is not None:
-            mac.update(iv)
-        remaining = expected_cipher_size
-        cipher_size = 0
-        while remaining > 0:
-            chunk = handle.read(min(CHUNK_SIZE, remaining))
-            if not chunk:
+    try:
+        with backup_path.open("rb") as handle:
+            magic = handle.read(len(ENVELOPE_MAGIC))
+            if magic != ENVELOPE_MAGIC:
+                raise BackupError("Backup envelope magic/version is invalid.")
+            salt = handle.read(SALT_SIZE)
+            if len(salt) != SALT_SIZE:
                 raise BackupError("Backup envelope is truncated.")
-            cipher_size += len(chunk)
-            cipher_hash.update(chunk)
-            envelope_hash.update(chunk)
+            envelope_hash.update(magic)
+            envelope_hash.update(salt)
             if mac is not None:
-                mac.update(chunk)
-            remaining -= len(chunk)
-        stored_mac = handle.read(MAC_SIZE)
-        if len(stored_mac) != MAC_SIZE:
-            raise BackupError("Backup envelope MAC is truncated.")
-        if handle.read(1):
-            raise BackupError("Backup envelope has unexpected trailing bytes.")
-        envelope_hash.update(stored_mac)
+                mac.update(magic)
+                mac.update(salt)
+            remaining = expected_cipher_size
+            cipher_size = 0
+            while remaining > 0:
+                chunk = handle.read(min(CHUNK_SIZE, remaining))
+                if not chunk:
+                    raise BackupError("Backup envelope is truncated.")
+                cipher_size += len(chunk)
+                cipher_hash.update(chunk)
+                envelope_hash.update(chunk)
+                if mac is not None:
+                    mac.update(chunk)
+                remaining -= len(chunk)
+            stored_mac = handle.read(MAC_SIZE)
+            if len(stored_mac) != MAC_SIZE:
+                raise BackupError("Backup envelope MAC is truncated.")
+            if handle.read(1):
+                raise BackupError("Backup envelope has unexpected trailing bytes.")
+            envelope_hash.update(stored_mac)
+    except OSError as exc:
+        raise BackupError(f"Cannot read backup file: {exc}") from exc
 
     if cipher_size != expected_cipher_size:
         raise BackupError("Backup ciphertext size does not match manifest.")
-    if iv.hex() != manifest["iv_hex"]:
-        raise BackupError("Backup IV does not match manifest.")
+    if salt.hex() != manifest["salt_hex"]:
+        raise BackupError("Backup salt does not match manifest.")
     if stored_mac.hex() != manifest["hmac_sha256"]:
         raise BackupError("Backup HMAC does not match manifest.")
     if cipher_hash.hexdigest() != manifest["ciphertext_sha256"]:
@@ -418,15 +526,19 @@ def verify_envelope(manifest, backup_path, *, mac_key=None):
         raise BackupError("Backup envelope SHA-256 does not match manifest.")
     if mac is not None:
         if not hmac.compare_digest(mac.digest(), stored_mac):
-            raise BackupError("Backup HMAC verification failed (wrong key or tampered file).")
-    return {"iv": iv, "stored_mac": stored_mac}
+            raise BackupError(
+                "Backup HMAC verification failed (wrong key or tampered file)."
+            )
+    return {"salt": salt, "stored_mac": stored_mac}
 
 
-def extract_envelope_ciphertext(backup_path, destination_path, manifest):
+def extract_openssl_payload(backup_path, destination_path, salt, manifest):
     with Path(backup_path).open("rb") as source, Path(destination_path).open(
         "wb"
     ) as destination:
-        source.seek(len(ENVELOPE_MAGIC) + IV_SIZE)
+        source.seek(len(ENVELOPE_MAGIC) + SALT_SIZE)
+        destination.write(OPENSSL_SALTED_MAGIC)
+        destination.write(salt)
         remaining = manifest["ciphertext_size"]
         while remaining > 0:
             chunk = source.read(min(CHUNK_SIZE, remaining))
@@ -455,6 +567,7 @@ def _write_private_json(path, payload):
         os.chmod(temp_path, 0o600)
         os.replace(temp_path, path)
         temp_path = None
+        _fsync_directory(path.parent)
     finally:
         if temp_path is not None and temp_path.exists():
             temp_path.unlink()
@@ -489,13 +602,27 @@ def prune_backups(
             created_at = parse_utc(manifest["created_at"])
         except BackupError:
             continue
-        backup_path = backup_dir / manifest["backup_file"]
-        if not backup_path.is_file():
+        backup_file_name = manifest["backup_file"]
+        backup_path = backup_dir / backup_file_name
+        try:
+            info = backup_path.lstat()
+        except FileNotFoundError:
             continue
+        except OSError as exc:
+            raise BackupError(f"Cannot inspect backup file: {exc}") from exc
+        if stat.S_ISLNK(info.st_mode):
+            raise BackupError(
+                f"Backup file must not be a symlink: {backup_file_name}"
+            )
+        if not stat.S_ISREG(info.st_mode):
+            raise BackupError(
+                f"Backup file must be a regular file: {backup_file_name}"
+            )
         entries.append(
             {
                 "manifest_path": manifest_path,
                 "backup_path": backup_path,
+                "backup_file": backup_file_name,
                 "created_at": created_at,
                 "name": manifest_path.name,
             }
@@ -511,12 +638,16 @@ def prune_backups(
             keep_names.add(entry["name"])
     if entries and not keep_names:
         keep_names.add(entries[0]["name"])
+    kept_backup_files = {
+        entry["backup_file"] for entry in entries if entry["name"] in keep_names
+    }
     removed = []
     for entry in entries:
         if entry["name"] in keep_names:
             continue
-        entry["backup_path"].unlink(missing_ok=True)
         entry["manifest_path"].unlink(missing_ok=True)
+        if entry["backup_file"] not in kept_backup_files:
+            entry["backup_path"].unlink(missing_ok=True)
         removed.append(entry["name"])
     return {"kept": sorted(keep_names), "removed": sorted(removed)}
 
@@ -542,7 +673,7 @@ def create_backup(
         "Backup directory",
         create=True,
     )
-    encryption_key, mac_key = load_key_material(key_file)
+    key_material, mac_key = load_key_material(key_file)
     now = now or utc_now()
     if now.tzinfo is None:
         raise BackupError("Backup timestamp must be timezone-aware.")
@@ -556,7 +687,7 @@ def create_backup(
     committed = False
     try:
         plain_path = temp_root / "snapshot.sqlite3"
-        cipher_path = temp_root / "snapshot.ciphertext"
+        cipher_path = temp_root / "snapshot.openssl"
         create_sqlite_snapshot(database_path, plain_path)
         sqlite_meta = inspect_sqlite_database(
             plain_path,
@@ -564,27 +695,15 @@ def create_backup(
             foreign_key_check=True,
         )
         plaintext_sha256, plaintext_size = sha256_file(plain_path)
-        iv = os.urandom(IV_SIZE)
-        _run_openssl(
-            [
-                "enc",
-                "-aes-256-cbc",
-                "-K",
-                encryption_key.hex(),
-                "-iv",
-                iv.hex(),
-                "-in",
-                str(plain_path),
-                "-out",
-                str(cipher_path),
-            ]
-        )
+        _openssl_encrypt(plain_path, cipher_path, key_material)
         os.chmod(cipher_path, 0o600)
+        salt = _parse_openssl_salted_header(cipher_path)
 
         timestamp = now.astimezone(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
         base = _next_available_base(backup_dir, f"homecycle-{timestamp}")
         final_backup = backup_dir / f"{base}.backup"
         final_manifest = backup_dir / f"{base}.manifest.json"
+        temp_envelope = None
         try:
             descriptor, temp_envelope_name = tempfile.mkstemp(
                 prefix=f".{final_backup.name}.",
@@ -602,12 +721,14 @@ def create_backup(
             with temp_envelope.open("wb") as output:
                 output.write(ENVELOPE_MAGIC)
                 envelope_hash.update(ENVELOPE_MAGIC)
+                mac.update(ENVELOPE_MAGIC)
                 envelope_size += len(ENVELOPE_MAGIC)
-                output.write(iv)
-                envelope_hash.update(iv)
-                mac.update(iv)
-                envelope_size += len(iv)
+                output.write(salt)
+                envelope_hash.update(salt)
+                mac.update(salt)
+                envelope_size += len(salt)
                 with cipher_path.open("rb") as ciphertext:
+                    ciphertext.seek(len(OPENSSL_SALTED_MAGIC) + SALT_SIZE)
                     while True:
                         chunk = ciphertext.read(CHUNK_SIZE)
                         if not chunk:
@@ -626,8 +747,10 @@ def create_backup(
                 os.fsync(output.fileno())
             os.chmod(temp_envelope, 0o600)
             os.replace(temp_envelope, final_backup)
+            temp_envelope = None
+            _fsync_directory(backup_dir)
         finally:
-            if "temp_envelope" in locals() and temp_envelope.exists():
+            if temp_envelope is not None and temp_envelope.exists():
                 temp_envelope.unlink(missing_ok=True)
 
         manifest = {
@@ -642,12 +765,15 @@ def create_backup(
             "envelope_sha256": envelope_hash.hexdigest(),
             "ciphertext_size": ciphertext_size,
             "ciphertext_sha256": ciphertext_hash.hexdigest(),
-            "iv_hex": iv.hex(),
+            "salt_hex": salt.hex(),
             "hmac_sha256": mac_digest.hex(),
             "envelope": {
                 "magic": ENVELOPE_MAGIC.decode("ascii").strip(),
                 "version": BACKUP_VERSION,
                 "cipher": ENVELOPE_CIPHER,
+                "kdf": ENVELOPE_KDF,
+                "pbkdf2_iterations": PBKDF2_ITERATIONS,
+                "digest": ENVELOPE_DIGEST,
                 "mac": ENVELOPE_MAC,
             },
             "sqlite": sqlite_meta,
@@ -688,9 +814,9 @@ def _verify_restored_metadata(actual, expected):
             raise BackupError(
                 f"Restored SQLite {key} does not match the backup manifest."
             )
-    if "latest_migration" in expected and actual.get("latest_migration") != expected.get(
+    if "latest_migration" in expected and actual.get(
         "latest_migration"
-    ):
+    ) != expected.get("latest_migration"):
         raise BackupError(
             "Restored SQLite latest_migration does not match the backup manifest."
         )
@@ -703,6 +829,23 @@ def _unique_side_path(path, timestamp):
         candidate = path.with_name(f"{path.name}.replaced-{timestamp}-{counter}")
         counter += 1
     return candidate
+
+
+def _collect_existing_target_paths(target):
+    sidecars = [
+        Path(f"{target}-wal"),
+        Path(f"{target}-shm"),
+        Path(f"{target}-journal"),
+    ]
+    existing = []
+    for path in [target, *sidecars]:
+        if path.exists() or path.is_symlink():
+            if path.is_symlink():
+                raise BackupError(f"Refusing to replace symlink path: {path}")
+            if not path.is_file():
+                raise BackupError(f"Refusing to replace non-regular path: {path}")
+            existing.append(path)
+    return existing
 
 
 def restore_backup(
@@ -721,55 +864,33 @@ def restore_backup(
         raise BackupError(
             "Selected backup file does not match manifest backup_file."
         )
-    encryption_key, mac_key = load_key_material(key_file)
+    key_material, mac_key = load_key_material(key_file)
     verified = verify_envelope(manifest, backup_path, mac_key=mac_key)
-    iv = verified["iv"]
+    salt = verified["salt"]
 
     if target.parent.is_symlink() or not target.parent.is_dir():
         raise BackupError(f"Target database directory does not exist: {target.parent}")
-    sidecars = [
-        Path(f"{target}-wal"),
-        Path(f"{target}-shm"),
-        Path(f"{target}-journal"),
-    ]
-    existing_paths = [target, *sidecars]
-    existing = []
-    for path in existing_paths:
-        if path.exists() or path.is_symlink():
-            if path.is_symlink():
-                raise BackupError(f"Refusing to replace symlink path: {path}")
-            if not path.is_file():
-                raise BackupError(f"Refusing to replace non-regular path: {path}")
-            existing.append(path)
+    existing = _collect_existing_target_paths(target)
     if existing and not force:
         raise BackupError(
             "Target database or sidecar files exist; stop the service and pass --force to replace them."
         )
 
-    temp_root = Path(tempfile.mkdtemp(prefix=".homecycle-restore-"))
+    temp_root = Path(
+        tempfile.mkdtemp(
+            prefix=f".{target.name}.restore-",
+            dir=target.parent,
+        )
+    )
     os.chmod(temp_root, 0o700)
     temp_target = None
     moved = []
     target_placed = False
     try:
-        cipher_path = temp_root / "snapshot.ciphertext"
+        salted_path = temp_root / "snapshot.openssl"
         plain_path = temp_root / "snapshot.sqlite3"
-        extract_envelope_ciphertext(backup_path, cipher_path, manifest)
-        _run_openssl(
-            [
-                "enc",
-                "-d",
-                "-aes-256-cbc",
-                "-K",
-                encryption_key.hex(),
-                "-iv",
-                iv.hex(),
-                "-in",
-                str(cipher_path),
-                "-out",
-                str(plain_path),
-            ]
-        )
+        extract_openssl_payload(backup_path, salted_path, salt, manifest)
+        _openssl_decrypt(salted_path, plain_path, key_material)
         os.chmod(plain_path, 0o600)
         plaintext_sha256, plaintext_size = sha256_file(plain_path)
         if (
@@ -785,7 +906,7 @@ def restore_backup(
         _verify_restored_metadata(sqlite_meta, manifest["sqlite"])
 
         descriptor, temp_name = tempfile.mkstemp(
-            prefix=f".{target.name}.restore-",
+            prefix=f".{target.name}.restore-file-",
             dir=target.parent,
         )
         os.chmod(temp_name, 0o600)
@@ -798,23 +919,29 @@ def restore_backup(
             os.fsync(output.fileno())
         os.chmod(temp_target, 0o600)
 
+        existing = _collect_existing_target_paths(target)
+        if existing and not force:
+            raise BackupError(
+                "Target database or sidecar files appeared before restore; stop the service and pass --force to replace them."
+            )
+
         timestamp = utc_now().strftime("%Y%m%dT%H%M%S%fZ")
         for path in existing:
             destination = _unique_side_path(path, timestamp)
             os.replace(path, destination)
-            os.chmod(destination, 0o600)
             moved.append((destination, path))
+            os.chmod(destination, 0o600)
         os.replace(temp_target, target)
         temp_target = None
         target_placed = True
         os.chmod(target, 0o600)
+        _fsync_directory(target.parent)
         restored_meta = inspect_sqlite_database(
             target,
             integrity_check=True,
             foreign_key_check=True,
         )
         _verify_restored_metadata(restored_meta, manifest["sqlite"])
-        committed = True
         return {
             "status": "restored",
             "database": str(target),
@@ -841,6 +968,33 @@ def restore_backup(
             temp_target.unlink(missing_ok=True)
         if temp_root.exists():
             shutil.rmtree(temp_root, ignore_errors=True)
+
+
+def _list_manifest_paths(backup_dir):
+    manifests = []
+    try:
+        with os.scandir(backup_dir) as entries:
+            for entry in entries:
+                if not entry.name.endswith(".manifest.json"):
+                    continue
+                try:
+                    info = entry.stat(follow_symlinks=False)
+                except OSError as exc:
+                    raise BackupError(
+                        f"Cannot inspect backup manifest {entry.name}: {exc}"
+                    ) from exc
+                if stat.S_ISLNK(info.st_mode):
+                    raise BackupError(
+                        f"Backup manifest must not be a symlink: {entry.name}"
+                    )
+                if not stat.S_ISREG(info.st_mode):
+                    raise BackupError(
+                        f"Backup manifest must be a regular file: {entry.name}"
+                    )
+                manifests.append(Path(backup_dir) / entry.name)
+    except OSError as exc:
+        raise BackupError(f"Cannot inspect backup directory: {exc}") from exc
+    return manifests
 
 
 def check_health(
@@ -873,7 +1027,7 @@ def check_health(
     try:
         quick_check_sqlite_database(database_path)
         report["database"].update({"ok": True, "quick_check": "ok"})
-    except BackupError as exc:
+    except (BackupError, OSError) as exc:
         message = f"database: {exc}"
         errors.append(message)
         report["database"].update({"ok": False, "error": str(exc)})
@@ -887,7 +1041,7 @@ def check_health(
             backup_path,
             "Backup directory",
         )
-        manifests = sorted(backup_dir_path.glob("*.manifest.json"))
+        manifests = _list_manifest_paths(backup_dir_path)
         if not manifests:
             message = "backup: no backup manifests found"
             degradations.append(message)
@@ -895,12 +1049,13 @@ def check_health(
                 {"ok": False, "fresh": False, "path": str(backup_path)}
             )
         else:
-            latest_manifest = max(
-                manifests,
-                key=lambda path: (path.stat().st_mtime_ns, path.name),
-            )
-            manifest = load_manifest(latest_manifest)
-            created_at = parse_utc(manifest["created_at"])
+            loaded = []
+            for manifest_path in manifests:
+                manifest = load_manifest(manifest_path)
+                created_at = parse_utc(manifest["created_at"])
+                loaded.append((created_at, manifest_path.name, manifest_path, manifest))
+            loaded.sort(key=lambda item: (item[0], item[1]), reverse=True)
+            created_at, latest_manifest_name, latest_manifest, manifest = loaded[0]
             backup_file = backup_dir_path / manifest["backup_file"]
             verify_envelope(manifest, backup_file, mac_key=mac_key)
             age_seconds = (now - created_at).total_seconds()
@@ -917,7 +1072,7 @@ def check_health(
                     "ok": fresh,
                     "fresh": fresh,
                     "path": str(backup_path),
-                    "latest_manifest": latest_manifest.name,
+                    "latest_manifest": latest_manifest_name,
                     "latest_backup": backup_file.name,
                     "created_at": manifest["created_at"],
                     "age_seconds": int(age_seconds),
@@ -925,7 +1080,7 @@ def check_health(
                     "hmac_verified": mac_key is not None,
                 }
             )
-    except BackupError as exc:
+    except (BackupError, OSError) as exc:
         message = f"backup: {exc}"
         errors.append(message)
         report["backup"].update(

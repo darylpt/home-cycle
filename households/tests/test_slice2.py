@@ -5,6 +5,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 from django.contrib.auth.models import User
+from django.template.defaultfilters import date as format_date
 from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
@@ -791,6 +792,93 @@ class CalendarNextDatesTests(Slice2BaseTestCase):
         self.assertFalse(far_response.context["days"])
         self.assertIsNone(far_response.context["jump_url"])
         self.assertNotContains(far_response, 'class="calendar-jump"')
+
+    def test_next_dates_groups_same_date_and_handles_today_boundary(self):
+        alpha = self.create_dated_task("Alpha", 5)
+        beta = self.create_dated_task("beta", 5)
+        today_task = self.create_dated_task(
+            "Today care",
+            5,
+            completed_on=self.today - timedelta(days=5),
+        )
+        self.create_dated_task(
+            "Yesterday care",
+            5,
+            completed_on=self.today - timedelta(days=6),
+        )
+
+        response = self.client.get(reverse("calendar"))
+        next_dates = response.context["next_dates"]
+        self.assertEqual(
+            [entry["date"] for entry in next_dates],
+            [self.today, self.today + timedelta(days=5)],
+        )
+        self.assertEqual(
+            [entry["task"].pk for entry in next_dates[0]["entries"]],
+            [today_task.pk],
+        )
+        self.assertEqual(
+            [entry["task"].pk for entry in next_dates[1]["entries"]],
+            [alpha.pk, beta.pk],
+        )
+        self.assertEqual(
+            [entry["task"].name for entry in next_dates[1]["entries"]],
+            ["Alpha", "beta"],
+        )
+
+    def test_next_dates_heading_includes_year_only_for_other_year(self):
+        self.create_dated_task(
+            "Same year care",
+            1,
+            completed_on=self.today - timedelta(days=1),
+        )
+        next_year_date = date(self.today.year + 1, 1, 15)
+        self.create_dated_task(
+            "Next year care",
+            (next_year_date - self.today).days,
+        )
+
+        response = self.client.get(reverse("calendar"))
+        html = response.content.decode()
+        self.assertEqual(response.context["today"], self.today)
+        self.assertIn(
+            f'<time datetime="{self.today.isoformat()}">'
+            f'{format_date(self.today, "D, M j")}</time>',
+            html,
+        )
+        self.assertIn(
+            f'<time datetime="{next_year_date.isoformat()}">'
+            f'{format_date(next_year_date, "D, M j, Y")}</time>',
+            html,
+        )
+
+    def test_jump_offers_month_for_fourth_upcoming_date(self):
+        for name, offset in (
+            ("One", 1),
+            ("Two", 35),
+            ("Three", 70),
+            ("Four", 140),
+        ):
+            self.create_dated_task(name, offset)
+
+        fourth_date = self.today + timedelta(days=140)
+        target_month = fourth_date.replace(day=1)
+        selected_month = (target_month - timedelta(days=1)).replace(day=1)
+        response = self.client.get(
+            reverse("calendar"),
+            {"month": selected_month.strftime("%Y-%m")},
+        )
+        self.assertEqual(len(response.context["next_dates"]), 3)
+        self.assertFalse(response.context["days"])
+        self.assertEqual(response.context["jump_month"], target_month)
+        self.assertEqual(
+            response.context["jump_url"],
+            f"?month={target_month.strftime('%Y-%m')}",
+        )
+        self.assertContains(
+            response,
+            f"Jump to {target_month.strftime('%B %Y')}",
+        )
 
     def test_jump_month_handles_year_boundary(self):
         target = date(self.today.year + 1, 1, 15)

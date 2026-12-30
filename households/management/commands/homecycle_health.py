@@ -47,8 +47,18 @@ class Command(BaseCommand):
                 min_disk_free_mb=options["min_disk_free_mb"],
                 key_file=options["key_file"],
             )
-        except (BackupError, OSError) as exc:
+        except BackupError as exc:
             raise CommandError(str(exc)) from exc
+        except OSError as exc:
+            exit_code = 1
+            report = {
+                "status": "error",
+                "exit_code": exit_code,
+                "database": {"path": str(database_path), "ok": False},
+                "backup": {"path": str(options["backup_dir"]), "ok": False},
+                "disk": {"ok": False},
+                "issues": [{"level": "error", "message": str(exc)}],
+            }
         self.stdout.write(json.dumps(report, indent=2, sort_keys=True))
         if exit_code:
             raise SystemExit(exit_code)

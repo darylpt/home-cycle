@@ -31,5 +31,8 @@ AmbientCapabilities=
 RestrictAddressFamilies=none
 SystemCallArchitectures=native
 SystemCallFilter=@system-service
+# /var/lib/homecycle is read-only here: keep SQLite in the default Django
+# journal delete mode (WAL disabled) so read-only connections do not need to
+# create -wal/-shm sidecars.
 ReadOnlyPaths=/opt/homecycle /etc/homecycle /var/lib/homecycle
 ReadWritePaths=/var/backups/homecycle

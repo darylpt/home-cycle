@@ -15,9 +15,11 @@ if (
     len(SECRET_KEY) < 50
     or SECRET_KEY == DEV_SECRET_KEY
     or "CHANGE_ME" in SECRET_KEY
+    or SECRET_KEY.startswith("django-insecure-")
+    or len(set(SECRET_KEY)) < 5
 ):
     raise RuntimeError(
-        "SECRET_KEY must be set explicitly to a strong value of at least 50 characters."
+        "SECRET_KEY must be set explicitly to a strong value of at least 50 characters with sufficient character variety."
     )
 
 ALLOWED_HOSTS = [
@@ -27,8 +29,17 @@ ALLOWED_HOSTS = [
 ]
 if not ALLOWED_HOSTS:
     raise RuntimeError("ALLOWED_HOSTS must be set explicitly in production.")
-if any("*" in host or "/" in host or "://" in host for host in ALLOWED_HOSTS):
-    raise RuntimeError("ALLOWED_HOSTS must contain explicit hosts without wildcards.")
+if any(
+    "*" in host
+    or "/" in host
+    or "://" in host
+    or host.startswith(".")
+    or any(character.isspace() for character in host)
+    for host in ALLOWED_HOSTS
+):
+    raise RuntimeError(
+        "ALLOWED_HOSTS must contain explicit hosts without wildcards or whitespace."
+    )
 
 CSRF_TRUSTED_ORIGINS = [
     origin.strip()
@@ -114,7 +125,8 @@ LOGGING = {
     },
     "formatters": {
         "standard": {
-            "format": "%(asctime)s %(levelname)s %(name)s %(message)s",
+            "()": "homecycle.log_filters.RedactingFormatter",
+            "fmt": "%(asctime)s %(levelname)s %(name)s %(message)s",
         },
     },
     "handlers": {

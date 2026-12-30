@@ -4,20 +4,25 @@
 #
 # Access logging is intentionally disabled because invitation URLs contain
 # single-use tokens in the path (/invitations/<token>/).
-# Application-level request bodies are not logged; Gunicorn access logging is
-# also disabled in deploy/systemd/homecycle.service.
+# Nginx error_log may still contain request URIs on upstream errors; keep it
+# restricted/rotated (see deploy/README.md). Application request bodies are not
+# logged; Gunicorn access logging is also disabled in
+# deploy/systemd/homecycle.service.
 
 server {
     listen 80;
     listen [::]:80;
     server_name homecycle.example.invalid;
 
+    server_tokens off;
+    access_log off;
+
     location ^~ /.well-known/acme-challenge/ {
         root /var/www/acme;
     }
 
     location / {
-        return 301 https://$host$request_uri;
+        return 301 https://$server_name$request_uri;
     }
 }
 
@@ -44,6 +49,12 @@ server {
     add_header Referrer-Policy "same-origin" always;
     add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;
 
+    # Hide upstream duplicate security headers so each header is emitted once.
+    proxy_hide_header Strict-Transport-Security;
+    proxy_hide_header X-Content-Type-Options;
+    proxy_hide_header X-Frame-Options;
+    proxy_hide_header Referrer-Policy;
+
     location /static/ {
         alias /opt/homecycle/staticfiles/;
         expires 1h;
@@ -59,6 +70,11 @@ server {
         proxy_connect_timeout 5s;
         proxy_read_timeout 30s;
         proxy_send_timeout 30s;
+        proxy_hide_header Strict-Transport-Security;
+        proxy_hide_header X-Content-Type-Options;
+        proxy_hide_header X-Frame-Options;
+        proxy_hide_header Referrer-Policy;
+        proxy_hide_header Cache-Control;
         expires -1;
     }
 

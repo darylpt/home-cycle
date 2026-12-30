@@ -18,7 +18,7 @@
         <ol class="next-date-list">
             {% for next_date in next_dates %}
                 <li class="next-date-card">
-                    <h3><time datetime="{{ next_date.date|date:'Y-m-d' }}">{{ next_date.date|date:"D, M j" }}</time></h3>
+                    <h3><time datetime="{{ next_date.date|date:'Y-m-d' }}">{% if next_date.date.year != today.year %}{{ next_date.date|date:"D, M j, Y" }}{% else %}{{ next_date.date|date:"D, M j" }}{% endif %}</time></h3>
                     <ul>
                         {% for entry in next_date.entries %}
                             <li><a href="{% url 'task_detail' entry.task.pk %}?next={{ calendar_next|urlencode }}">{{ entry.task.name }}</a></li>

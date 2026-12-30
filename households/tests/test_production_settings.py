@@ -9,7 +9,11 @@ from pathlib import Path
 
 from django.test import SimpleTestCase
 
-from homecycle.log_filters import RedactInvitationTokensFilter, redact_invitation_tokens
+from homecycle.log_filters import (
+    RedactInvitationTokensFilter,
+    RedactingFormatter,
+    redact_invitation_tokens,
+)
 
 BASE_DIR = Path(__file__).resolve().parents[2]
 
@@ -94,6 +98,7 @@ print(json.dumps({
     "SECURE_CONTENT_TYPE_NOSNIFF": settings.SECURE_CONTENT_TYPE_NOSNIFF,
     "X_FRAME_OPTIONS": settings.X_FRAME_OPTIONS,
     "LOG_LEVEL": settings.LOGGING["root"]["level"],
+    "LOG_FORMATTER": settings.LOGGING["formatters"]["standard"]["()"],
 }))
 """
         result = self.run_python(["-c", script], env_overrides=env_overrides)
@@ -135,6 +140,10 @@ print(json.dumps({
         self.assertEqual(payload["SECURE_REFERRER_POLICY"], "same-origin")
         self.assertEqual(payload["X_FRAME_OPTIONS"], "DENY")
         self.assertEqual(payload["LOG_LEVEL"], "INFO")
+        self.assertEqual(
+            payload["LOG_FORMATTER"],
+            "homecycle.log_filters.RedactingFormatter",
+        )
 
     def test_production_rejects_missing_or_weak_secret_key(self):
         cases = {
@@ -142,6 +151,9 @@ print(json.dumps({
             "short": "too-short",
             "dev-key": "homecycle-development-key-change-before-deploy",
             "placeholder": "CHANGE_ME_" + "x" * 60,
+            "django-insecure": "django-insecure-"
+            + "Aa0!Bb1@Cc2#Dd3$Ee4%Ff5^Gg6&Hh7*Ii8(Jj9)Kk0_Ll1+Mm2=Nn3-",
+            "low-variety": "Aa1!" * 20,
         }
         for label, secret_key in cases.items():
             with self.subTest(label=label):
@@ -158,6 +170,8 @@ print(json.dumps({
             "empty": " ",
             "wildcard": "*",
             "partial-wildcard": "*.example.test",
+            "leading-dot": ".example.test",
+            "internal-whitespace": "bad host.example.test",
             "scheme": "https://homecycle.example.test",
         }
         for label, hosts in host_cases.items():
@@ -223,6 +237,18 @@ print(json.dumps({
             redact_invitation_tokens(f"GET /invitations/{token}/ HTTP/1.1"),
             "GET /invitations/<redacted>/ HTTP/1.1",
         )
+        self.assertEqual(
+            redact_invitation_tokens(
+                f"GET /calendar/?next=%2Finvitations%2F{token}%2F HTTP/1.1"
+            ),
+            "GET /calendar/?next=%2Finvitations%2F<redacted>%2F HTTP/1.1",
+        )
+        self.assertEqual(
+            redact_invitation_tokens(
+                f"GET /calendar/?next=%2finvitations%2f{token}%2f HTTP/1.1"
+            ),
+            "GET /calendar/?next=%2finvitations%2f<redacted>%2f HTTP/1.1",
+        )
         record = logging.LogRecord(
             name="django.request",
             level=logging.ERROR,
@@ -247,3 +273,66 @@ print(json.dumps({
         )
         RedactInvitationTokensFilter().filter(dict_record)
         self.assertNotIn(token, dict_record.getMessage())
+
+        encoded_record = logging.LogRecord(
+            name="django.request",
+            level=logging.ERROR,
+            pathname=__file__,
+            lineno=1,
+            msg="Error at %s",
+            args=(f"%2Finvitations%2F{token}%2F",),
+            exc_info=None,
+        )
+        RedactInvitationTokensFilter().filter(encoded_record)
+        self.assertNotIn(token, encoded_record.getMessage())
+        self.assertIn("%2Finvitations%2F<redacted>%2F", encoded_record.getMessage())
+
+    def test_redacting_formatter_redacts_rendered_message_args_and_traceback(self):
+        token = "formatter-secret-token"
+        formatter = RedactingFormatter("%(message)s")
+
+        args_record = logging.LogRecord(
+            name="homecycle",
+            level=logging.ERROR,
+            pathname=__file__,
+            lineno=1,
+            msg="Failed at %s",
+            args=(f"%2Finvitations%2F{token}%2F",),
+            exc_info=None,
+        )
+        rendered = formatter.format(args_record)
+        self.assertNotIn(token, rendered)
+        self.assertIn("%2Finvitations%2F<redacted>%2F", rendered)
+
+        exception_record = logging.LogRecord(
+            name="homecycle",
+            level=logging.ERROR,
+            pathname=__file__,
+            lineno=1,
+            msg="Failure: %s",
+            args=(Exception(f"bad /invitations/{token}/"),),
+            exc_info=None,
+        )
+        rendered_exception = formatter.format(exception_record)
+        self.assertNotIn(token, rendered_exception)
+        self.assertIn("/invitations/<redacted>/", rendered_exception)
+
+        try:
+            raise RuntimeError(
+                f"boom /invitations/{token}/ %2Finvitations%2F{token}%2F"
+            )
+        except RuntimeError:
+            exc_info = sys.exc_info()
+        traceback_record = logging.LogRecord(
+            name="homecycle",
+            level=logging.ERROR,
+            pathname=__file__,
+            lineno=1,
+            msg="Unhandled error",
+            args=(),
+            exc_info=exc_info,
+        )
+        rendered_traceback = formatter.format(traceback_record)
+        self.assertNotIn(token, rendered_traceback)
+        self.assertIn("/invitations/<redacted>/", rendered_traceback)
+        self.assertIn("%2Finvitations%2F<redacted>%2F", rendered_traceback)
