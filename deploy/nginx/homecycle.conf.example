@@ -1,0 +1,76 @@
+# HomeCycle Nginx reverse proxy template (placeholder-only; replace domain and certificate paths).
+# Install as /etc/nginx/sites-available/homecycle.conf, link into sites-enabled,
+# then run: sudo nginx -t && sudo systemctl reload nginx
+#
+# Access logging is intentionally disabled because invitation URLs contain
+# single-use tokens in the path (/invitations/<token>/).
+# Application-level request bodies are not logged; Gunicorn access logging is
+# also disabled in deploy/systemd/homecycle.service.
+
+server {
+    listen 80;
+    listen [::]:80;
+    server_name homecycle.example.invalid;
+
+    location ^~ /.well-known/acme-challenge/ {
+        root /var/www/acme;
+    }
+
+    location / {
+        return 301 https://$host$request_uri;
+    }
+}
+
+server {
+    listen 443 ssl;
+    listen [::]:443 ssl;
+    server_name homecycle.example.invalid;
+
+    ssl_certificate /etc/letsencrypt/live/homecycle.example.invalid/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/homecycle.example.invalid/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_prefer_server_ciphers off;
+
+    server_tokens off;
+    access_log off;
+    error_log /var/log/nginx/homecycle_error.log;
+
+    client_max_body_size 1m;
+
+    add_header Strict-Transport-Security "max-age=31536000; includeSubDomains; preload" always;
+    add_header Content-Security-Policy "default-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; object-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; manifest-src 'self'; worker-src 'self'; connect-src 'self'" always;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header X-Frame-Options "DENY" always;
+    add_header Referrer-Policy "same-origin" always;
+    add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;
+
+    location /static/ {
+        alias /opt/homecycle/staticfiles/;
+        expires 1h;
+    }
+
+    location = /service-worker.js {
+        proxy_pass http://127.0.0.1:8000;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_redirect off;
+        proxy_connect_timeout 5s;
+        proxy_read_timeout 30s;
+        proxy_send_timeout 30s;
+        expires -1;
+    }
+
+    location / {
+        proxy_pass http://127.0.0.1:8000;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_redirect off;
+        proxy_connect_timeout 5s;
+        proxy_read_timeout 30s;
+        proxy_send_timeout 30s;
+    }
+}

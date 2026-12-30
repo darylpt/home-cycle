@@ -1,0 +1,43 @@
+[Unit]
+Description=HomeCycle Django application (Gunicorn)
+After=network.target
+Wants=network.target
+
+[Service]
+Type=simple
+User=homecycle
+Group=homecycle
+UMask=0077
+WorkingDirectory=/opt/homecycle
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=PYTHONUNBUFFERED=1
+EnvironmentFile=/etc/homecycle/homecycle.env
+ExecStart=/opt/homecycle/.venv/bin/gunicorn --bind 127.0.0.1:8000 --workers 1 --access-logfile /dev/null --error-logfile - homecycle.wsgi:application
+KillSignal=SIGTERM
+TimeoutStopSec=25
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_INET AF_INET6
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+ReadOnlyPaths=/opt/homecycle /etc/homecycle
+ReadWritePaths=/var/lib/homecycle
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,529 @@
+import json
+import os
+import secrets
+import shutil
+import sqlite3
+import stat
+import subprocess
+import sys
+import tempfile
+from datetime import timedelta
+from io import StringIO
+from pathlib import Path
+
+from django.core.management import call_command
+from django.core.management.base import CommandError
+from django.test import SimpleTestCase
+
+from households.backup import (
+    ENVELOPE_MAGIC,
+    BackupError,
+    check_health,
+    create_backup,
+    prune_backups,
+    utc_now,
+)
+
+BASE_DIR = Path(__file__).resolve().parents[2]
+
+
+def create_fixture_db(path):
+    connection = sqlite3.connect(path)
+    try:
+        connection.execute("PRAGMA user_version = 7")
+        connection.execute(
+            "CREATE TABLE household (id INTEGER PRIMARY KEY, name TEXT NOT NULL)"
+        )
+        connection.execute(
+            "CREATE TABLE task ("
+            "id INTEGER PRIMARY KEY, "
+            "household_id INTEGER NOT NULL REFERENCES household(id), "
+            "name TEXT NOT NULL)"
+        )
+        connection.execute(
+            "CREATE TABLE django_migrations ("
+            "id INTEGER PRIMARY KEY AUTOINCREMENT, "
+            "app TEXT NOT NULL, name TEXT NOT NULL, applied TEXT NOT NULL)"
+        )
+        connection.execute("INSERT INTO household (name) VALUES ('Test household')")
+        connection.execute(
+            "INSERT INTO task (household_id, name) VALUES (1, 'Care task')"
+        )
+        connection.execute(
+            "INSERT INTO django_migrations (app, name, applied) "
+            "VALUES ('households', '0001_initial', '2026-01-01T00:00:00Z')"
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+
+class BackupToolTests(SimpleTestCase):
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp(prefix="homecycle-backup-test-"))
+        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        self.db_path = self.root / "live.sqlite3"
+        create_fixture_db(self.db_path)
+        self.backup_dir = self.root / "backups"
+        self.backup_dir.mkdir(mode=0o700)
+        os.chmod(self.backup_dir, 0o700)
+        self.key_path = self.root / "backup.key"
+        self.key_path.write_text(secrets.token_hex(32) + "\n", encoding="utf-8")
+        os.chmod(self.key_path, 0o600)
+
+    def run_backup(self, **options):
+        output = StringIO()
+        call_command(
+            "homecycle_backup",
+            database=str(options.pop("database", self.db_path)),
+            backup_dir=str(options.pop("backup_dir", self.backup_dir)),
+            key_file=str(options.pop("key_file", self.key_path)),
+            stdout=output,
+            **options,
+        )
+        return json.loads(output.getvalue())
+
+    def run_restore(self, backup_file, manifest, *, database, key_file=None, force=False):
+        output = StringIO()
+        call_command(
+            "homecycle_restore",
+            backup_file=str(backup_file),
+            manifest=str(manifest),
+            key_file=str(key_file or self.key_path),
+            database=str(database),
+            force=force,
+            stdout=output,
+        )
+        return json.loads(output.getvalue())
+
+    def run_health(self, *, database=None, backup_dir=None, key_file=None, **options):
+        output = StringIO()
+        kwargs = {
+            "database": str(database or self.db_path),
+            "backup_dir": str(backup_dir or self.backup_dir),
+            "stdout": output,
+        }
+        if key_file is not None:
+            kwargs["key_file"] = str(key_file)
+        kwargs.update(options)
+        try:
+            call_command("homecycle_health", **kwargs)
+        except SystemExit as exc:
+            exit_code = exc.code
+        else:
+            exit_code = 0
+        return exit_code, json.loads(output.getvalue())
+
+    def test_backup_restore_roundtrip_and_manifest_security(self):
+        original_db = self.db_path.read_bytes()
+        summary = self.run_backup()
+        self.assertEqual(summary["status"], "ok")
+        backup_path = Path(summary["backup_file"])
+        manifest_path = Path(summary["manifest"])
+        self.assertTrue(backup_path.is_file())
+        self.assertTrue(manifest_path.is_file())
+        self.assertEqual(stat.S_IMODE(backup_path.stat().st_mode), 0o600)
+        self.assertEqual(stat.S_IMODE(manifest_path.stat().st_mode), 0o600)
+        self.assertEqual(self.db_path.read_bytes(), original_db)
+        self.assertFalse(list(self.root.glob("live.sqlite3-*")))
+
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        self.assertEqual(manifest["format"], "homecycle-backup")
+        self.assertEqual(manifest["version"], 1)
+        self.assertEqual(manifest["backup_file"], backup_path.name)
+        self.assertEqual(manifest["sqlite"]["user_version"], 7)
+        self.assertEqual(manifest["sqlite"]["migration_count"], 1)
+        self.assertEqual(
+            manifest["sqlite"]["latest_migration"],
+            "households.0001_initial",
+        )
+        self.assertEqual(len(manifest["sqlite"]["schema_sha256"]), 64)
+        self.assertEqual(len(manifest["plaintext_sha256"]), 64)
+        self.assertEqual(len(manifest["ciphertext_sha256"]), 64)
+        self.assertEqual(len(manifest["iv_hex"]), 32)
+        self.assertEqual(len(manifest["hmac_sha256"]), 64)
+        self.assertTrue(backup_path.read_bytes().startswith(ENVELOPE_MAGIC))
+        self.assertNotIn(b"SQLite format 3", backup_path.read_bytes())
+
+        restored_path = self.root / "restored.sqlite3"
+        restored = self.run_restore(
+            backup_path,
+            manifest_path,
+            database=restored_path,
+        )
+        self.assertEqual(restored["status"], "restored")
+        self.assertEqual(restored["integrity"], "ok")
+        self.assertEqual(restored["sqlite"]["user_version"], 7)
+        self.assertEqual(stat.S_IMODE(restored_path.stat().st_mode), 0o600)
+        connection = sqlite3.connect(restored_path)
+        try:
+            self.assertEqual(
+                connection.execute("SELECT name FROM household").fetchall(),
+                [("Test household",)],
+            )
+            self.assertEqual(
+                connection.execute("SELECT name FROM task").fetchall(),
+                [("Care task",)],
+            )
+            self.assertEqual(
+                connection.execute("PRAGMA user_version").fetchone()[0], 7
+            )
+        finally:
+            connection.close()
+        self.assertEqual(self.db_path.read_bytes(), original_db)
+
+    def test_restore_refuses_overwrite_without_force_and_moves_sidecars(self):
+        summary = self.run_backup()
+        backup_path = Path(summary["backup_file"])
+        manifest_path = Path(summary["manifest"])
+        target = self.root / "target.sqlite3"
+        target.write_bytes(b"old-db")
+        sidecar_paths = [
+            Path(f"{target}-wal"),
+            Path(f"{target}-shm"),
+            Path(f"{target}-journal"),
+        ]
+        for path, content in zip(sidecar_paths, (b"wal", b"shm", b"journal")):
+            path.write_bytes(content)
+
+        with self.assertRaises(CommandError):
+            self.run_restore(
+                backup_path,
+                manifest_path,
+                database=target,
+            )
+        self.assertEqual(target.read_bytes(), b"old-db")
+        self.assertTrue(all(path.exists() for path in sidecar_paths))
+        self.assertFalse(list(self.root.glob("target.sqlite3.replaced-*")))
+
+        restored = self.run_restore(
+            backup_path,
+            manifest_path,
+            database=target,
+            force=True,
+        )
+        self.assertEqual(restored["status"], "restored")
+        self.assertEqual(len(restored["moved_aside"]), 4)
+        for moved in restored["moved_aside"]:
+            moved_path = Path(moved)
+            self.assertTrue(moved_path.exists())
+            self.assertEqual(stat.S_IMODE(moved_path.stat().st_mode), 0o600)
+        for sidecar in sidecar_paths:
+            self.assertFalse(sidecar.exists())
+        moved_contents = {
+            Path(moved).read_bytes() for moved in restored["moved_aside"]
+        }
+        self.assertEqual(
+            moved_contents,
+            {b"old-db", b"wal", b"shm", b"journal"},
+        )
+        connection = sqlite3.connect(target)
+        try:
+            self.assertEqual(
+                connection.execute("SELECT name FROM household").fetchall(),
+                [("Test household",)],
+            )
+            self.assertEqual(
+                connection.execute("PRAGMA integrity_check").fetchall(),
+                [("ok",)],
+            )
+        finally:
+            connection.close()
+
+    def test_restore_rejects_wrong_key_tamper_and_manifest_corruption(self):
+        summary = self.run_backup()
+        backup_path = Path(summary["backup_file"])
+        manifest_path = Path(summary["manifest"])
+        target = self.root / "restore-target.sqlite3"
+
+        wrong_key = self.root / "wrong.key"
+        wrong_key.write_text(secrets.token_hex(32), encoding="utf-8")
+        os.chmod(wrong_key, 0o600)
+        with self.assertRaises(CommandError) as context:
+            self.run_restore(
+                backup_path,
+                manifest_path,
+                database=target,
+                key_file=wrong_key,
+            )
+        self.assertIn("HMAC", str(context.exception))
+        self.assertFalse(target.exists())
+
+        tampered = bytearray(backup_path.read_bytes())
+        tampered[-40] ^= 0x01
+        backup_path.write_bytes(tampered)
+        os.chmod(backup_path, 0o600)
+        with self.assertRaises(CommandError):
+            self.run_restore(
+                backup_path,
+                manifest_path,
+                database=target,
+            )
+        self.assertFalse(target.exists())
+
+        second = self.run_backup()
+        second_manifest = Path(second["manifest"])
+        changed = json.loads(second_manifest.read_text(encoding="utf-8"))
+        changed["plaintext_sha256"] = "0" * 64
+        second_manifest.write_text(json.dumps(changed), encoding="utf-8")
+        os.chmod(second_manifest, 0o600)
+        with self.assertRaises(CommandError):
+            self.run_restore(
+                Path(second["backup_file"]),
+                second_manifest,
+                database=target,
+            )
+        self.assertFalse(target.exists())
+
+        second_manifest.write_text("{not-json", encoding="utf-8")
+        os.chmod(second_manifest, 0o600)
+        with self.assertRaises(CommandError):
+            self.run_restore(
+                Path(second["backup_file"]),
+                second_manifest,
+                database=target,
+            )
+        self.assertFalse(target.exists())
+
+    def test_backup_permission_and_key_validation(self):
+        insecure_key = self.root / "insecure.key"
+        insecure_key.write_text(secrets.token_hex(32), encoding="utf-8")
+        os.chmod(insecure_key, 0o644)
+        with self.assertRaises(CommandError):
+            self.run_backup(key_file=insecure_key)
+        self.assertFalse(list(self.backup_dir.glob("*.manifest.json")))
+
+        short_key = self.root / "short.key"
+        short_key.write_text("too-short", encoding="utf-8")
+        os.chmod(short_key, 0o600)
+        with self.assertRaises(CommandError):
+            self.run_backup(key_file=short_key)
+
+        os.chmod(self.backup_dir, 0o755)
+        with self.assertRaises(CommandError):
+            self.run_backup()
+        os.chmod(self.backup_dir, 0o700)
+
+        not_directory = self.root / "not-a-dir"
+        not_directory.write_text("x", encoding="utf-8")
+        with self.assertRaises(CommandError):
+            self.run_backup(backup_dir=not_directory)
+
+        summary = self.run_backup()
+        with self.assertRaises(CommandError):
+            self.run_restore(
+                Path(summary["backup_file"]),
+                Path(summary["manifest"]),
+                database=self.root / "restore.sqlite3",
+                key_file=insecure_key,
+            )
+        self.assertFalse((self.root / "restore.sqlite3").exists())
+
+    def test_retention_prunes_to_recent_count_and_age_ceiling(self):
+        base_now = utc_now() - timedelta(hours=1)
+        for index in range(16):
+            create_backup(
+                self.db_path,
+                self.backup_dir,
+                self.key_path,
+                retention_count=14,
+                retention_days=28,
+                now=base_now + timedelta(minutes=index),
+            )
+        self.assertEqual(
+            len(list(self.backup_dir.glob("*.manifest.json"))),
+            14,
+        )
+        self.assertEqual(len(list(self.backup_dir.glob("*.backup"))), 14)
+
+        age_dir = self.root / "age-retention"
+        age_dir.mkdir(mode=0o700)
+        os.chmod(age_dir, 0o700)
+        old = create_backup(
+            self.db_path,
+            age_dir,
+            self.key_path,
+            now=utc_now() - timedelta(days=40),
+        )
+        fresh = create_backup(
+            self.db_path,
+            age_dir,
+            self.key_path,
+            now=utc_now(),
+        )
+        self.assertEqual(len(list(age_dir.glob("*.manifest.json"))), 1)
+        self.assertFalse(Path(old["manifest"]).exists())
+        self.assertTrue(Path(fresh["manifest"]).exists())
+
+        pruned = prune_backups(
+            age_dir,
+            keep_count=14,
+            keep_days=28,
+            now=utc_now() + timedelta(days=40),
+        )
+        self.assertEqual(len(pruned["kept"]), 1)
+        self.assertEqual(pruned["removed"], [])
+        self.assertEqual(len(list(age_dir.glob("*.manifest.json"))), 1)
+
+        small_dir = self.root / "small-retention"
+        small_dir.mkdir(mode=0o700)
+        os.chmod(small_dir, 0o700)
+        for index in range(3):
+            create_backup(
+                self.db_path,
+                small_dir,
+                self.key_path,
+                retention_count=2,
+                retention_days=28,
+                now=utc_now() + timedelta(minutes=index),
+            )
+        self.assertEqual(len(list(small_dir.glob("*.manifest.json"))), 2)
+
+    def test_health_ok_degraded_error_and_read_only(self):
+        summary = self.run_backup()
+        original_db = self.db_path.read_bytes()
+        database_mtime = self.db_path.stat().st_mtime_ns
+        exit_code, report = self.run_health(
+            key_file=self.key_path,
+            min_disk_free_mb=0,
+        )
+        self.assertEqual(exit_code, 0)
+        self.assertEqual(report["status"], "ok")
+        self.assertTrue(report["database"]["ok"])
+        self.assertEqual(report["database"]["quick_check"], "ok")
+        self.assertTrue(report["backup"]["fresh"])
+        self.assertTrue(report["backup"]["hashes_verified"])
+        self.assertTrue(report["backup"]["hmac_verified"])
+        self.assertTrue(report["disk"]["ok"])
+        self.assertEqual(report["issues"], [])
+        self.assertEqual(self.db_path.read_bytes(), original_db)
+        self.assertEqual(self.db_path.stat().st_mtime_ns, database_mtime)
+        self.assertFalse(list(self.root.glob("live.sqlite3-*")))
+
+        no_key_code, no_key_report = self.run_health(min_disk_free_mb=0)
+        self.assertEqual(no_key_code, 0)
+        self.assertFalse(no_key_report["backup"]["hmac_verified"])
+
+        stale_dir = self.root / "stale-backups"
+        stale_dir.mkdir(mode=0o700)
+        os.chmod(stale_dir, 0o700)
+        create_backup(
+            self.db_path,
+            stale_dir,
+            self.key_path,
+            now=utc_now() - timedelta(hours=30),
+        )
+        stale_code, stale_report = self.run_health(
+            backup_dir=stale_dir,
+            min_disk_free_mb=0,
+        )
+        self.assertEqual(stale_code, 2)
+        self.assertEqual(stale_report["status"], "degraded")
+        self.assertFalse(stale_report["backup"]["fresh"])
+        self.assertTrue(
+            any("older than" in issue["message"] for issue in stale_report["issues"])
+        )
+
+        empty_dir = self.root / "empty-backups"
+        empty_dir.mkdir(mode=0o700)
+        os.chmod(empty_dir, 0o700)
+        empty_code, empty_report = self.run_health(
+            backup_dir=empty_dir,
+            min_disk_free_mb=0,
+        )
+        self.assertEqual(empty_code, 2)
+        self.assertEqual(empty_report["status"], "degraded")
+
+        disk_code, disk_report = self.run_health(
+            min_disk_free_mb=10**9,
+        )
+        self.assertEqual(disk_code, 2)
+        self.assertEqual(disk_report["status"], "degraded")
+        self.assertFalse(disk_report["disk"]["ok"])
+
+        missing_code, missing_report = self.run_health(
+            database=self.root / "missing.sqlite3",
+            min_disk_free_mb=0,
+        )
+        self.assertEqual(missing_code, 1)
+        self.assertEqual(missing_report["status"], "error")
+        self.assertFalse(missing_report["database"]["ok"])
+
+        backup_path = Path(summary["backup_file"])
+        tampered = bytearray(backup_path.read_bytes())
+        tampered[-40] ^= 0x01
+        backup_path.write_bytes(tampered)
+        os.chmod(backup_path, 0o600)
+        tampered_code, tampered_report = self.run_health(min_disk_free_mb=0)
+        self.assertEqual(tampered_code, 1)
+        self.assertEqual(tampered_report["status"], "error")
+        self.assertFalse(tampered_report["backup"]["ok"])
+
+    def test_health_exit_codes_from_manage_py(self):
+        self.run_backup()
+        env = {
+            **os.environ,
+            "DATABASE_PATH": str(self.db_path),
+            "HOUSEHOLD_TIMEZONE": "UTC",
+            "DJANGO_SETTINGS_MODULE": "homecycle.settings",
+        }
+        ok_result = subprocess.run(
+            [
+                sys.executable,
+                "manage.py",
+                "homecycle_health",
+                "--database",
+                str(self.db_path),
+                "--backup-dir",
+                str(self.backup_dir),
+                "--min-disk-free-mb",
+                "0",
+            ],
+            cwd=BASE_DIR,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(ok_result.returncode, 0, msg=ok_result.stderr)
+        self.assertEqual(json.loads(ok_result.stdout)["status"], "ok")
+
+        degraded_result = subprocess.run(
+            [
+                sys.executable,
+                "manage.py",
+                "homecycle_health",
+                "--database",
+                str(self.db_path),
+                "--backup-dir",
+                str(self.backup_dir),
+                "--min-disk-free-mb",
+                "1000000000",
+            ],
+            cwd=BASE_DIR,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(degraded_result.returncode, 2, msg=degraded_result.stderr)
+        self.assertEqual(json.loads(degraded_result.stdout)["status"], "degraded")
+
+    def test_inspect_foreign_key_violation_rejected(self):
+        connection = sqlite3.connect(self.db_path)
+        try:
+            connection.execute("PRAGMA foreign_keys = OFF")
+            connection.execute(
+                "INSERT INTO task (household_id, name) VALUES (999, 'Orphan')"
+            )
+            connection.commit()
+        finally:
+            connection.close()
+        with self.assertRaises(CommandError):
+            self.run_backup()
+
+    def test_check_health_invalid_thresholds_raise(self):
+        with self.assertRaises(BackupError):
+            check_health(self.db_path, self.backup_dir, max_backup_age_hours=0)
+        with self.assertRaises(BackupError):
+            check_health(self.db_path, self.backup_dir, min_disk_free_mb=-1)

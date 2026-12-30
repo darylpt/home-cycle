@@ -8,7 +8,7 @@ HomeCycle is a shared-household progressive web app for seeing how long it has b
 - Set a recurring task with an optional positive whole-day target interval; see elapsed time since the last completion.
 - Classify a task with an optional household category and subcategory by typing a label or reusing one. Existing and unclassified tasks keep working.
 - Record one date-only completion per task per calendar day, with optional member attribution. Active tasks offer one-tap “Log done today” on the schedule (today plus the signed-in member), with “Another date” for the full form; tasks already done today show View history and “Log earlier date”.
-- Review logged completions and suggested dates together on the calendar at `/calendar/`. Each date is labeled Completed or Suggested; suggested dates are estimates, not deadlines. The desktop view uses a month grid and activity agenda; mobile uses the agenda. Archived-task completions remain visible and labeled, including when filtering by task, category, or subcategory. Find active tasks without a suggested date in the filtered undated list, with a Clear filter link when a filter is active. Calendar and task-detail links preserve a safe return path and active mobile filters stay open.
+- Review logged completions and suggested dates together on the calendar at `/calendar/`. Each date is labeled Completed or Suggested; suggested dates are estimates, not deadlines. The desktop view uses a month grid and activity agenda; mobile uses the agenda. Archived-task completions remain visible and labeled, including when filtering by task, category, or subcategory. Find active tasks without a suggested date in the filtered undated list, with a Clear filter link when a filter is active. Calendar and task-detail links preserve a safe return path and active mobile filters stay open. The next three upcoming suggested dates appear above the calendar (active tasks only, respecting active filters) and an empty selected month offers a jump link to the month of the next future suggestion.
 - Correct completions or undo the most recent correction first; summaries use the current valid completion dates. Corrected completions show an Edited badge with a collapsible correction history (before/after dates and attribution, editor, time, and undone state); saving an unchanged correction reports that there are no changes to save.
 - Show the last-completed date and elapsed time, the typical gap (median) after at least three dates, and an optional target-based suggested date. The suggestion adds the target interval to the last completion date; it is unavailable without either value or when the result exceeds December 31, 9999. Suggested dates are calculated, not stored; archived tasks have no suggestions on the calendar.
 - Archive and restore tasks without losing their history. Archiving asks for confirmation; archived tasks keep a View history link, and their detail page offers Restore task without suggested dates.
@@ -23,12 +23,14 @@ Requires Python 3.12 or newer.
 
 ```sh
 python3 -m venv .venv
-.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python -m pip install -r requirements-dev.txt
 .venv/bin/python manage.py migrate
 .venv/bin/python manage.py runserver
 ```
 
-Open `http://127.0.0.1:8000/` and create the first account. The app uses SQLite by default and stores its database in the repository root.
+`requirements.txt` contains runtime dependencies (Django and Gunicorn); `requirements-dev.txt` includes it and adds Playwright for browser tests.
+
+Open `http://127.0.0.1:8000/` and create the first account. The app uses SQLite by default and stores its database in the repository root. For an isolated database, set `DATABASE_PATH` to an absolute path outside the repository.
 
 Set `HOUSEHOLD_TIMEZONE` to any valid IANA time zone (for example, `HOUSEHOLD_TIMEZONE=Asia/Manila`) to choose the local calendar day used for elapsed time, suggested dates, and future-date validation. It defaults to `UTC`; an invalid zone name fails at startup.
 
@@ -43,10 +45,29 @@ The end-to-end suite uses Chromium through Playwright:
 .venv/bin/python manage.py test households.tests.test_e2e
 ```
 
-The suite exercises the user-facing PWA with isolated test data, including two-account invitation and shared-history flows, calendar tablet/mobile layouts, and service worker metadata.
+The suite exercises the user-facing PWA with isolated test data, including two-account invitation and shared-history flows, calendar desktop/mobile layouts, next suggested dates and jump-to-month behavior, and service worker metadata.
 
-Non-browser tests cover models, review fixes, and standalone improvements:
+Non-browser tests cover models, review fixes, standalone improvements, and production/backup tooling:
 
 ```sh
-.venv/bin/python manage.py test households.tests.test_models households.tests.test_review_fixes households.tests.test_improvements households.tests.test_slice2
+.venv/bin/python manage.py test households.tests.test_models households.tests.test_review_fixes households.tests.test_improvements households.tests.test_slice2 households.tests.test_production_settings households.tests.test_backup_tools
+```
+
+## Production (Host 1) and live-readiness artifacts
+
+HomeCycle's production profile is `homecycle.settings_production` (set `DJANGO_SETTINGS_MODULE=homecycle.settings_production`). It fails closed unless explicit production environment values are supplied: a strong `SECRET_KEY`, explicit `ALLOWED_HOSTS`, explicit HTTPS `CSRF_TRUSTED_ORIGINS`, absolute `DATABASE_PATH` outside the repository, absolute `STATIC_ROOT`, and a valid `LOG_LEVEL`. HTTPS proxy headers, secure cookies, HSTS, clickjacking/nosniff protections, and invitation-token log redaction are enabled there.
+
+Deployment templates and the full operator runbook live in [deploy/README.md](deploy/README.md): Host 1 topology, permission matrix, Gunicorn + Nginx + journald + systemd app/backup/health timer templates, backup/restore/health drills, smoke checks, rollback, and the operator-only live cutover checklist. The templates are local artifacts only; no live host, DNS, TLS, secrets, or systemd services are provisioned or executed by this repository. Household Assistant integration routes (`R5`) remain unbuilt and the Pantry `R4`/approval gate remains open.
+
+Run management commands with isolated paths and private backup directories/keys (for example `0700` backup dir, `0400` key file):
+
+```sh
+# Encrypted, verified SQLite online backup + manifest.
+.venv/bin/python manage.py homecycle_backup --database /var/lib/homecycle/homecycle.sqlite3 --backup-dir /var/backups/homecycle --key-file /etc/homecycle/backup.key
+
+# Verify and restore (stop the service first; --force replaces an existing DB/sidecars).
+.venv/bin/python manage.py homecycle_restore --backup-file /var/backups/homecycle/<file>.backup --manifest /var/backups/homecycle/<file>.manifest.json --key-file /etc/homecycle/backup.key --database /var/lib/homecycle/homecycle.sqlite3 --force
+
+# Read-only health check: exit 0 ok, 2 degraded, 1 error; JSON output.
+.venv/bin/python manage.py homecycle_health --database /var/lib/homecycle/homecycle.sqlite3 --backup-dir /var/backups/homecycle
 ```

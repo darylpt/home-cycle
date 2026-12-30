@@ -1,0 +1,15 @@
+# HomeCycle journald retention and size cap.
+#
+# Install as a journald drop-in:
+#   sudo install -o root -g root -m 0644 \
+#     deploy/journald/homecycle.conf.example \
+#     /etc/systemd/journald.conf.d/homecycle.conf
+#   sudo systemctl restart systemd-journald
+#
+# HomeCycle writes non-secret application logs to stderr/journal; Nginx access
+# logging and Gunicorn access logging are disabled to avoid invitation token
+# paths in logs. Inspect with: sudo journalctl -u homecycle.service -f
+
+[Journal]
+SystemMaxUse=250M
+MaxRetentionSec=30day
