@@ -14,7 +14,7 @@
                 <label for="{{ field.id_for_label }}">{{ field.label }}</label>
                 {{ field }}
                 {% if field.help_text %}<div class="field-help" id="{{ field.id_for_label }}_helptext">{{ field.help_text|safe }}</div>{% endif %}
-                {% if field.errors %}<div class="form-errors" role="alert">{{ field.errors }}</div>{% endif %}
+                {% if field.errors %}<div class="form-errors" role="alert" id="{{ field.id_for_label }}_error"><ul class="errorlist">{% for error in field.errors %}<li>{{ error }}</li>{% endfor %}</ul></div>{% endif %}
             </div>
         {% endfor %}
         <button class="button button-primary button-wide" type="submit">Sign in</button>

@@ -1,0 +1,33 @@
+{% load static %}<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="description" content="HomeCycle account without household access.">
+    <meta name="theme-color" content="#f1f4ee">
+    <link rel="icon" href="{% static 'households/icon.svg' %}" type="image/svg+xml">
+    <link rel="apple-touch-icon" href="{% static 'households/apple-touch-icon.png' %}">
+    <link rel="stylesheet" href="{% static 'households/app.css' %}">
+    <title>No household access · HomeCycle</title>
+</head>
+<body>
+    <a class="skip-link" href="#main-content">Skip to main content</a>
+    <header class="site-header">
+        <a class="brand" href="{% url 'schedule' %}" aria-label="HomeCycle home">
+            <span class="brand-mark" aria-hidden="true">H</span>
+            <span>HomeCycle</span>
+        </a>
+    </header>
+    <main id="main-content" class="page-shell" tabindex="-1">
+        <section class="empty-state no-household-state" aria-labelledby="no-household-title">
+            <div class="empty-icon" aria-hidden="true">⌂</div>
+            <h1 id="no-household-title">No household access</h1>
+            <p>Your account is not currently a member of a household. Ask a household member for a new invitation link, then open it to join.</p>
+            <form action="{% url 'logout' %}" method="post">
+                {% csrf_token %}
+                <button class="button button-primary" type="submit">Sign out</button>
+            </form>
+        </section>
+    </main>
+</body>
+</html>

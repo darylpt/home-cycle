@@ -7,7 +7,7 @@
         <h1 id="task-title">{{ task.name }}</h1>
     </div>
     <div class="task-actions">
-        {% if not task.archived_at %}<a class="button button-primary" href="{% url 'completion_create' task.pk %}">Log completion</a>{% endif %}
+        {% if not task.archived_at %}<a class="button button-primary" href="{% url 'completion_create' task.pk %}{% if next %}?next={{ next|urlencode }}{% endif %}">Log completion</a>{% endif %}
         {% if not task.archived_at %}<a class="button button-quiet" href="{% url 'task_edit' task.pk %}">Edit task</a>{% endif %}
         {% if task.archived_at %}
             <form method="post" action="{% url 'task_restore' task.pk %}">
@@ -15,7 +15,7 @@
                 <button class="button button-primary" type="submit">Restore task</button>
             </form>
         {% endif %}
-        <a class="button button-quiet" href="{% if task.archived_at %}{% url 'archived_tasks' %}{% else %}{% url 'schedule' %}{% endif %}">{% if task.archived_at %}Back to archived tasks{% else %}Back to tasks{% endif %}</a>
+        <a class="button button-quiet" href="{{ back_url }}">{{ back_label }}</a>
     </div>
 </section>
 
@@ -36,8 +36,10 @@
     {% if task.observed_median_days != None %}
         <p class="task-cadence">Usually done every {{ task.observed_median_days|floatformat:"-1" }} days</p>
         <p class="task-cadence-note">Based on {{ task.completion_date_count }} recorded completions</p>
-    {% else %}
+    {% elif task.completion_date_count %}
         <p class="task-cadence">Not enough history ({{ task.completion_date_count }} date{{ task.completion_date_count|pluralize }})</p>
+    {% else %}
+        <p class="task-cadence">Not enough history</p>
     {% endif %}
     {% if task.suggested_date and not task.archived_at %}<p>Suggested next date: <time datetime="{{ task.suggested_date|date:'Y-m-d' }}">{{ task.suggested_date|date:"M j, Y" }}</time> (estimate, not a deadline)</p>{% endif %}
 </section>
@@ -49,14 +51,33 @@
             {% for completion in completions %}
                 <article class="history-card" aria-label="Completion {{ completion.completed_on|date:'Y-m-d' }}">
                     <div class="history-card-main">
-                        <h3 id="completion-title-{{ completion.pk }}">Completion <time datetime="{{ completion.completed_on|date:'Y-m-d' }}">{{ completion.completed_on|date:"M j, Y" }}</time></h3>
+                        <h3 id="completion-title-{{ completion.pk }}">Completion <time datetime="{{ completion.completed_on|date:'Y-m-d' }}">{{ completion.completed_on|date:"M j, Y" }}</time>{% if completion.has_revisions %}<span class="badge badge-edited">Edited</span>{% endif %}</h3>
                         <p>Completed by {{ completion.attributed_to.username|default:"Unattributed" }}</p>
+                        {% if completion.has_revisions %}
+                            <details class="revision-history">
+                                <summary>Correction history ({{ completion.visible_revisions|length }})</summary>
+                                <ol class="revision-list">
+                                    {% for revision in completion.visible_revisions %}
+                                        <li>
+                                            <p class="revision-change">
+                                                {{ revision.previous_completed_on|date:"M j, Y" }} ({{ revision.previous_attributed_to.username|default:"Unattributed" }})
+                                                &rarr;
+                                                {{ revision.new_completed_on|date:"M j, Y" }} ({{ revision.new_attributed_to.username|default:"Unattributed" }})
+                                                {% if revision.undone_at %}<span class="badge revision-undone">Undone</span>{% endif %}
+                                            </p>
+                                            <p class="revision-meta">Changed by {{ revision.changed_by.username|default:"Unknown" }} · <time datetime="{{ revision.created_at|date:'c' }}">{{ revision.created_at|date:"M j, Y g:i A" }}</time></p>
+                                        </li>
+                                    {% endfor %}
+                                </ol>
+                            </details>
+                        {% endif %}
                     </div>
                     <div class="task-actions">
-                        <a class="button button-quiet" href="{% url 'completion_edit' task.pk completion.pk %}">Correct completion</a>
+                        <a class="button button-quiet" href="{% url 'completion_edit' task.pk completion.pk %}{% if next %}?next={{ next|urlencode }}{% endif %}">Correct completion</a>
                         {% if completion.latest_undoable_revision %}
                             <form method="post" action="{% url 'completion_undo' task.pk completion.pk completion.latest_undoable_revision.pk %}">
                                 {% csrf_token %}
+                                {% if next %}<input type="hidden" name="next" value="{{ next }}">{% endif %}
                                 <button class="button button-quiet" type="submit">Undo correction</button>
                             </form>
                         {% endif %}

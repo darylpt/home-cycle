@@ -1,5 +1,8 @@
 {
+  "id": "/",
   "name": "HomeCycle",
+  "lang": "en",
+  "dir": "ltr",
   "short_name": "HomeCycle",
   "description": "Shared household care routines and history.",
   "start_url": "/",

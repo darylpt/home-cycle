@@ -6,7 +6,7 @@ from collections import defaultdict
 from datetime import date, timedelta
 from pathlib import Path
 from statistics import median
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 from django.conf import settings
 from django.contrib import messages
@@ -18,6 +18,7 @@ from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.http import url_has_allowed_host_and_scheme
 from django.template.loader import render_to_string
 from django.views.decorators.http import require_http_methods, require_POST, require_safe
 
@@ -52,6 +53,19 @@ def run_with_sqlite_retry(operation):
             if not is_sqlite_lock_error(exc) or attempt == SQLITE_LOCK_RETRIES - 1:
                 raise
             time.sleep(SQLITE_LOCK_RETRY_DELAY * (attempt + 1))
+
+
+def safe_next_url(request):
+    candidate = request.POST.get("next") or request.GET.get("next")
+    if not candidate:
+        return None
+    if url_has_allowed_host_and_scheme(
+        candidate,
+        allowed_hosts={request.get_host()},
+        require_https=request.is_secure(),
+    ):
+        return candidate
+    return None
 
 
 def add_task_summary(task, completion_dates):
@@ -187,32 +201,38 @@ def claim_invitation(invitation, user):
     return True
 
 
+def render_invitation_unavailable(request, reason="unavailable"):
+    return render(
+        request,
+        "households/invitation_unavailable.html",
+        {"reason": reason},
+        status=410,
+    )
+
+
 @require_http_methods(["GET", "POST"])
 def invitation_accept(request, token):
     digest = hashlib.sha256(token.encode()).hexdigest()
-    invitation = Invitation.objects.filter(token_digest=digest).first()
+    invitation = (
+        Invitation.objects.select_related("household", "created_by")
+        .filter(token_digest=digest)
+        .first()
+    )
     if invitation is None or not invitation_is_usable(invitation):
-        return render(
-            request,
-            "households/invitation_unavailable.html",
-            status=410,
-        )
+        return render_invitation_unavailable(request, "unavailable")
     if request.user.is_authenticated and Membership.objects.filter(user=request.user).exists():
-        return render(
-            request,
-            "households/invitation_unavailable.html",
-            status=410,
-        )
+        return render_invitation_unavailable(request, "already_member")
 
     if request.user.is_authenticated:
         if request.method == "POST":
             with transaction.atomic():
                 if not claim_invitation(invitation, request.user):
-                    return render(
-                        request,
-                        "households/invitation_unavailable.html",
-                        status=410,
+                    reason = (
+                        "already_member"
+                        if Membership.objects.filter(user=request.user).exists()
+                        else "unavailable"
                     )
+                    return render_invitation_unavailable(request, reason)
             messages.success(request, "You joined the household.")
             return redirect("schedule")
         return render(
@@ -230,11 +250,7 @@ def invitation_accept(request, token):
                 consumed_at__isnull=True,
                 expires_at__gt=timezone.now(),
             ).update(consumed_at=timezone.now()):
-                return render(
-                    request,
-                    "households/invitation_unavailable.html",
-                    status=410,
-                )
+                return render_invitation_unavailable(request, "unavailable")
             user = form.save()
             Membership.objects.create(household=invitation.household, user=user)
         login(request, user)
@@ -276,15 +292,17 @@ def schedule(request):
         .select_related("category__parent")
         .prefetch_related("completions")
     )
+    today = timezone.localdate()
     for task in tasks:
         add_task_summary(
             task,
             (completion.completed_on for completion in task.completions.all()),
         )
+        task.completed_today = task.last_completed_on == today
     tasks.sort(
         key=lambda task: (
             0 if task.last_completed_on is None else 1 if task.suggested_date else 2,
-            task.suggested_date or timezone.localdate(),
+            task.suggested_date or today,
             task.name.casefold(),
             task.pk,
         )
@@ -292,7 +310,12 @@ def schedule(request):
     return render(
         request,
         "households/schedule.html",
-        {"household": membership.household, "tasks": tasks},
+        {
+            "household": membership.household,
+            "tasks": tasks,
+            "today": today,
+            "next_path": request.get_full_path(),
+        },
     )
 
 
@@ -498,7 +521,8 @@ def calendar_context(request, household, selected_month, today):
         {
             "label": root.label,
             "url": calendar_query(selected_month, category=root.pk),
-            "selected": root.pk == category_filter_id,
+            "selected": selected_subcategory is None
+            and root.pk == category_filter_id,
         }
         for root in sorted(
             used_roots.values(), key=lambda node: (node.label.casefold(), node.pk)
@@ -528,6 +552,14 @@ def calendar_context(request, household, selected_month, today):
         )
     ]
 
+    active_tasks = [task for task in tasks if task.archived_at is None]
+    if not active_tasks:
+        undated_empty_note = "No active tasks yet."
+    elif filter_status and not undated_tasks:
+        undated_empty_note = "No undated tasks match this filter."
+    else:
+        undated_empty_note = "Every active task has a suggested date."
+
     previous_month = shift_month(selected_month, -1)
     next_month = shift_month(selected_month, 1)
     return {
@@ -546,9 +578,11 @@ def calendar_context(request, household, selected_month, today):
         "empty_note": f"No completions or suggested dates in {selected_month.strftime('%B %Y')}.",
         "agenda_title": "Activity",
         "undated_tasks": undated_tasks,
+        "undated_empty_note": undated_empty_note,
         "category_links": category_links,
         "subcategory_links": subcategory_links,
         "filter_status": filter_status,
+        "filter_active": bool(filter_status),
         "all_tasks_url": calendar_query(selected_month),
         "task_links": [
             {
@@ -568,7 +602,13 @@ def calendar(request):
     today = timezone.localdate()
     selected_month = month_from_query(request.GET.get("month"), today)
     context = calendar_context(request, household, selected_month, today)
-    context.update({"selected_month": selected_month, "weekdays": WEEKDAYS})
+    context.update(
+        {
+            "selected_month": selected_month,
+            "weekdays": WEEKDAYS,
+            "calendar_next": request.get_full_path(),
+        }
+    )
     return render(request, "households/calendar.html", context)
 
 
@@ -679,18 +719,47 @@ def task_detail(request, task_id):
         household=household,
     )
     completions = list(
-        task.completions.select_related("attributed_to").prefetch_related("revisions")
+        task.completions.select_related("attributed_to").prefetch_related(
+            "revisions__changed_by",
+            "revisions__previous_attributed_to",
+            "revisions__new_attributed_to",
+        )
     )
     add_task_summary(task, (completion.completed_on for completion in completions))
     for completion in completions:
+        revisions = list(completion.revisions.all())
+        completion.visible_revisions = revisions
+        completion.has_revisions = bool(revisions)
         completion.latest_undoable_revision = next(
-            (revision for revision in completion.revisions.all() if revision.undone_at is None),
+            (revision for revision in revisions if revision.undone_at is None),
             None,
         )
+    next_url = safe_next_url(request)
+    if task.archived_at:
+        default_back_url = reverse("archived_tasks")
+        default_back_label = "Back to archived tasks"
+    else:
+        default_back_url = reverse("schedule")
+        default_back_label = "Back to tasks"
+    if next_url:
+        back_url = next_url
+        if urlsplit(next_url).path.startswith(reverse("calendar")):
+            back_label = "Back to calendar"
+        else:
+            back_label = default_back_label
+    else:
+        back_url = default_back_url
+        back_label = default_back_label
     return render(
         request,
         "households/task_detail.html",
-        {"task": task, "completions": completions},
+        {
+            "task": task,
+            "completions": completions,
+            "next": next_url or "",
+            "back_url": back_url,
+            "back_label": back_label,
+        },
     )
 
 
@@ -704,6 +773,7 @@ def completion_create(request, task_id):
         household=household,
         archived_at__isnull=True,
     )
+    next_url = safe_next_url(request)
 
     def operation():
         form = CompletionForm(
@@ -734,7 +804,11 @@ def completion_create(request, task_id):
     form = result["form"]
     if result["saved"]:
         messages.success(request, "Completion recorded.")
-        return redirect("task_detail", task_id=task.pk)
+        return (
+            redirect(next_url)
+            if next_url
+            else redirect("task_detail", task_id=task.pk)
+        )
     return render(
         request,
         "households/completion_form.html",
@@ -744,6 +818,8 @@ def completion_create(request, task_id):
             "page_title": "Log completion",
             "intro": "Record the date this task was last done.",
             "submit_label": "Save completion",
+            "next": next_url or "",
+            "cancel_url": next_url or reverse("task_detail", args=[task.pk]),
         },
     )
 
@@ -753,6 +829,7 @@ def completion_create(request, task_id):
 def completion_edit(request, task_id, completion_id):
     household = household_for_user(request.user)
     task = get_object_or_404(Task, pk=task_id, household=household)
+    next_url = safe_next_url(request)
 
     def operation():
         with transaction.atomic():
@@ -798,7 +875,7 @@ def completion_edit(request, task_id, completion_id):
                             "completed_on",
                             "A completion already exists on this date.",
                         )
-                        return {"form": form, "saved": False}
+                        return {"form": form, "saved": False, "changed": False}
                     CompletionRevision.objects.create(
                         completion=completion,
                         previous_completed_on=previous_completed_on,
@@ -807,14 +884,21 @@ def completion_edit(request, task_id, completion_id):
                         new_attributed_to=corrected.attributed_to,
                         changed_by=request.user,
                     )
-                return {"form": form, "saved": True}
-            return {"form": form, "saved": False}
+                return {"form": form, "saved": True, "changed": changes}
+            return {"form": form, "saved": False, "changed": False}
 
     result = run_with_sqlite_retry(operation)
     form = result["form"]
     if result["saved"]:
-        messages.success(request, "Completion corrected.")
-        return redirect("task_detail", task_id=task.pk)
+        if result["changed"]:
+            messages.success(request, "Completion corrected.")
+        else:
+            messages.info(request, "No changes to save.")
+        return (
+            redirect(next_url)
+            if next_url
+            else redirect("task_detail", task_id=task.pk)
+        )
     return render(
         request,
         "households/completion_form.html",
@@ -824,6 +908,8 @@ def completion_edit(request, task_id, completion_id):
             "page_title": "Correct completion",
             "intro": "Adjust the date or attribution for this completion.",
             "submit_label": "Save correction",
+            "next": next_url or "",
+            "cancel_url": next_url or reverse("task_detail", args=[task.pk]),
         },
     )
 
@@ -833,6 +919,7 @@ def completion_edit(request, task_id, completion_id):
 def completion_undo(request, task_id, completion_id, revision_id):
     household = household_for_user(request.user)
     task = get_object_or_404(Task, pk=task_id, household=household)
+    next_url = safe_next_url(request)
 
     def operation():
         with transaction.atomic():
@@ -886,7 +973,11 @@ def completion_undo(request, task_id, completion_id, revision_id):
         messages.success(request, message)
     else:
         messages.error(request, message)
-    return redirect("task_detail", task_id=task.pk)
+    return (
+        redirect(next_url)
+        if next_url
+        else redirect("task_detail", task_id=task.pk)
+    )
 
 
 @require_safe

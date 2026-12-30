@@ -13,10 +13,10 @@
 
 
 <div class="calendar-layout">
-    <details class="calendar-filters" data-calendar-filters open>
+    <details class="calendar-filters" data-calendar-filters data-filter-active="{% if filter_active %}true{% else %}false{% endif %}" open>
         <summary><span class="filter-summary-label">Filter tasks</span>{% if filter_status %}<span class="filter-status">{{ filter_status }}</span>{% endif %}</summary>
         <div class="calendar-filters-body">
-                <a class="button button-quiet filter-reset" href="{{ all_tasks_url }}">All tasks</a>
+                {% if filter_status %}<a class="button button-quiet filter-reset" href="{{ all_tasks_url }}">Clear filter</a>{% endif %}
                 <nav class="filter-group" aria-label="Filter by category">
                     <h2>Categories</h2>
                     <ul>
@@ -51,9 +51,9 @@
                     <h2 id="undated-title">Undated tasks</h2>
                     <ul class="undated-task-list">
                         {% for task in undated_tasks %}
-                            <li><a href="{% url 'task_detail' task.pk %}">{{ task.name }}</a></li>
+                            <li><a href="{% url 'task_detail' task.pk %}?next={{ calendar_next|urlencode }}">{{ task.name }}</a></li>
                         {% empty %}
-                            <li class="filter-empty">Every task has a suggested date.</li>
+                            <li class="filter-empty">{{ undated_empty_note }}</li>
                         {% endfor %}
                     </ul>
                 </section>
@@ -97,7 +97,7 @@
                                                 {% for entry in day.entries %}
                                                     <li class="calendar-entry">
                                                         <span class="calendar-entry-kind is-{{ entry.kind }}">{{ entry.kind_label }}</span>
-                                                        <a href="{% url 'task_detail' entry.task.pk %}">{{ entry.task.name }}</a>
+                                                        <a href="{% url 'task_detail' entry.task.pk %}?next={{ calendar_next|urlencode }}">{{ entry.task.name }}</a>
                                                         {% if entry.archived %}<span class="calendar-entry-archived">Archived task</span>{% endif %}
                                                     </li>
                                                 {% endfor %}
@@ -125,7 +125,7 @@
                                 {% for entry in day.entries %}
                                     <li>
                                         <span class="calendar-entry-kind is-{{ entry.kind }}">{{ entry.kind_label }}</span>
-                                        <a href="{% url 'task_detail' entry.task.pk %}">{{ entry.task.name }}</a>
+                                        <a href="{% url 'task_detail' entry.task.pk %}?next={{ calendar_next|urlencode }}">{{ entry.task.name }}</a>
                                         {% if entry.archived %}<span class="calendar-entry-archived">Archived task</span>{% endif %}
                                         {% if entry.meta %}<span class="calendar-entry-meta">{{ entry.meta }}</span>{% endif %}
                                     </li>

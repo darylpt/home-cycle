@@ -15,13 +15,19 @@ class AccessibleFormMixin:
         super().full_clean()
         for name, field in self.fields.items():
             widget = field.widget
+            field_id = widget.attrs.get("id") or f"id_{name}"
+            described_by = []
             if field.help_text:
-                field_id = widget.attrs.get("id") or f"id_{name}"
-                widget.attrs["aria-describedby"] = f"{field_id}_helptext"
+                described_by.append(f"{field_id}_helptext")
             if name in self.errors:
+                described_by.append(f"{field_id}_error")
                 widget.attrs["aria-invalid"] = "true"
             else:
                 widget.attrs.pop("aria-invalid", None)
+            if described_by:
+                widget.attrs["aria-describedby"] = " ".join(described_by)
+            else:
+                widget.attrs.pop("aria-describedby", None)
 
 
 class SignUpForm(AccessibleFormMixin, UserCreationForm):

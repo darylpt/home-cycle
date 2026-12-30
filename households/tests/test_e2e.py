@@ -46,6 +46,45 @@ async def sign_up_and_open_household(base_url):
             ).to_be_visible()
             await expect(page.get_by_text("Your household", exact=True)).to_be_visible()
             await expect(page.get_by_text("No tasks yet")).to_be_visible()
+            await expect(
+                page.get_by_role("link", name="Invite a household member")
+            ).to_be_visible()
+
+            await expect(page.locator(".primary-nav")).to_be_visible()
+            await expect(page.locator(".mobile-nav")).to_be_hidden()
+            await expect(page.get_by_role("link", name="Tasks", exact=True)).to_have_count(1)
+            await page.set_viewport_size({"width": 390, "height": 844})
+            await expect(page.locator(".primary-nav")).to_be_hidden()
+            await expect(page.locator(".mobile-nav")).to_be_visible()
+            await expect(page.get_by_role("link", name="Tasks", exact=True)).to_have_count(1)
+            await expect(page.get_by_role("link", name="Calendar")).to_have_count(1)
+            await expect(
+                page.get_by_role("link", name="Household members", exact=True)
+            ).to_have_count(1)
+            focusable_header = await page.evaluate(
+                """() => Array.from(document.querySelectorAll("header a, header button"))
+                    .filter((el) => el.offsetParent !== null)
+                    .map((el) => (el.getAttribute("aria-label") || el.textContent).trim())"""
+            )
+            assert focusable_header == [
+                "HomeCycle home",
+                "Sign out",
+                "Tasks",
+                "Calendar",
+                "Household members",
+            ]
+            brand_box = await page.locator(".brand").bounding_box()
+            account_box = await page.locator(".account-menu").bounding_box()
+            nav_box = await page.locator(".mobile-nav").bounding_box()
+            assert brand_box and account_box and nav_box
+            assert abs(brand_box["y"] - account_box["y"]) <= 4
+            assert nav_box["y"] > account_box["y"]
+
+            await page.set_viewport_size({"width": 320, "height": 700})
+            assert await page.evaluate(
+                "document.documentElement.scrollWidth <= window.innerWidth"
+            )
+            await expect(page.locator(".mobile-nav")).to_be_visible()
         finally:
             await browser.close()
 
@@ -75,6 +114,11 @@ async def signup_exposes_installable_pwa(base_url):
             manifest = await response.json()
             assert manifest["name"] == "HomeCycle"
             assert manifest["display"] == "standalone"
+            assert manifest["id"] == "/"
+            assert manifest["lang"] == "en"
+            assert manifest["dir"] == "ltr"
+            viewport = await page.locator('meta[name="viewport"]').get_attribute("content")
+            assert viewport is not None and "viewport-fit=cover" in viewport
             icon_sizes = {
                 size
                 for icon in manifest["icons"]
@@ -109,7 +153,10 @@ async def signup_exposes_installable_pwa(base_url):
             assert sw_response.headers.get("service-worker-allowed") == "/"
             offline_response = await page.request.get(f"{base_url}/offline/")
             assert offline_response.ok
-            assert "You are offline" in await offline_response.text()
+            offline_html = await offline_response.text()
+            assert "You are offline" in offline_html
+            assert "Try again" in offline_html
+            assert "data-offline-retry" in offline_html
 
             await page.wait_for_function(
                 "navigator.serviceWorker && navigator.serviceWorker.getRegistration()"
@@ -151,11 +198,17 @@ async def create_task_archive_and_restore(base_url):
             await page.get_by_role("button", name="Save changes").click()
             task = page.get_by_role("article", name="Maki bath")
             await expect(task).to_contain_text("Target: every 10 days")
-            await task.get_by_role("link", name="View history").click()
-            await page.get_by_role("link", name="Log completion").click()
-            await page.get_by_role("button", name="Save completion").click()
-            await page.get_by_role("link", name="Back to tasks").click()
+            await expect(
+                task.locator('form.quick-log-form input[name="csrfmiddlewaretoken"]')
+            ).to_have_count(1)
+            await task.get_by_role("button", name="Log done today").click()
+            await expect(page).to_have_url(f"{base_url}/")
             task = page.get_by_role("article", name="Maki bath")
+            await expect(task).to_contain_text("Done today")
+            await expect(task).to_contain_text("Last done")
+            await expect(task.get_by_role("link", name="View history")).to_be_visible()
+            await expect(task.get_by_role("link", name="Log earlier date")).to_be_visible()
+            await expect(task.get_by_role("button", name="Archive task")).to_be_visible()
 
             page.remove_listener("dialog", accept_confirmation)
             page.once("dialog", dismiss_confirmation)
@@ -214,11 +267,15 @@ async def log_correct_and_undo_completion(base_url):
                 page.get_by_label("Completed by").locator("option:checked")
             ).to_have_text("history-caregiver")
             await page.get_by_role("button", name="Save completion").click()
+            await expect(page).to_have_url(f"{base_url}/")
 
+            await page.get_by_role("link", name="View history").click()
             await page.get_by_role("link", name="Log completion").click()
             await page.get_by_label("Completion date").fill(older)
             await page.get_by_label("Completed by").select_option("")
             await page.get_by_role("button", name="Save completion").click()
+            await expect(page).to_have_url(f"{base_url}/")
+            await page.get_by_role("link", name="View history").click()
             dates = await page.locator(".history-list time").evaluate_all(
                 "(nodes) => nodes.map((node) => node.getAttribute('datetime'))"
             )
@@ -226,19 +283,40 @@ async def log_correct_and_undo_completion(base_url):
 
             completion = page.get_by_role("article", name=f"Completion {today.isoformat()}")
             await completion.get_by_role("link", name="Correct completion").click()
+            await page.get_by_role("button", name="Save correction").click()
+            await expect(page.get_by_text("No changes to save.")).to_be_visible()
+            await expect(page.locator(".message-info")).to_be_visible()
+            await page.get_by_role("link", name="View history").click()
+
+            completion = page.get_by_role("article", name=f"Completion {today.isoformat()}")
+            await completion.get_by_role("link", name="Correct completion").click()
             await page.get_by_label("Completion date").fill(corrected)
             await page.get_by_label("Completed by").select_option("")
             await page.get_by_role("button", name="Save correction").click()
+            await expect(page).to_have_url(f"{base_url}/")
+            await page.get_by_role("link", name="View history").click()
             corrected_entry = page.get_by_role("article", name=f"Completion {corrected}")
             await expect(corrected_entry).to_contain_text("Unattributed")
+            await expect(corrected_entry).to_contain_text("Edited")
+            await corrected_entry.get_by_text("Correction history (1)").click()
+            await expect(corrected_entry).to_contain_text("Changed by history-caregiver")
             await corrected_entry.get_by_role("button", name="Undo correction").click()
+            await expect(page).to_have_url(f"{base_url}/")
+            await page.get_by_role("link", name="View history").click()
             restored_entry = page.get_by_role("article", name=f"Completion {today.isoformat()}")
             await expect(restored_entry).to_contain_text("history-caregiver")
+            await expect(restored_entry).to_contain_text("Edited")
+            await restored_entry.get_by_text("Correction history (1)").click()
+            await expect(restored_entry).to_contain_text("Undone")
 
             await page.get_by_role("link", name="Log completion").click()
             await page.get_by_label("Completion date").fill(today.isoformat())
             await page.get_by_role("button", name="Save completion").click()
             await expect(page.get_by_text("A completion already exists on this date.")).to_be_visible()
+            await expect(page.locator("#id_completed_on_error")).to_be_visible()
+            await expect(page.get_by_label("Completion date")).to_have_attribute(
+                "aria-describedby", "id_completed_on_error"
+            )
 
             await page.get_by_label("Completion date").evaluate(
                 "(input) => input.removeAttribute('max')"
@@ -282,7 +360,7 @@ async def cadence_summaries_and_schedule_order(base_url):
                 await page.get_by_role("link", name="Log completion").click()
                 await page.get_by_label("Completion date").fill(day.isoformat())
                 await page.get_by_role("button", name="Save completion").click()
-                await page.get_by_role("link", name="Back to tasks").click()
+                await expect(page.get_by_role("article", name=name)).to_be_visible()
 
             await create_task("Never routine", 7)
             await expect(
@@ -354,6 +432,10 @@ async def cadence_summaries_and_schedule_order(base_url):
             corrected_date = today - timedelta(days=18)
             await page.get_by_label("Completion date").fill(corrected_date.isoformat())
             await page.get_by_role("button", name="Save correction").click()
+            await expect(page).to_have_url(f"{base_url}/")
+            await page.get_by_role("article", name="Cadence routine").get_by_role(
+                "link", name="View history"
+            ).click()
             summary = page.get_by_role("region", name="Task summary")
             await expect(summary.locator(".task-cadence")).to_contain_text("4 days")
             await expect(summary).to_contain_text("Done 6 days ago")
@@ -368,6 +450,10 @@ async def cadence_summaries_and_schedule_order(base_url):
                 name=f"Completion {corrected_date.isoformat()}",
             )
             await corrected_entry.get_by_role("button", name="Undo correction").click()
+            await expect(page).to_have_url(f"{base_url}/")
+            await page.get_by_role("article", name="Cadence routine").get_by_role(
+                "link", name="View history"
+            ).click()
             summary = page.get_by_role("region", name="Task summary")
             await expect(summary.locator(".task-cadence")).to_contain_text("6 days")
             await expect(summary).to_contain_text("Done today")
@@ -407,7 +493,7 @@ async def household_invitations_sharing_and_removal(base_url):
             await owner.get_by_role("link", name="View history").click()
             await owner.get_by_role("link", name="Log completion").click()
             await owner.get_by_role("button", name="Save completion").click()
-            await owner.get_by_role("link", name="Back to tasks").click()
+            await expect(owner).to_have_url(f"{base_url}/")
 
             await owner.get_by_role("link", name="Household members").click()
             await owner.get_by_role("button", name="Create invitation link").click()
@@ -416,6 +502,11 @@ async def household_invitations_sharing_and_removal(base_url):
             invite_url = await invite_input.input_value()
             assert invite_url.startswith(f"{base_url}/invitations/")
             await expect(owner.get_by_text("expires in seven days")).to_be_visible()
+            await expect(
+                owner.get_by_text(
+                    "Copy it now — it won't be shown again after you leave this page."
+                )
+            ).to_be_visible()
             await owner.get_by_role("button", name="Copy link").click()
             await expect(owner.locator("[data-copy-status]")).to_have_text(
                 "Link copied."
@@ -426,6 +517,9 @@ async def household_invitations_sharing_and_removal(base_url):
             invitee.set_default_timeout(5000)
             response = await invitee.goto(invite_url)
             assert response is not None and response.status == 200
+            await expect(
+                invitee.get_by_text("Invited by member-inviter")
+            ).to_be_visible()
             await invitee.get_by_label("Username").fill("member-invitee")
             await invitee.get_by_label("Password", exact=True).fill("Sensible-care-pass-42!")
             await invitee.get_by_label("Confirm password").fill("Sensible-care-pass-42!")
@@ -442,6 +536,10 @@ async def household_invitations_sharing_and_removal(base_url):
                 invitee.get_by_label("Completed by").locator("option:checked")
             ).to_have_text("member-invitee")
             await invitee.get_by_role("button", name="Save completion").click()
+            await expect(invitee).to_have_url(f"{base_url}/")
+            await invitee.get_by_role("article", name="Shared bath").get_by_role(
+                "link", name="View history"
+            ).click()
             await expect(
                 invitee.get_by_role("article", name=f"Completion {earlier.isoformat()}")
             ).to_contain_text("Completed by member-invitee")
@@ -497,7 +595,16 @@ async def household_invitations_sharing_and_removal(base_url):
                 owner.get_by_role("article", name=f"Completion {earlier.isoformat()}")
             ).to_contain_text("Completed by member-invitee")
             removed_response = await invitee.goto(f"{base_url}/")
-            assert removed_response is not None and removed_response.status == 404
+            assert removed_response is not None and removed_response.status == 403
+            await expect(
+                invitee.get_by_role("heading", name="No household access")
+            ).to_be_visible()
+            await expect(
+                invitee.get_by_text("not currently a member of a household")
+            ).to_be_visible()
+            await expect(
+                invitee.get_by_role("button", name="Sign out")
+            ).to_be_visible()
         finally:
             await browser.close()
 
@@ -540,8 +647,7 @@ async def household_calendar_shows_logged_completions(base_url):
                 await page.get_by_role("link", name="Log completion").click()
                 await page.get_by_label("Completion date").fill(completed_on.isoformat())
                 await page.get_by_role("button", name="Save completion").click()
-                await expect(page.get_by_role("heading", name=name, exact=True)).to_be_visible()
-                await page.get_by_role("link", name="Back to tasks").click()
+                await expect(page.get_by_role("article", name=name)).to_be_visible()
 
             await create_task("Plant care", interval=3)
             await create_task("Bedding wash")
@@ -599,6 +705,13 @@ async def household_calendar_shows_logged_completions(base_url):
             await expect(agenda).to_be_visible()
             await agenda.get_by_role("link", name="Plant care").first.click()
             await expect(page.get_by_role("heading", name="Plant care", exact=True)).to_be_visible()
+            await expect(
+                page.get_by_role("link", name="Back to calendar")
+            ).to_be_visible()
+            await page.get_by_role("link", name="Back to calendar").click()
+            await expect(
+                page.get_by_role("heading", name=previous_month.strftime("%B %Y"))
+            ).to_be_visible()
             await page.set_viewport_size({"width": 1280, "height": 800})
 
             await page.get_by_role("link", name="Calendar").click()
@@ -658,7 +771,7 @@ async def global_calendar_filters_classified_tasks_and_keeps_undated_tasks(base_
             await page.get_by_role("link", name="Log completion").click()
             await page.get_by_label("Completion date").fill(today.isoformat())
             await page.get_by_role("button", name="Save completion").click()
-            await page.get_by_role("link", name="Back to tasks").click()
+            await expect(page).to_have_url(f"{base_url}/")
 
             await page.get_by_role("link", name="Calendar").click()
             await expect(page.get_by_role("heading", name="Calendar")).to_be_visible()
@@ -699,23 +812,39 @@ async def global_calendar_filters_classified_tasks_and_keeps_undated_tasks(base_
             await expect(page.locator(".calendar-grid").get_by_role("link", name="Maki bath")).to_have_count(expected_bath_entries)
             await expect(undated.get_by_role("link", name="Maki vet")).to_be_visible()
             await expect(undated.get_by_role("link", name="Motorcycle gas")).to_have_count(0)
+            await expect(page.get_by_role("link", name="Clear filter")).to_be_visible()
+            await expect(category_filters.get_by_role("link", name="Dogs", exact=True)).to_have_attribute(
+                "aria-current", "true"
+            )
 
             subcategory_filters = page.get_by_role("navigation", name="Filter by subcategory")
             await subcategory_filters.get_by_role("link", name="Bath", exact=True).click()
             await expect(page.locator(".calendar-grid").get_by_role("link", name="Maki bath")).to_have_count(expected_bath_entries)
             await expect(page.locator(".undated-task-list").get_by_role("link", name="Maki vet")).to_have_count(0)
+            await expect(subcategory_filters.get_by_role("link", name="Bath", exact=True)).to_have_attribute(
+                "aria-current", "true"
+            )
+            await expect(category_filters.get_by_role("link", name="Dogs", exact=True)).not_to_have_attribute(
+                "aria-current", "true"
+            )
+            assert await page.locator('.calendar-filters a[aria-current="true"]').count() == 1
 
             task_filters = page.locator(".task-filter-list")
             await task_filters.get_by_role("link", name="Maki bath", exact=True).click()
             await expect(page.get_by_text("Showing Maki bath", exact=True)).to_be_visible()
             await expect(page.locator(".calendar-grid").get_by_role("link", name="Maki bath")).to_have_count(expected_bath_entries)
+            await expect(page.locator(".undated-task-list")).to_contain_text(
+                "No undated tasks match this filter."
+            )
 
             await page.set_viewport_size({"width": 390, "height": 844})
             filters = page.locator("[data-calendar-filters]")
-            await expect(filters).not_to_have_attribute("open", "")
+            assert await filters.evaluate("(node) => node.open") is True
             await expect(
                 page.get_by_text("Showing Maki bath", exact=True)
             ).to_be_visible()
+            await page.get_by_role("link", name="Clear filter").click()
+            await expect(page.get_by_text("Showing Maki bath", exact=True)).to_have_count(0)
 
             await page.set_viewport_size({"width": 768, "height": 1024})
             await page.get_by_role("link", name="Calendar").click()
@@ -752,6 +881,10 @@ async def global_calendar_filters_classified_tasks_and_keeps_undated_tasks(base_
                 calendar_box is not None
                 and 0 <= calendar_box["x"]
                 and calendar_box["x"] + calendar_box["width"] <= 390
+            )
+            await page.set_viewport_size({"width": 320, "height": 700})
+            assert await page.evaluate(
+                "document.documentElement.scrollWidth <= window.innerWidth"
             )
         finally:
             await browser.close()

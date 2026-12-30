@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
     <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <meta name="description" content="HomeCycle offline fallback page.">
     <meta name="theme-color" content="#f1f4ee">
     <link rel="manifest" href="{% static 'households/manifest.json' %}">
@@ -12,12 +12,14 @@
     <title>Offline · HomeCycle</title>
 </head>
 <body>
-    <main id="main-content" class="page-shell offline-shell" tabindex="-1">
+    <main id="main-content" class="page-shell offline-shell" tabindex="-1" data-offline-state>
         <section class="empty-state offline-state" aria-labelledby="offline-title">
             <div class="empty-icon" aria-hidden="true">✺</div>
             <h1 id="offline-title">You are offline</h1>
             <p>HomeCycle needs a connection to load your household schedule. Reconnect and try again.</p>
+            <button class="button button-primary" type="button" data-offline-retry>Try again</button>
         </section>
     </main>
+    <script src="{% static 'households/app.js' %}" defer></script>
 </body>
 </html>

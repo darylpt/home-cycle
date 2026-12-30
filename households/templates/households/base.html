@@ -3,7 +3,7 @@
 <html lang="en">
 <head>
     <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <meta name="description" content="HomeCycle is a shared household progressive web app for seeing how long it has been since a care task was last done, and who optionally logged it.">
     <meta name="theme-color" content="#f1f4ee">
     <link rel="manifest" href="{% static 'households/manifest.json' %}">
@@ -22,9 +22,7 @@
         {% if request.user.is_authenticated %}
             {% with current=request.resolver_match.url_name %}
                 <nav class="primary-nav" aria-label="Primary">
-                    <a href="{% url 'schedule' %}"{% if current == 'schedule' or current == 'task_detail' or current == 'task_create' or current == 'task_edit' or current == 'archived_tasks' or current == 'completion_create' or current == 'completion_edit' %} aria-current="page"{% endif %}>Tasks</a>
-                    <a href="{% url 'calendar' %}"{% if current == 'calendar' %} aria-current="page"{% endif %}>Calendar</a>
-                    <a href="{% url 'household_members' %}" aria-label="Household members"{% if current == 'household_members' %} aria-current="page"{% endif %}>Members</a>
+                    {% include "households/_nav_links.html" %}
                 </nav>
                 <div class="account-menu">
                     {% if current != 'schedule' and current != 'task_create' and current != 'task_edit' %}<a class="button button-primary nav-add-task" href="{% url 'task_create' %}">+ Add task</a>{% endif %}
@@ -34,6 +32,9 @@
                         <button class="button button-quiet" type="submit">Sign out</button>
                     </form>
                 </div>
+                <nav class="mobile-nav" aria-label="Primary">
+                    {% include "households/_nav_links.html" %}
+                </nav>
             {% endwith %}
         {% endif %}
     </header>

@@ -111,8 +111,10 @@ textarea:focus-visible, summary:focus-visible, [tabindex]:focus-visible {
 }
 .brand { min-height: 44px; display: inline-flex; align-items: center; gap: 0.7rem; color: var(--ink); text-decoration: none; font-size: 1.05rem; font-weight: 750; letter-spacing: -0.04em; }
 .brand-mark { width: 2.1rem; height: 2.1rem; display: grid; place-items: center; border-radius: 50% 50% 50% 0.55rem; color: var(--ink); background: var(--lime); font-size: 1rem; }
-.primary-nav { display: flex; align-items: center; gap: 1.25rem; margin-right: auto; }
-.primary-nav a {
+.primary-nav, .mobile-nav { display: flex; align-items: center; gap: 1.25rem; }
+.primary-nav { margin-right: auto; }
+.mobile-nav { display: none; }
+.primary-nav a, .mobile-nav a {
     min-height: 44px;
     display: inline-flex;
     align-items: center;
@@ -124,8 +126,8 @@ textarea:focus-visible, summary:focus-visible, [tabindex]:focus-visible {
     text-decoration: none;
     transition: color var(--transition-fast), border-color var(--transition-fast);
 }
-.primary-nav a:hover { color: var(--ink); }
-.primary-nav a[aria-current="page"] { border-bottom-color: var(--green); color: var(--ink); }
+.primary-nav a:hover, .mobile-nav a:hover { color: var(--ink); }
+.primary-nav a[aria-current="page"], .mobile-nav a[aria-current="page"] { border-bottom-color: var(--green); color: var(--ink); }
 .nav-add-task { white-space: nowrap; }
 .account-menu { display: flex; align-items: center; gap: 0.85rem; }
 .account-menu form { margin: 0; }
@@ -156,6 +158,7 @@ h3 { letter-spacing: -0.02em; }
 .empty-icon { width: 3rem; height: 3rem; display: grid; place-items: center; margin-bottom: 0.5rem; border-radius: 50% 50% 50% 0.7rem; color: var(--ink); background: var(--lime); font-size: 1.35rem; }
 .empty-state h1, .empty-state h2, .empty-state h3 { margin-bottom: 0.15rem; font-size: 1.25rem; }
 .empty-state p { max-width: 34rem; margin-bottom: 0; color: var(--ink-muted); }
+.empty-state form { margin-top: 0.5rem; }
 .auth-card, .form-card {
     width: min(100%, 560px);
     margin: 1rem auto 0;
@@ -218,6 +221,7 @@ h3 { letter-spacing: -0.02em; }
 .messages { margin-bottom: 1.5rem; }
 .message { padding: 0.8rem 1rem; border-left: 4px solid var(--green); border-radius: var(--radius-xs) 0.65rem 0.65rem var(--radius-xs); color: var(--green-dark); background: var(--mint); }
 .message-error { border-left-color: var(--danger); color: var(--danger); background: var(--danger-wash); }
+.message-info { border-left-color: var(--line-strong); color: var(--ink); background: var(--outside-month); }
 .task-list { display: grid; gap: 0.75rem; }
 .task-card {
     display: grid;
@@ -262,6 +266,22 @@ h3 { letter-spacing: -0.02em; }
 .history-card:last-child { padding-bottom: 0; border-bottom: 0; }
 .history-card h3 { margin-bottom: 0.35rem; font-size: 1rem; }
 .history-card p { margin-bottom: 0; color: var(--ink-muted); font-size: 0.88rem; }
+.badge {
+    display: inline-block;
+    margin-left: 0.4rem;
+    padding: 0.1rem 0.35rem;
+    border-radius: var(--radius-xs);
+    font-size: 0.75rem;
+    font-weight: 700;
+    vertical-align: middle;
+}
+.badge-edited { color: var(--green-dark); background: var(--mint); }
+.revision-undone { color: var(--danger); background: var(--danger-wash); }
+.revision-history { margin-top: 0.45rem; color: var(--ink-muted); font-size: 0.82rem; }
+.revision-history > summary { min-height: 24px; display: inline-flex; align-items: center; cursor: pointer; font-weight: 650; }
+.revision-list { margin: 0.45rem 0 0; padding-left: 1.15rem; display: grid; gap: 0.45rem; }
+.revision-change { margin-bottom: 0.1rem; color: var(--ink); }
+.revision-meta { margin-bottom: 0; }
 .history-empty { min-height: 170px; margin: 0; }
 .section-heading { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
 .section-heading h2 { margin-bottom: 0; }
@@ -271,6 +291,7 @@ h3 { letter-spacing: -0.02em; }
 .invitation-list li > div { display: grid; gap: 0.2rem; color: var(--ink-muted); font-size: 0.86rem; }
 .invitation-list strong { color: var(--ink); }
 .invite-link p, .muted-copy { color: var(--ink-muted); }
+.invite-warning { color: var(--danger); font-weight: 650; }
 .invite-link-row { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 .invite-url {
     flex: 1 1 18rem;
@@ -448,7 +469,7 @@ h3 { letter-spacing: -0.02em; }
 .undated-section { padding-top: 0.9rem; border-top: 1px solid var(--line); }
 .offline-state { min-height: 360px; }
 
-@media (pointer: coarse) {
+@media (any-pointer: coarse) {
     .filter-group a,
     .task-filter-list a,
     .undated-task-list a,
@@ -468,14 +489,16 @@ h3 { letter-spacing: -0.02em; }
 @media (max-width: 680px) {
     .site-header {
         min-height: 64px;
-        gap: 0.4rem 0.75rem;
+        gap: 0.4rem 0.5rem;
         padding: max(0.5rem, env(safe-area-inset-top)) max(1rem, env(safe-area-inset-right)) 0.5rem max(1rem, env(safe-area-inset-left));
     }
-    .brand { font-size: 1rem; }
-    .primary-nav { width: 100%; justify-content: space-between; gap: 0.5rem; margin-right: 0; padding-top: 0.25rem; border-top: 1px solid var(--line); }
-    .primary-nav a { min-height: 44px; font-size: 0.95rem; }
-    .account-menu { width: 100%; margin-left: 0; justify-content: flex-end; flex-wrap: wrap; gap: 0.5rem; }
-    .account-menu .button { padding-inline: 0.55rem; font-size: 0.9rem; white-space: nowrap; }
+    .brand { flex-shrink: 0; font-size: 0.95rem; }
+    .brand-mark { width: 1.9rem; height: 1.9rem; }
+    .primary-nav { display: none; }
+    .mobile-nav { display: flex; width: 100%; justify-content: space-between; gap: 0.5rem; margin-right: 0; padding-top: 0.25rem; border-top: 1px solid var(--line); }
+    .mobile-nav a { min-height: 44px; font-size: 0.95rem; }
+    .account-menu { width: auto; margin-left: auto; min-width: 0; justify-content: flex-end; flex-wrap: wrap; gap: 0.4rem; }
+    .account-menu .button { padding-inline: 0.45rem; font-size: 0.85rem; white-space: nowrap; }
     .account-name { display: none; }
     .button-quiet { background: var(--hover-wash); }
     .button-quiet.button-danger { background: var(--danger-wash); }

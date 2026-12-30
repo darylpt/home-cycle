@@ -40,11 +40,21 @@
         firstInvalid.focus();
     }
 
+    const offlineState = document.querySelector("[data-offline-state]");
+    if (offlineState) {
+        const retryButton = document.querySelector("[data-offline-retry]");
+        if (retryButton) {
+            retryButton.addEventListener("click", () => window.location.reload());
+        }
+        window.addEventListener("online", () => window.location.reload());
+    }
+
     const filters = document.querySelector("[data-calendar-filters]");
     if (filters && window.matchMedia) {
         const mediaQuery = window.matchMedia("(max-width: 680px)");
+        const filterActive = filters.dataset.filterActive === "true";
         const syncFilters = () => {
-            filters.open = !mediaQuery.matches;
+            filters.open = !mediaQuery.matches || filterActive;
         };
         syncFilters();
         if (mediaQuery.addEventListener) {

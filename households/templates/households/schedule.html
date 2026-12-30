@@ -32,14 +32,28 @@
                     {% if task.observed_median_days != None %}
                         <p class="task-cadence">Usually done every {{ task.observed_median_days|floatformat:"-1" }} days</p>
                         <p class="task-cadence-note">Based on {{ task.completion_date_count }} recorded completions</p>
-                    {% else %}
+                    {% elif task.completion_date_count %}
                         <p class="task-cadence">Not enough history ({{ task.completion_date_count }} date{{ task.completion_date_count|pluralize }})</p>
+                    {% else %}
+                        <p class="task-cadence">Not enough history</p>
                     {% endif %}
                     {% if task.suggested_date %}<p class="task-suggestion">Suggested next date: <time datetime="{{ task.suggested_date|date:'Y-m-d' }}">{{ task.suggested_date|date:"M j, Y" }}</time> (estimate, not a deadline)</p>{% endif %}
                 </div>
                 <div class="task-actions">
-                    <a class="button button-primary" href="{% url 'completion_create' task.pk %}">Log done</a>
-                    <a class="button button-quiet" href="{% url 'task_detail' task.pk %}">View history</a>
+                    {% if task.completed_today %}
+                        <a class="button button-primary" href="{% url 'task_detail' task.pk %}?next={{ next_path|urlencode }}">View history</a>
+                        <a class="button button-quiet" href="{% url 'completion_create' task.pk %}?next={{ next_path|urlencode }}">Log earlier date</a>
+                    {% else %}
+                        <form method="post" action="{% url 'completion_create' task.pk %}" class="quick-log-form">
+                            {% csrf_token %}
+                            <input type="hidden" name="completed_on" value="{{ today|date:'Y-m-d' }}">
+                            <input type="hidden" name="attributed_to" value="{{ request.user.pk }}">
+                            <input type="hidden" name="next" value="{{ next_path }}">
+                            <button class="button button-primary" type="submit">Log done today</button>
+                        </form>
+                        <a class="button button-quiet" href="{% url 'completion_create' task.pk %}?next={{ next_path|urlencode }}">Another date</a>
+                        <a class="button button-quiet" href="{% url 'task_detail' task.pk %}?next={{ next_path|urlencode }}">View history</a>
+                    {% endif %}
                     <a class="button button-quiet" href="{% url 'task_edit' task.pk %}">Edit task</a>
                     <form method="post" action="{% url 'task_archive' task.pk %}" data-confirm="Archive {{ task.name }}? You can restore it later.">
                         {% csrf_token %}
@@ -54,6 +68,7 @@
         <div class="empty-icon" aria-hidden="true">✦</div>
         <h2 id="empty-title">No tasks yet</h2>
         <p>Add a household task to start a shared last-done record.</p>
+        <a class="button button-quiet" href="{% url 'household_members' %}">Invite a household member</a>
     </section>
 {% endif %}
 
