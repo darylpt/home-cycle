@@ -3,6 +3,7 @@ from django.contrib.auth import views as auth_views
 from django.urls import path
 
 from . import views
+from .forms import HomeCycleAuthenticationForm
 
 urlpatterns = [
     path("", views.schedule, name="schedule"),
@@ -12,6 +13,7 @@ urlpatterns = [
         "login/",
         auth_views.LoginView.as_view(
             template_name="households/login.html",
+            authentication_form=HomeCycleAuthenticationForm,
             redirect_authenticated_user=True,
         ),
         name="login",
@@ -34,6 +36,8 @@ urlpatterns = [
         name="member_remove",
     ),
     path("invitations/<str:token>/", views.invitation_accept, name="invitation_accept"),
+    path("offline/", views.offline, name="offline"),
+    path("service-worker.js", views.service_worker, name="service_worker"),
     path("tasks/new/", views.task_create, name="task_create"),
     path("tasks/archived/", views.archived_tasks, name="archived_tasks"),
     path("tasks/<int:task_id>/", views.task_detail, name="task_detail"),

@@ -1,5 +1,6 @@
 import os
 from pathlib import Path
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
@@ -64,8 +65,19 @@ AUTH_PASSWORD_VALIDATORS = [
     {"NAME": "django.contrib.auth.password_validation.NumericPasswordValidator"},
 ]
 
+def resolve_time_zone(value=None):
+    time_zone = value or os.environ.get("HOUSEHOLD_TIMEZONE", "UTC")
+    try:
+        ZoneInfo(time_zone)
+    except ZoneInfoNotFoundError as exc:
+        raise RuntimeError(
+            f"HOUSEHOLD_TIMEZONE is not a valid IANA time zone: {time_zone!r}"
+        ) from exc
+    return time_zone
+
+
 LANGUAGE_CODE = "en-us"
-TIME_ZONE = "UTC"
+TIME_ZONE = resolve_time_zone()
 USE_I18N = True
 USE_TZ = True
 

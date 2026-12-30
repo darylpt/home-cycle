@@ -1,4 +1,5 @@
 import hashlib
+import re
 from datetime import timedelta
 
 from asgiref.sync import async_to_sync, sync_to_async
@@ -40,7 +41,10 @@ async def sign_up_and_open_household(base_url):
             await expect(
                 page.get_by_role("link", name="Household members")
             ).to_be_visible()
-            await expect(page.get_by_role("link", name="+ Add task")).to_be_visible()
+            await expect(page.get_by_role("link", name="+ Add task")).to_have_count(0)
+            await expect(
+                page.get_by_role("link", name="Add your first task")
+            ).to_be_visible()
             await expect(page.get_by_text("Your household", exact=True)).to_be_visible()
             await expect(page.get_by_text("No tasks yet")).to_be_visible()
         finally:
@@ -78,11 +82,39 @@ async def signup_exposes_installable_pwa(base_url):
                 for size in icon["sizes"].split()
             }
             assert {"192x192", "512x512"} <= icon_sizes
+            png_icons = [
+                icon for icon in manifest["icons"] if icon["type"] == "image/png"
+            ]
+            assert any(
+                icon["sizes"] == "192x192" and icon["src"].endswith(".png")
+                for icon in png_icons
+            )
+            assert any(
+                icon["sizes"] == "512x512" and icon["src"].endswith(".png")
+                for icon in png_icons
+            )
+            apple_icon = await page.locator('link[rel="apple-touch-icon"]').get_attribute(
+                "href"
+            )
+            assert apple_icon is not None and apple_icon.endswith("apple-touch-icon.png")
+            assert await page.locator('meta[name="description"]').count() == 1
+
+            sw_response = await page.request.get(f"{base_url}/service-worker.js")
+            assert sw_response.ok
+            assert sw_response.headers.get("service-worker-allowed") == "/"
+            offline_response = await page.request.get(f"{base_url}/offline/")
+            assert offline_response.ok
+            assert "You are offline" in await offline_response.text()
 
             await page.wait_for_function(
                 "navigator.serviceWorker && navigator.serviceWorker.getRegistration()"
                 ".then((registration) => Boolean(registration))"
             )
+            scope = await page.evaluate(
+                "navigator.serviceWorker.getRegistration()"
+                ".then((registration) => registration && registration.scope)"
+            )
+            assert scope == f"{base_url}/"
         finally:
             await browser.close()
 
@@ -93,6 +125,7 @@ async def create_task_archive_and_restore(base_url):
         browser = await playwright.chromium.launch(headless=True)
         try:
             page = await browser.new_page()
+            page.on("dialog", accept_confirmation)
             await page.goto(f"{base_url}/signup/")
             await page.get_by_label("Username").fill("task-manager")
             await page.get_by_label("Password", exact=True).fill("Sensible-care-pass-42!")
@@ -119,11 +152,23 @@ async def create_task_archive_and_restore(base_url):
             await page.get_by_role("link", name="Back to tasks").click()
             task = page.get_by_role("article", name="Maki bath")
 
+            page.remove_listener("dialog", accept_confirmation)
+            page.once("dialog", dismiss_confirmation)
+            await task.get_by_role("button", name="Archive task").click()
+            await expect(task).to_be_visible()
+            page.on("dialog", accept_confirmation)
             await task.get_by_role("button", name="Archive task").click()
             await expect(page.get_by_role("heading", name="No tasks yet")).to_be_visible()
             await page.get_by_role("link", name="Archived tasks").click()
             archived_task = page.get_by_role("article", name="Maki bath")
             await expect(archived_task).to_be_visible()
+            await archived_task.get_by_role("link", name="View history").click()
+            await expect(
+                page.get_by_role("heading", name="Maki bath", exact=True)
+            ).to_be_visible()
+            await expect(page.get_by_text("Suggested next date")).to_have_count(0)
+            await page.get_by_role("link", name="Back to archived tasks").click()
+            archived_task = page.get_by_role("article", name="Maki bath")
             await archived_task.get_by_role("button", name="Restore task").click()
             await expect(page.get_by_role("article", name="Maki bath")).to_be_visible()
             restored = page.get_by_role("article", name="Maki bath")
@@ -358,9 +403,15 @@ async def household_invitations_sharing_and_removal(base_url):
 
             await owner.get_by_role("link", name="Household members").click()
             await owner.get_by_role("button", name="Create invitation link").click()
-            invite_url = await owner.locator(".invite-link a").get_attribute("href")
-            assert invite_url is not None
+            invite_input = owner.locator(".invite-link input")
+            await expect(invite_input).to_have_attribute("readonly", "")
+            invite_url = await invite_input.input_value()
+            assert invite_url.startswith(f"{base_url}/invitations/")
             await expect(owner.get_by_text("expires in seven days")).to_be_visible()
+            await owner.get_by_role("button", name="Copy link").click()
+            await expect(owner.locator("[data-copy-status]")).to_have_text(
+                re.compile(r"Link copied\.|Copy failed")
+            )
 
             invitee = await browser.new_page()
             invitee.on("dialog", accept_confirmation)
@@ -389,7 +440,7 @@ async def household_invitations_sharing_and_removal(base_url):
 
             await invitee.get_by_role("link", name="Household members").click()
             await invitee.get_by_role("button", name="Create invitation link").click()
-            await expect(invitee.locator(".invite-link a")).to_be_visible()
+            await expect(invitee.locator(".invite-link input")).to_be_visible()
             invitee.remove_listener("dialog", accept_confirmation)
             invitee.once("dialog", dismiss_confirmation)
             await invitee.get_by_role("button", name="Revoke invitation").click()
@@ -407,7 +458,7 @@ async def household_invitations_sharing_and_removal(base_url):
 
             await owner.goto(f"{base_url}/members/")
             await owner.get_by_role("button", name="Create invitation link").click()
-            revoked_url = await owner.locator(".invite-link a").get_attribute("href")
+            revoked_url = await owner.locator(".invite-link input").input_value()
             assert revoked_url is not None
             await owner.get_by_role("button", name="Revoke invitation").click()
             await expect(owner.get_by_text("Revoked", exact=True)).to_have_count(2)
@@ -415,7 +466,7 @@ async def household_invitations_sharing_and_removal(base_url):
             assert revoked_response is not None and revoked_response.status == 410
 
             await owner.get_by_role("button", name="Create invitation link").click()
-            expired_url = await owner.locator(".invite-link a").get_attribute("href")
+            expired_url = await owner.locator(".invite-link input").input_value()
             assert expired_url is not None
             token = expired_url.rstrip("/").rsplit("/", 1)[-1]
             digest = hashlib.sha256(token.encode()).hexdigest()
@@ -455,6 +506,7 @@ async def household_calendar_shows_logged_completions(base_url):
         browser = await playwright.chromium.launch(headless=True)
         try:
             page = await browser.new_page()
+            page.on("dialog", accept_confirmation)
             page.set_default_timeout(5000)
             await page.goto(f"{base_url}/signup/")
             await page.get_by_label("Username").fill("calendar-caregiver")
@@ -517,6 +569,13 @@ async def household_calendar_shows_logged_completions(base_url):
             )
             await expect(blank_day.get_by_role("link")).to_have_count(0)
             await page.set_viewport_size({"width": 390, "height": 844})
+
+            filters = page.locator("[data-calendar-filters]")
+            filters_box = await filters.bounding_box()
+            main_box = await page.locator(".calendar-main").bounding_box()
+            assert filters_box is not None and main_box is not None
+            assert filters_box["y"] <= main_box["y"]
+            await expect(filters).not_to_have_attribute("open", "")
 
             agenda = page.locator(".calendar-agenda")
             await expect(agenda).to_be_visible()
@@ -642,6 +701,22 @@ async def global_calendar_filters_classified_tasks_and_keeps_undated_tasks(base_
             await task_filters.get_by_role("link", name="Maki bath", exact=True).click()
             await expect(page.get_by_text("Showing Maki bath", exact=True)).to_be_visible()
             await expect(page.locator(".calendar-grid").get_by_role("link", name="Maki bath")).to_have_count(expected_bath_entries)
+
+            await page.set_viewport_size({"width": 768, "height": 1024})
+            await page.get_by_role("link", name="Calendar").click()
+            await expect(page.locator(".calendar-grid")).to_be_visible()
+            await expect(page.locator(".weekday-short").first).to_be_visible()
+            grid_box = await page.locator(".calendar-grid").bounding_box()
+            assert grid_box is not None
+            assert grid_box["x"] >= 0 and grid_box["x"] + grid_box["width"] <= 768
+            assert await page.evaluate(
+                "document.documentElement.scrollWidth <= window.innerWidth"
+            )
+            if not same_month:
+                await page.get_by_role("link", name="Next month").click()
+                await expect(
+                    page.get_by_role("heading", name=suggested_date.strftime("%B %Y"))
+                ).to_be_visible()
 
             await page.set_viewport_size({"width": 390, "height": 844})
             await page.get_by_role("link", name="Calendar").click()

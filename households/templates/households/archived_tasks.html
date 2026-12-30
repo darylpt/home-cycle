@@ -17,10 +17,13 @@
                     <p class="task-kind">{% if task.category %}{{ task.category.display_label }} · {% endif %}Archived task</p>
                     <h2 id="archived-task-title-{{ task.pk }}">{{ task.name }}</h2>
                 </div>
-                <form method="post" action="{% url 'task_restore' task.pk %}">
-                    {% csrf_token %}
-                    <button class="button button-primary" type="submit">Restore task</button>
-                </form>
+                <div class="task-actions">
+                    <a class="button button-quiet" href="{% url 'task_detail' task.pk %}">View history</a>
+                    <form method="post" action="{% url 'task_restore' task.pk %}">
+                        {% csrf_token %}
+                        <button class="button button-primary" type="submit">Restore task</button>
+                    </form>
+                </div>
             </article>
         {% endfor %}
     </section>

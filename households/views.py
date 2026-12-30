@@ -1,16 +1,20 @@
 import calendar as month_calendar
 import hashlib
 import secrets
+import time
 from collections import defaultdict
 from datetime import date, timedelta
+from pathlib import Path
 from statistics import median
 from urllib.parse import urlencode
 
+from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth import login
 from django.contrib.auth.decorators import login_required
-from django.db import IntegrityError, transaction
+from django.db import IntegrityError, OperationalError, transaction
 from django.db.models import F
+from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
@@ -27,8 +31,26 @@ from .models import (
 )
 
 
+SQLITE_LOCK_RETRIES = 8
+SQLITE_LOCK_RETRY_DELAY = 0.05
+
+
 def household_for_user(user):
     return get_object_or_404(Household, members__user=user)
+
+
+def is_sqlite_lock_error(exc):
+    return "locked" in str(exc).lower()
+
+
+def run_with_sqlite_retry(operation):
+    for attempt in range(SQLITE_LOCK_RETRIES):
+        try:
+            return operation()
+        except OperationalError as exc:
+            if not is_sqlite_lock_error(exc) or attempt == SQLITE_LOCK_RETRIES - 1:
+                raise
+            time.sleep(SQLITE_LOCK_RETRY_DELAY * (attempt + 1))
 
 
 def add_task_summary(task, completion_dates):
@@ -195,7 +217,7 @@ def invitation_accept(request, token):
         return render(
             request,
             "households/invitation_accept.html",
-            {"invitation": invitation, "form": None},
+            {"invitation": invitation, "form": None, "next": request.get_full_path()},
         )
 
     form = SignUpForm(request.POST or None)
@@ -220,7 +242,7 @@ def invitation_accept(request, token):
     return render(
         request,
         "households/invitation_accept.html",
-        {"invitation": invitation, "form": form},
+        {"invitation": invitation, "form": form, "next": request.get_full_path()},
     )
 
 
@@ -561,7 +583,12 @@ def task_create(request):
     return render(
         request,
         "households/task_form.html",
-        {"form": form, "page_title": "Add a recurring task", "submit_label": "Save task"},
+        {
+            "form": form,
+            "page_title": "Add a recurring task",
+            "intro": "Add a shared record of when this household task was last done.",
+            "submit_label": "Save task",
+        },
     )
 
 
@@ -587,7 +614,12 @@ def task_edit(request, task_id):
     return render(
         request,
         "households/task_form.html",
-        {"form": form, "page_title": "Edit task", "submit_label": "Save changes"},
+        {
+            "form": form,
+            "page_title": "Edit task",
+            "intro": "Update how this task is named, targeted, or classified.",
+            "submit_label": "Save changes",
+        },
     )
 
 
@@ -671,31 +703,47 @@ def completion_create(request, task_id):
         household=household,
         archived_at__isnull=True,
     )
-    form = CompletionForm(
-        request.POST or None,
-        task=task,
-        household=household,
-        current_user=request.user,
-    )
-    if request.method == "POST" and form.is_valid():
-        completion = form.save(commit=False)
-        completion.task = task
-        try:
-            with transaction.atomic():
-                completion.save()
-        except IntegrityError:
-            if not Completion.objects.filter(
-                task=task, completed_on=completion.completed_on
-            ).exists():
-                raise
-            form.add_error("completed_on", "A completion already exists on this date.")
-        else:
-            messages.success(request, "Completion recorded.")
-            return redirect("task_detail", task_id=task.pk)
+
+    def operation():
+        form = CompletionForm(
+            request.POST or None,
+            task=task,
+            household=household,
+            current_user=request.user,
+        )
+        if request.method == "POST" and form.is_valid():
+            completion = form.save(commit=False)
+            completion.task = task
+            try:
+                with transaction.atomic():
+                    completion.save()
+            except IntegrityError:
+                if not Completion.objects.filter(
+                    task=task, completed_on=completion.completed_on
+                ).exists():
+                    raise
+                form.add_error(
+                    "completed_on", "A completion already exists on this date."
+                )
+                return {"form": form, "saved": False}
+            return {"form": form, "saved": True}
+        return {"form": form, "saved": False}
+
+    result = run_with_sqlite_retry(operation)
+    form = result["form"]
+    if result["saved"]:
+        messages.success(request, "Completion recorded.")
+        return redirect("task_detail", task_id=task.pk)
     return render(
         request,
         "households/completion_form.html",
-        {"form": form, "task": task, "page_title": "Log completion", "submit_label": "Save completion"},
+        {
+            "form": form,
+            "task": task,
+            "page_title": "Log completion",
+            "intro": "Record the date this task was last done.",
+            "submit_label": "Save completion",
+        },
     )
 
 
@@ -704,54 +752,79 @@ def completion_create(request, task_id):
 def completion_edit(request, task_id, completion_id):
     household = household_for_user(request.user)
     task = get_object_or_404(Task, pk=task_id, household=household)
-    with transaction.atomic():
-        if request.method == "POST":
-            Completion.objects.filter(pk=completion_id, task=task).update(
-                updated_at=F("updated_at")
-            )
-        completion = get_object_or_404(
-            Completion.objects.select_related("attributed_to"),
-            pk=completion_id,
-            task=task,
-        )
-        previous_completed_on = completion.completed_on
-        previous_attributed_to = completion.attributed_to
-        previous_attributed_to_id = completion.attributed_to_id
-        form = CompletionForm(
-            request.POST or None,
-            instance=completion,
-            task=task,
-            household=household,
-            current_user=request.user,
-        )
-        if request.method == "POST" and form.is_valid():
-            corrected = form.save(commit=False)
-            changes = (
-                previous_completed_on != corrected.completed_on
-                or previous_attributed_to_id != corrected.attributed_to_id
-            )
-            if changes:
-                CompletionRevision.objects.create(
-                    completion=completion,
-                    previous_completed_on=previous_completed_on,
-                    previous_attributed_to=previous_attributed_to,
-                    new_completed_on=corrected.completed_on,
-                    new_attributed_to=corrected.attributed_to,
-                    changed_by=request.user,
+
+    def operation():
+        with transaction.atomic():
+            if request.method == "POST":
+                Completion.objects.filter(pk=completion_id, task=task).update(
+                    updated_at=F("updated_at")
                 )
-                corrected.save()
-            messages.success(request, "Completion corrected.")
-            return redirect("task_detail", task_id=task.pk)
-        return render(
-            request,
-            "households/completion_form.html",
-            {
-                "form": form,
-                "task": task,
-                "page_title": "Correct completion",
-                "submit_label": "Save correction",
-            },
-        )
+            completion = get_object_or_404(
+                Completion.objects.select_related("attributed_to"),
+                pk=completion_id,
+                task=task,
+            )
+            previous_completed_on = completion.completed_on
+            previous_attributed_to = completion.attributed_to
+            previous_attributed_to_id = completion.attributed_to_id
+            form = CompletionForm(
+                request.POST or None,
+                instance=completion,
+                task=task,
+                household=household,
+                current_user=request.user,
+            )
+            if request.method == "POST" and form.is_valid():
+                corrected = form.save(commit=False)
+                changes = (
+                    previous_completed_on != corrected.completed_on
+                    or previous_attributed_to_id != corrected.attributed_to_id
+                )
+                if changes:
+                    try:
+                        with transaction.atomic():
+                            corrected.save()
+                    except IntegrityError:
+                        if not (
+                            Completion.objects.filter(
+                                task=task, completed_on=corrected.completed_on
+                            )
+                            .exclude(pk=completion.pk)
+                            .exists()
+                        ):
+                            raise
+                        form.add_error(
+                            "completed_on",
+                            "A completion already exists on this date.",
+                        )
+                        return {"form": form, "saved": False}
+                    CompletionRevision.objects.create(
+                        completion=completion,
+                        previous_completed_on=previous_completed_on,
+                        previous_attributed_to=previous_attributed_to,
+                        new_completed_on=corrected.completed_on,
+                        new_attributed_to=corrected.attributed_to,
+                        changed_by=request.user,
+                    )
+                return {"form": form, "saved": True}
+            return {"form": form, "saved": False}
+
+    result = run_with_sqlite_retry(operation)
+    form = result["form"]
+    if result["saved"]:
+        messages.success(request, "Completion corrected.")
+        return redirect("task_detail", task_id=task.pk)
+    return render(
+        request,
+        "households/completion_form.html",
+        {
+            "form": form,
+            "task": task,
+            "page_title": "Correct completion",
+            "intro": "Adjust the date or attribution for this completion.",
+            "submit_label": "Save correction",
+        },
+    )
 
 
 @login_required
@@ -759,32 +832,69 @@ def completion_edit(request, task_id, completion_id):
 def completion_undo(request, task_id, completion_id, revision_id):
     household = household_for_user(request.user)
     task = get_object_or_404(Task, pk=task_id, household=household)
-    with transaction.atomic():
-        Completion.objects.filter(pk=completion_id, task=task).update(
-            updated_at=F("updated_at")
-        )
-        completion = get_object_or_404(Completion, pk=completion_id, task=task)
-        revision = get_object_or_404(
-            CompletionRevision,
-            pk=revision_id,
-            completion=completion,
-            undone_at__isnull=True,
-        )
-        latest_revision = completion.revisions.filter(undone_at__isnull=True).first()
-        if latest_revision != revision:
-            messages.error(request, "Undo the most recent correction first.")
-            return redirect("task_detail", task_id=task.pk)
-        if Completion.objects.filter(
-            task=task,
-            completed_on=revision.previous_completed_on,
-        ).exclude(pk=completion.pk).exists():
-            messages.error(request, "That date already has a completion and cannot be restored.")
-            return redirect("task_detail", task_id=task.pk)
 
-        completion.completed_on = revision.previous_completed_on
-        completion.attributed_to = revision.previous_attributed_to
-        completion.save(update_fields=("completed_on", "attributed_to", "updated_at"))
-        revision.undone_at = timezone.now()
-        revision.save(update_fields=("undone_at",))
-        messages.success(request, "Correction undone.")
-        return redirect("task_detail", task_id=task.pk)
+    def operation():
+        with transaction.atomic():
+            Completion.objects.filter(pk=completion_id, task=task).update(
+                updated_at=F("updated_at")
+            )
+            completion = get_object_or_404(Completion, pk=completion_id, task=task)
+            revision = get_object_or_404(
+                CompletionRevision,
+                pk=revision_id,
+                completion=completion,
+                undone_at__isnull=True,
+            )
+            latest_revision = completion.revisions.filter(
+                undone_at__isnull=True
+            ).first()
+            if latest_revision != revision:
+                return "error", "Undo the most recent correction first."
+            if Completion.objects.filter(
+                task=task,
+                completed_on=revision.previous_completed_on,
+            ).exclude(pk=completion.pk).exists():
+                return (
+                    "error",
+                    "That date already has a completion and cannot be restored.",
+                )
+
+            completion.completed_on = revision.previous_completed_on
+            completion.attributed_to = revision.previous_attributed_to
+            try:
+                with transaction.atomic():
+                    completion.save(
+                        update_fields=("completed_on", "attributed_to", "updated_at")
+                    )
+            except IntegrityError:
+                return (
+                    "error",
+                    "That date already has a completion and cannot be restored.",
+                )
+            revision.undone_at = timezone.now()
+            revision.save(update_fields=("undone_at",))
+            return "success", "Correction undone."
+
+    outcome, message = run_with_sqlite_retry(operation)
+    if outcome == "success":
+        messages.success(request, message)
+    else:
+        messages.error(request, message)
+    return redirect("task_detail", task_id=task.pk)
+
+
+@require_http_methods(["GET"])
+def offline(request):
+    return render(request, "households/offline.html")
+
+
+@require_http_methods(["GET"])
+def service_worker(request):
+    worker_path = Path(settings.BASE_DIR) / "static" / "households" / "service-worker.js"
+    response = HttpResponse(
+        worker_path.read_text(encoding="utf-8"),
+        content_type="application/javascript",
+    )
+    response["Service-Worker-Allowed"] = "/"
+    response["Cache-Control"] = "no-cache"
+    return response

@@ -14,7 +14,12 @@
     <section class="invite-link" aria-label="New private invitation link" role="status">
         <h2>Share this private link</h2>
         <p>It can be used once and expires in seven days. Anyone with the link can join.</p>
-        <a href="{{ invitation_url }}">{{ invitation_url }}</a>
+        <div class="invite-link-row">
+            <label class="visually-hidden" for="invitation-url">Invitation link</label>
+            <input id="invitation-url" class="invite-url" type="text" readonly value="{{ invitation_url }}" data-invite-url>
+            <button class="button button-quiet" type="button" data-copy-invite>Copy link</button>
+        </div>
+        <p class="copy-status" aria-live="polite" data-copy-status></p>
     </section>
 {% endif %}
 
@@ -33,7 +38,7 @@
                 {% if member.user_id != request.user.pk %}
                     <form method="post" action="{% url 'member_remove' member.pk %}" data-confirm="Remove {{ member.user.username }} from this household? Their past completion records will stay in the history.">
                         {% csrf_token %}
-                        <button class="button button-quiet" type="submit">Remove {{ member.user.username }}</button>
+                        <button class="button button-quiet button-danger" type="submit">Remove {{ member.user.username }}</button>
                     </form>
                 {% endif %}
             </li>
@@ -54,7 +59,7 @@
                     {% if invitation.can_revoke %}
                         <form method="post" action="{% url 'invitation_revoke' invitation.pk %}" data-confirm="Revoke this invitation? Anyone with the link will no longer be able to join.">
                             {% csrf_token %}
-                            <button class="button button-quiet" type="submit">Revoke invitation</button>
+                            <button class="button button-quiet button-danger" type="submit">Revoke invitation</button>
                         </form>
                     {% endif %}
                 </li>

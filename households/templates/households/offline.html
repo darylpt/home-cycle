@@ -1,0 +1,9 @@
+{% extends "households/base.html" %}
+{% block title %}Offline · HomeCycle{% endblock %}
+{% block content %}
+<section class="empty-state offline-state" aria-labelledby="offline-title">
+    <div class="empty-icon" aria-hidden="true">✺</div>
+    <h1 id="offline-title">You are offline</h1>
+    <p>HomeCycle needs a connection to load your household schedule. Reconnect and try again.</p>
+</section>
+{% endblock %}

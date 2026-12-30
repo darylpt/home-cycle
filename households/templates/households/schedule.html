@@ -41,9 +41,9 @@
                     <a class="button button-primary" href="{% url 'completion_create' task.pk %}">Log done</a>
                     <a class="button button-quiet" href="{% url 'task_detail' task.pk %}">View history</a>
                     <a class="button button-quiet" href="{% url 'task_edit' task.pk %}">Edit task</a>
-                    <form method="post" action="{% url 'task_archive' task.pk %}">
+                    <form method="post" action="{% url 'task_archive' task.pk %}" data-confirm="Archive {{ task.name }}? You can restore it later.">
                         {% csrf_token %}
-                        <button class="button button-quiet" type="submit">Archive task</button>
+                        <button class="button button-quiet button-danger" type="submit">Archive task</button>
                     </form>
                 </div>
             </article>

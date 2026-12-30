@@ -1,5 +1,5 @@
 from django import forms
-from django.contrib.auth.forms import UserCreationForm
+from django.contrib.auth.forms import AuthenticationForm, UserCreationForm
 from django.contrib.auth.models import User
 from django.core.exceptions import ValidationError
 from django.db import transaction
@@ -8,7 +8,23 @@ from django.utils import timezone
 from .models import Completion, Task, TaskCategory
 
 
-class SignUpForm(UserCreationForm):
+class AccessibleFormMixin:
+    """Keep widget accessibility attributes in sync with server-side errors."""
+
+    def full_clean(self):
+        super().full_clean()
+        for name, field in self.fields.items():
+            widget = field.widget
+            if field.help_text:
+                field_id = widget.attrs.get("id") or f"id_{name}"
+                widget.attrs["aria-describedby"] = f"{field_id}_helptext"
+            if name in self.errors:
+                widget.attrs["aria-invalid"] = "true"
+            else:
+                widget.attrs.pop("aria-invalid", None)
+
+
+class SignUpForm(AccessibleFormMixin, UserCreationForm):
     class Meta(UserCreationForm.Meta):
         model = User
         fields = ("username",)
@@ -16,25 +32,51 @@ class SignUpForm(UserCreationForm):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields["password2"].label = "Confirm password"
+        for field in self.fields.values():
+            field.widget.attrs.pop("autofocus", None)
+        self.fields["username"].widget.attrs.update(
+            {
+                "autocomplete": "off",
+                "spellcheck": "false",
+                "autocapitalize": "none",
+            }
+        )
 
 
-class TaskForm(forms.ModelForm):
+class HomeCycleAuthenticationForm(AccessibleFormMixin, AuthenticationForm):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["username"].widget.attrs.update(
+            {
+                "autocomplete": "off",
+                "spellcheck": "false",
+                "autocapitalize": "none",
+            }
+        )
+
+
+class TaskForm(AccessibleFormMixin, forms.ModelForm):
     target_interval_days = forms.IntegerField(
         label="Target interval in days",
         required=False,
         min_value=1,
-        widget=forms.NumberInput(attrs={"min": 1, "step": 1}),
+        help_text="Leave blank to see elapsed time without a target interval.",
+        widget=forms.NumberInput(
+            attrs={"min": 1, "step": 1, "inputmode": "numeric"}
+        ),
     )
     category_label = forms.CharField(
         label="Category",
         required=False,
         max_length=60,
+        help_text="Optional. Type a label, or reuse one your household already uses.",
         widget=forms.TextInput(attrs={"autocomplete": "off"}),
     )
     subcategory_label = forms.CharField(
         label="Subcategory",
         required=False,
         max_length=60,
+        help_text="Optional. Refine the category with a more specific label.",
         widget=forms.TextInput(attrs={"autocomplete": "off"}),
     )
 
@@ -51,6 +93,18 @@ class TaskForm(forms.ModelForm):
         self.order_fields(
             ("name", "target_interval_days", "category_label", "subcategory_label")
         )
+        self.fields["name"].widget.attrs.update({"autocomplete": "off"})
+        self.fields["category_label"].widget.attrs["list"] = "category-suggestions"
+        self.fields["subcategory_label"].widget.attrs["list"] = (
+            "subcategory-suggestions"
+        )
+        categories = list(household.task_categories.select_related("parent"))
+        self.category_options = self._unique_labels(
+            category.label for category in categories if category.parent_id is None
+        )
+        self.subcategory_options = self._unique_labels(
+            category.label for category in categories if category.parent_id is not None
+        )
         if self.instance.pk and self.instance.category_id:
             category = self.instance.category
             if category.parent_id:
@@ -58,6 +112,17 @@ class TaskForm(forms.ModelForm):
                 self.initial.setdefault("subcategory_label", category.label)
             else:
                 self.initial.setdefault("category_label", category.label)
+
+    @staticmethod
+    def _unique_labels(labels):
+        seen = set()
+        result = []
+        for label in sorted(labels, key=lambda value: (value.casefold(), value)):
+            key = label.casefold()
+            if key not in seen:
+                seen.add(key)
+                result.append(label)
+        return result
 
     def clean(self):
         cleaned_data = super().clean()
@@ -91,7 +156,7 @@ class TaskForm(forms.ModelForm):
         return task
 
 
-class CompletionForm(forms.ModelForm):
+class CompletionForm(AccessibleFormMixin, forms.ModelForm):
     attributed_to = forms.ModelChoiceField(
         queryset=User.objects.none(),
         required=False,

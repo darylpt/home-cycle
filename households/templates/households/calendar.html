@@ -14,12 +14,12 @@
 
 <div class="calendar-layout">
     <details class="calendar-filters" data-calendar-filters open>
-        <summary>Filter tasks{% if filter_status %} · {{ filter_status }}{% endif %}</summary>
+        <summary>Filter tasks</summary>
         <div class="calendar-filters-body">
                 {% if filter_status %}<p class="filter-status">{{ filter_status }}</p>{% endif %}
                 <a class="button button-quiet filter-reset" href="{{ all_tasks_url }}">All tasks</a>
                 <nav class="filter-group" aria-label="Filter by category">
-                    <h3>Categories</h3>
+                    <h2>Categories</h2>
                     <ul>
                         {% for link in category_links %}
                             <li><a href="{{ link.url }}"{% if link.selected %} aria-current="true"{% endif %}>{{ link.label }}</a></li>
@@ -29,7 +29,7 @@
                     </ul>
                 </nav>
                 <nav class="filter-group" aria-label="Filter by subcategory">
-                    <h3>Subcategories</h3>
+                    <h2>Subcategories</h2>
                     <ul>
                         {% for link in subcategory_links %}
                             <li><a href="{{ link.url }}"{% if link.selected %} aria-current="true"{% endif %}>{{ link.label }}</a></li>
@@ -39,7 +39,7 @@
                     </ul>
                 </nav>
                 <section class="filter-group" aria-labelledby="task-filter-title">
-                    <h3 id="task-filter-title">Tasks</h3>
+                    <h2 id="task-filter-title">Tasks</h2>
                     <ul class="task-filter-list">
                         {% for link in task_links %}
                             <li><a href="{{ link.url }}"{% if link.selected %} aria-current="true"{% endif %}>{{ link.label }}</a></li>
@@ -49,7 +49,7 @@
                     </ul>
                 </section>
                 <section class="undated-section" aria-labelledby="undated-title">
-                    <h3 id="undated-title">Undated tasks</h3>
+                    <h2 id="undated-title">Undated tasks</h2>
                     <ul class="undated-task-list">
                         {% for task in undated_tasks %}
                             <li><a href="{% url 'task_detail' task.pk %}">{{ task.name }}</a></li>
@@ -139,13 +139,4 @@
         {% endif %}
     </div>
 </div>
-
-<script>
-    (() => {
-        const filters = document.querySelector("[data-calendar-filters]");
-        if (filters && window.matchMedia("(max-width: 680px)").matches) {
-            filters.open = false;
-        }
-    })();
-</script>
 {% endblock %}

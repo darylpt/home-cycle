@@ -1,0 +1,74 @@
+(() => {
+    if ("serviceWorker" in navigator) {
+        window.addEventListener("load", () => {
+            navigator.serviceWorker.register("/service-worker.js", { scope: "/" });
+        });
+    }
+
+    document.addEventListener("submit", (event) => {
+        const form = event.target.closest("form[data-confirm]");
+        if (form && !window.confirm(form.dataset.confirm)) {
+            event.preventDefault();
+        }
+    });
+
+    const firstInvalid = document.querySelector('.field [aria-invalid="true"]');
+    if (firstInvalid) {
+        firstInvalid.focus();
+    }
+
+    const filters = document.querySelector("[data-calendar-filters]");
+    if (filters && window.matchMedia) {
+        const mediaQuery = window.matchMedia("(max-width: 680px)");
+        const syncFilters = () => {
+            filters.open = !mediaQuery.matches;
+        };
+        syncFilters();
+        if (mediaQuery.addEventListener) {
+            mediaQuery.addEventListener("change", syncFilters);
+        } else if (mediaQuery.addListener) {
+            mediaQuery.addListener(syncFilters);
+        }
+    }
+
+    document.addEventListener("click", (event) => {
+        const button = event.target.closest("[data-copy-invite]");
+        if (!button) {
+            return;
+        }
+        const section = button.closest(".invite-link");
+        const input = section && section.querySelector("[data-invite-url]");
+        const status = section && section.querySelector("[data-copy-status]");
+        if (!input) {
+            return;
+        }
+        const announce = (text) => {
+            if (status) {
+                status.textContent = text;
+            }
+        };
+        const selectAndCopy = () => {
+            input.focus();
+            input.select();
+            let copied = false;
+            try {
+                copied = document.execCommand("copy");
+            } catch (error) {
+                copied = false;
+            }
+            announce(
+                copied
+                    ? "Link copied."
+                    : "Copy failed. Select the link and copy it manually."
+            );
+        };
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard
+                .writeText(input.value)
+                .then(() => announce("Link copied."))
+                .catch(selectAndCopy);
+        } else {
+            selectAndCopy();
+        }
+    });
+})();
