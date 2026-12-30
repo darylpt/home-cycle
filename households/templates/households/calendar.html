@@ -5,7 +5,7 @@
 <section class="page-heading" aria-labelledby="calendar-title">
     <div class="page-heading-copy">
         <h1 id="calendar-title">Calendar</h1>
-        <p class="intro">See what was completed and what is suggested next. Suggested dates are estimates, not deadlines.</p>
+        <p class="intro">See what was completed, what is scheduled, and what is suggested next. Suggested dates are estimates, not deadlines.</p>
     </div>
 </section>
 
@@ -13,21 +13,24 @@
     <section class="empty-state calendar-empty-state" aria-labelledby="calendar-empty-title">
         <div class="empty-icon" aria-hidden="true">{% include "households/_icon.html" with icon="tasks" %}</div>
         <h2 id="calendar-empty-title">No tasks yet</h2>
-        <p>No active tasks yet. Add a task to see completed and suggested dates here.</p>
+        <p>No active tasks yet. Add a task to see completed, scheduled, and suggested dates here.</p>
         <a class="button button-primary" href="{% url 'task_create' %}">Add a task</a>
     </section>
 {% else %}
 {% if next_dates %}
     <section class="next-dates" aria-labelledby="next-dates-title">
-        <h2 id="next-dates-title">Next suggested dates</h2>
-        <p class="next-dates-note">Estimates from each task's last completion and target interval, not deadlines.</p>
+        <h2 id="next-dates-title">Upcoming dates</h2>
+        <p class="next-dates-note">Recorded next dates and target-interval suggestions (estimates, not deadlines).</p>
         <ol class="next-date-list">
             {% for next_date in next_dates %}
                 <li class="next-date-card">
                     <h3><time datetime="{{ next_date.date|date:'Y-m-d' }}">{% if next_date.date.year != today.year %}{{ next_date.date|date:"D, M j, Y" }}{% else %}{{ next_date.date|date:"D, M j" }}{% endif %}</time></h3>
                     <ul>
                         {% for entry in next_date.entries %}
-                            <li><a href="{% url 'task_detail' entry.task.pk %}?next={{ calendar_next|urlencode }}">{{ entry.task.name }}</a></li>
+                            <li>
+                                <a href="{% url 'task_detail' entry.task.pk %}?next={{ calendar_next|urlencode }}">{{ entry.task.name }}</a>
+                                <span class="tag tag-{{ entry.kind }}">{{ entry.kind_label }}</span>
+                            </li>
                         {% endfor %}
                     </ul>
                 </li>
@@ -103,6 +106,9 @@
                 <span class="calendar-legend-chip is-completed"><span class="calendar-entry-icon" aria-hidden="true">{% include "households/_icon.html" with icon="check" %}</span><span>Completed</span></span>
             </li>
             <li class="calendar-legend-item">
+                <span class="calendar-legend-chip is-scheduled"><span class="calendar-entry-icon" aria-hidden="true">{% include "households/_icon.html" with icon="calendar" %}</span><span>Scheduled</span></span>
+            </li>
+            <li class="calendar-legend-item">
                 <span class="calendar-legend-chip is-suggested"><span class="calendar-entry-icon" aria-hidden="true">{% include "households/_icon.html" with icon="clock" %}</span><span>Suggested (estimate)</span></span>
             </li>
             {% if has_archived_entries %}
@@ -131,7 +137,7 @@
         {% endif %}
 
         <div class="calendar-grid-wrap">
-            <table class="calendar-grid" aria-label="Completed and suggested dates for {{ selected_month|date:'F Y' }}">
+            <table class="calendar-grid" aria-label="Completed, scheduled, and suggested dates for {{ selected_month|date:'F Y' }}">
                 <thead>
                     <tr>
                         {% for weekday in weekdays %}<th scope="col" aria-label="{{ weekday }}"><span class="weekday-long">{{ weekday }}</span><span class="weekday-short" aria-hidden="true">{{ weekday|slice:":3" }}</span></th>{% endfor %}

@@ -815,7 +815,7 @@ async def household_calendar_shows_logged_completions(base_url):
             await expect(
                 page.get_by_role("heading", name=next_month.strftime("%B %Y"))
             ).to_be_visible()
-            await expect(page.get_by_text("No completions or suggested dates in")).to_be_visible()
+            await expect(page.get_by_text("No completions, scheduled dates, or suggested dates in")).to_be_visible()
             await expect(page.locator(".calendar-grid .calendar-entry")).to_have_count(0)
         finally:
             await browser.close()
@@ -861,7 +861,7 @@ async def calendar_shows_next_dates_and_jumps_to_their_month(base_url):
 
             await page.get_by_role("link", name="Calendar").click()
             await expect(page.get_by_role("heading", name="Calendar")).to_be_visible()
-            panel = page.get_by_role("region", name="Next suggested dates")
+            panel = page.get_by_role("region", name="Upcoming dates")
             await expect(panel).to_be_visible()
             suggested_dates = [
                 today + timedelta(days=interval) for interval in intervals
@@ -896,7 +896,7 @@ async def calendar_shows_next_dates_and_jumps_to_their_month(base_url):
                 page.get_by_role("heading", name=empty_month.strftime("%B %Y"))
             ).to_be_visible()
             await expect(
-                page.get_by_text("No completions or suggested dates in")
+                page.get_by_text("No completions, scheduled dates, or suggested dates in")
             ).to_be_visible()
             jump = page.get_by_role(
                 "link", name=f"Jump to {target_month.strftime('%B %Y')}"
@@ -1685,11 +1685,15 @@ async def calendar_encoding_current_month_and_mobile_today(base_url):
             legend = page.locator(".calendar-legend")
             await expect(legend).to_be_visible()
             await expect(legend).to_contain_text("Completed")
+            await expect(legend).to_contain_text("Scheduled")
             await expect(legend).to_contain_text("Suggested (estimate)")
             await expect(legend).to_contain_text("Archived")
-            await expect(legend.locator("svg")).to_have_count(3)
+            await expect(legend.locator("svg")).to_have_count(4)
             await expect(
                 legend.locator(".calendar-legend-chip.is-completed svg")
+            ).to_have_attribute("aria-hidden", "true")
+            await expect(
+                legend.locator(".calendar-legend-chip.is-scheduled svg")
             ).to_have_attribute("aria-hidden", "true")
             await expect(
                 legend.locator(".calendar-legend-chip.is-suggested svg")
@@ -3082,6 +3086,712 @@ async def completion_notes_long_wrapping_mobile_and_200_percent(base_url):
             await browser.close()
 
 
+async def next_date_scheduling_create_log_edit_undo_and_calendar(base_url):
+    today = timezone.localdate()
+    next_month_first = (today.replace(day=28) + timedelta(days=4)).replace(day=1)
+    interval_to_next_month = (next_month_first - today).days
+    updated_next = next_month_first + timedelta(days=2)
+    previous_month = (today.replace(day=1) - timedelta(days=1)).replace(day=1)
+    empty_month = (previous_month - timedelta(days=1)).replace(day=1)
+    target_month_label = next_month_first.replace(day=1).strftime("%B %Y")
+
+    async with async_playwright() as playwright:
+        browser = await playwright.chromium.launch(headless=True)
+        try:
+            page = await browser.new_page(viewport={"width": 1280, "height": 800})
+            page.on("dialog", accept_confirmation)
+            page.set_default_timeout(8000)
+            await page.goto(f"{base_url}/signup/")
+            await page.get_by_label("Username").fill("next-date-scheduling-e2e")
+            await page.get_by_label("Password", exact=True).fill(
+                "Sensible-care-pass-42!"
+            )
+            await page.get_by_label("Confirm password").fill(
+                "Sensible-care-pass-42!"
+            )
+            await page.get_by_role("button", name="Create account").click()
+            await expect(page).to_have_url(f"{base_url}/")
+
+            await page.get_by_role("link", name="Add your first task").click()
+            await page.get_by_label("Task name").fill("Maki vet")
+            await page.get_by_label("Category", exact=True).fill("Dogs")
+            await page.get_by_label("Subcategory", exact=True).fill("Veterinary")
+            await page.get_by_label("Target interval in days").fill("5")
+            await page.get_by_role(
+                "radio", name="Set next date after each completion"
+            ).check()
+            interval_field = page.locator("[data-interval-only-field]")
+            await expect(interval_field).to_be_hidden()
+            await expect(
+                page.get_by_label("Target interval in days")
+            ).to_be_disabled()
+            await expect(
+                page.get_by_role("group", name="Scheduling mode")
+            ).to_be_visible()
+            await expect(page.locator("legend.field-legend")).to_have_text(
+                "Scheduling mode"
+            )
+            await page.get_by_role("button", name="Save task").click()
+            await expect(page).to_have_url(f"{base_url}/")
+
+            await page.get_by_role("link", name="Add a task", exact=True).click()
+            await page.get_by_label("Task name").fill("Maki bath")
+            await expect(
+                page.get_by_role(
+                    "radio", name="Suggest from target interval"
+                )
+            ).to_be_checked()
+            await expect(
+                page.get_by_label("Target interval in days")
+            ).to_be_visible()
+            await page.get_by_label("Target interval in days").fill(
+                str(interval_to_next_month)
+            )
+            await page.get_by_role("button", name="Save task").click()
+            await expect(page).to_have_url(f"{base_url}/")
+
+            vet_card = page.get_by_role("article", name="Maki vet")
+            await expect(vet_card).to_contain_text(
+                "Next date set after each completion"
+            )
+            await expect(vet_card).to_contain_text("No next date set")
+            await expect(vet_card.get_by_text("Suggested")).to_have_count(0)
+            await expect(vet_card).not_to_contain_text("Target:")
+            await expect(
+                vet_card.get_by_role("link", name="Log completion")
+            ).to_be_visible()
+            await expect(vet_card.locator(".quick-log-form")).to_have_count(0)
+            await expect(
+                vet_card.get_by_role("button", name="Log done today")
+            ).to_have_count(0)
+
+            bath_card = page.get_by_role("article", name="Maki bath")
+            await expect(
+                bath_card.get_by_role("button", name="Log done today")
+            ).to_be_visible()
+            await expect(bath_card.locator(".quick-log-form")).to_be_visible()
+            await bath_card.get_by_role("button", name="Log done today").click()
+            await expect(page.locator(".messages")).to_contain_text(
+                "Completion recorded for Maki bath."
+            )
+            await expect(bath_card).to_contain_text("Done today")
+            await expect(bath_card).to_contain_text("Suggested next date:")
+            await expect(
+                bath_card.get_by_role("button", name="Log done today")
+            ).to_have_count(0)
+
+            await vet_card.get_by_role("link", name="Log completion").click()
+            await expect(
+                page.get_by_role("heading", name="Log completion")
+            ).to_be_visible()
+            await expect(page.locator(".intro")).to_contain_text(
+                "an optional next date"
+            )
+            completion_date = page.get_by_label("Completion date")
+            await expect(completion_date).to_have_value(today.isoformat())
+            next_date_input = page.get_by_label("Next date (optional)")
+            await expect(next_date_input).to_be_visible()
+            await expect(next_date_input).to_have_attribute("type", "date")
+            await next_date_input.fill((today - timedelta(days=1)).isoformat())
+            await page.get_by_role("button", name="Save completion").click()
+            await expect(
+                page.get_by_text("Next date cannot be before the completion date.")
+            ).to_be_visible()
+            await expect(next_date_input).to_have_attribute("aria-invalid", "true")
+            await expect(next_date_input).to_have_attribute(
+                "aria-describedby",
+                "id_next_date_helptext id_next_date_error",
+            )
+            error_box = await page.locator("#id_next_date_error").bounding_box()
+            help_box = await page.locator("#id_next_date_helptext").bounding_box()
+            assert error_box and help_box and error_box["y"] < help_box["y"]
+            await next_date_input.fill(next_month_first.isoformat())
+            await page.get_by_label("Note (optional)").fill(
+                "Vet said: bring vaccine card and watch appetite"
+            )
+            await page.get_by_role("button", name="Save completion").click()
+            await expect(page).to_have_url(f"{base_url}/")
+            await expect(page.locator(".messages")).to_contain_text(
+                "Completion recorded."
+            )
+            vet_card = page.get_by_role("article", name="Maki vet")
+            await expect(vet_card.locator(".task-next-date time")).to_have_attribute(
+                "datetime", next_month_first.isoformat()
+            )
+            await expect(vet_card).not_to_contain_text("Suggested")
+            await expect(vet_card).to_contain_text("Done today")
+
+            await vet_card.get_by_role("link", name="Maki vet", exact=True).click()
+            await expect(
+                page.get_by_role("heading", name="Maki vet", exact=True)
+            ).to_be_visible()
+            task_pk = int(re.search(r"/tasks/(\d+)/", page.url).group(1))
+            summary = page.get_by_role("region", name="Task summary")
+            await expect(summary).to_contain_text("Next date:")
+            await expect(summary).to_contain_text(
+                next_month_first.strftime("%b %-d, %Y")
+            )
+            await expect(
+                summary.get_by_role("link", name="Update next date")
+            ).to_be_visible()
+            detail_history = page.locator(".history-section")
+            await expect(detail_history).to_contain_text("Recorded next date:")
+            await expect(detail_history).to_contain_text(
+                "Vet said: bring vaccine card and watch appetite"
+            )
+
+            await summary.get_by_role("link", name="Update next date").click()
+            await expect(
+                page.get_by_role("heading", name="Correct completion")
+            ).to_be_visible()
+            await expect(
+                page.get_by_label("Next date (optional)")
+            ).to_have_value(next_month_first.isoformat())
+            await page.get_by_label("Next date (optional)").fill(
+                updated_next.isoformat()
+            )
+            await page.get_by_role("button", name="Save correction").click()
+            await expect(page).to_have_url(f"{base_url}/")
+            await expect(page.locator(".messages")).to_contain_text(
+                "Completion corrected."
+            )
+            await expect(
+                page.get_by_role("article", name="Maki vet").locator(
+                    ".task-next-date time"
+                )
+            ).to_have_attribute("datetime", updated_next.isoformat())
+
+            await page.get_by_role("article", name="Maki vet").get_by_role(
+                "link", name="Maki vet", exact=True
+            ).click()
+            await expect(
+                page.get_by_role("heading", name="Maki vet", exact=True)
+            ).to_be_visible()
+            await expect(page.locator(".badge-edited")).to_be_visible()
+            completion_card = page.get_by_role(
+                "article",
+                name=f"Completion {today.strftime('%b %-d, %Y')}",
+            )
+            await expect(completion_card).to_contain_text("Edited")
+            await expect(completion_card).to_contain_text(
+                "Correction history (1)"
+            )
+            await completion_card.get_by_text("Correction history (1)").click()
+            revision_line = completion_card.locator(
+                ".revision-next-date-change"
+            )
+            await expect(revision_line).to_be_visible()
+            await expect(revision_line).to_contain_text(
+                next_month_first.strftime("%b %-d, %Y")
+            )
+            await expect(revision_line).to_contain_text(
+                updated_next.strftime("%b %-d, %Y")
+            )
+            await expect(
+                completion_card.locator(
+                    ".revision-next-date-change .visually-hidden"
+                )
+            ).to_have_text(" changed to ")
+            await completion_card.get_by_role(
+                "button", name="Undo correction"
+            ).click()
+            await expect(page).to_have_url(f"{base_url}/")
+            await expect(page.locator(".messages")).to_contain_text(
+                "Correction undone."
+            )
+            await expect(
+                page.get_by_role("article", name="Maki vet").locator(
+                    ".task-next-date time"
+                )
+            ).to_have_attribute("datetime", next_month_first.isoformat())
+
+            await page.goto(f"{base_url}/tasks/{task_pk}/")
+            await expect(
+                page.get_by_role("heading", name="Maki vet", exact=True)
+            ).to_be_visible()
+            await page.get_by_role("link", name="Log completion").click()
+            await page.get_by_label("Completion date").fill(
+                (today - timedelta(days=3)).isoformat()
+            )
+            await page.get_by_label("Next date (optional)").fill(today.isoformat())
+            await page.get_by_label("Note (optional)").fill("Backdated check")
+            await page.get_by_role("button", name="Save completion").click()
+            await expect(
+                page.get_by_role("heading", name="Maki vet", exact=True)
+            ).to_be_visible()
+            await expect(
+                page.get_by_role("region", name="Task summary").locator(
+                    ".task-next-date time"
+                )
+            ).to_have_attribute("datetime", next_month_first.isoformat())
+            older_card = page.get_by_role(
+                "article",
+                name=f"Completion {(today - timedelta(days=3)).strftime('%b %-d, %Y')}",
+            )
+            await expect(older_card).to_contain_text("Recorded next date:")
+            await expect(older_card).to_contain_text(today.strftime("%b %-d, %Y"))
+
+            today_card = page.get_by_role(
+                "article",
+                name=f"Completion {today.strftime('%b %-d, %Y')}",
+            )
+            await today_card.get_by_role("link", name="Correct completion").click()
+            await expect(
+                page.get_by_label("Next date (optional)")
+            ).to_have_value(next_month_first.isoformat())
+            await page.get_by_label("Next date (optional)").fill("")
+            await page.get_by_role("button", name="Save correction").click()
+            await expect(
+                page.get_by_role("heading", name="Maki vet", exact=True)
+            ).to_be_visible()
+            await expect(
+                page.get_by_role("region", name="Task summary")
+            ).to_contain_text("No next date set")
+            await expect(
+                page.get_by_role("region", name="Task summary").get_by_role(
+                    "link", name="Set next date"
+                )
+            ).to_be_visible()
+            await page.get_by_role("region", name="Task summary").get_by_role(
+                "link", name="Set next date"
+            ).click()
+            await expect(
+                page.get_by_label("Next date (optional)")
+            ).to_have_value("")
+            await page.get_by_label("Next date (optional)").fill(
+                next_month_first.isoformat()
+            )
+            await page.get_by_role("button", name="Save correction").click()
+            await expect(
+                page.get_by_role("region", name="Task summary").locator(
+                    ".task-next-date time"
+                )
+            ).to_have_attribute("datetime", next_month_first.isoformat())
+
+            await page.get_by_role("link", name="Tasks", exact=True).click()
+            await expect(
+                page.get_by_role("article", name="Maki vet")
+            ).to_contain_text(
+                next_month_first.strftime("%b %-d, %Y")
+            )
+            await page.get_by_role("link", name="Calendar").click()
+            await expect(
+                page.get_by_role("heading", name="Calendar", exact=True)
+            ).to_be_visible()
+            legend = page.locator(".calendar-legend")
+            await expect(legend).to_contain_text("Completed")
+            await expect(legend).to_contain_text("Scheduled")
+            await expect(legend).to_contain_text("Suggested (estimate)")
+            await expect(
+                legend.locator(".calendar-legend-chip.is-scheduled")
+            ).to_be_visible()
+            await expect(
+                legend.locator(".calendar-legend-chip.is-scheduled svg")
+            ).to_be_visible()
+            completed_style = await page.locator(
+                ".calendar-entry.is-completed .calendar-entry-link"
+            ).first.evaluate(
+                "(el) => { const s = getComputedStyle(el); return {borderTop: s.borderTopStyle, borderLeft: s.borderLeftStyle, bg: s.backgroundColor}; }"
+            )
+            assert completed_style["borderTop"] == "solid"
+            assert completed_style["borderLeft"] == "solid"
+
+            upcoming = page.get_by_role("region", name="Upcoming dates")
+            await expect(upcoming).to_be_visible()
+            await expect(upcoming).to_contain_text("Scheduled")
+            await expect(upcoming).to_contain_text("Suggested")
+            await expect(
+                upcoming.get_by_role("link", name="Maki vet")
+            ).to_be_visible()
+            await expect(
+                upcoming.get_by_role("link", name="Maki bath")
+            ).to_be_visible()
+            await expect(
+                upcoming.locator(".tag-scheduled")
+            ).to_be_visible()
+            await expect(
+                upcoming.locator(".tag-suggested")
+            ).to_be_visible()
+            await expect(upcoming).to_contain_text(
+                next_month_first.strftime("%b %-d")
+            )
+
+            await page.locator(".filter-group").get_by_role(
+                "link", name="Dogs", exact=True
+            ).click()
+            await expect(page).to_have_url(re.compile(r"category=\d+"))
+            await expect(
+                page.get_by_role("region", name="Upcoming dates").get_by_role(
+                    "link", name="Maki vet"
+                )
+            ).to_be_visible()
+            await expect(
+                page.get_by_role("region", name="Upcoming dates").get_by_role(
+                    "link", name="Maki bath"
+                )
+            ).to_have_count(0)
+            await page.get_by_role("link", name="Clear filter").click()
+            await expect(
+                page.get_by_role("region", name="Upcoming dates").get_by_role(
+                    "link", name="Maki bath"
+                )
+            ).to_be_visible()
+
+            current_month = today.replace(day=1)
+            while current_month > empty_month:
+                await page.get_by_role("link", name="Previous month").click()
+                current_month = (
+                    current_month - timedelta(days=1)
+                ).replace(day=1)
+                await expect(
+                    page.get_by_role(
+                        "heading", name=current_month.strftime("%B %Y")
+                    )
+                ).to_be_visible()
+            await expect(
+                page.get_by_text(
+                    "No completions, scheduled dates, or suggested dates in"
+                )
+            ).to_be_visible()
+            jump = page.get_by_role(
+                "link", name=f"Jump to {target_month_label}"
+            )
+            await expect(jump).to_be_visible()
+            await jump.click()
+            await expect(
+                page.get_by_role("heading", name=target_month_label)
+            ).to_be_visible()
+
+            calendar_grid = page.locator(".calendar-grid")
+            scheduled_link = calendar_grid.get_by_role(
+                "link", name="Scheduled next date: Maki vet", exact=True
+            )
+            await expect(scheduled_link).to_be_visible()
+            await expect(
+                calendar_grid.get_by_role(
+                    "link", name="Suggested estimate: Maki bath", exact=True
+                )
+            ).to_be_visible()
+            scheduled_entry = page.locator(
+                ".calendar-grid .calendar-entry.is-scheduled"
+            )
+            await expect(scheduled_entry).to_have_count(1)
+            await expect(
+                scheduled_entry.locator(".calendar-entry-icon svg.icon-calendar")
+            ).to_be_visible()
+            await expect(
+                scheduled_entry.locator(".calendar-entry-icon svg")
+            ).to_have_attribute("aria-hidden", "true")
+            await expect(
+                scheduled_entry.locator(".calendar-entry-note")
+            ).to_have_count(0)
+            scheduled_style = await scheduled_entry.locator(
+                ".calendar-entry-link"
+            ).evaluate(
+                "(el) => { const s = getComputedStyle(el); return {borderTop: s.borderTopStyle, borderLeft: s.borderLeftStyle, bg: s.backgroundColor}; }"
+            )
+            suggested_style = await page.locator(
+                ".calendar-entry.is-suggested .calendar-entry-link"
+            ).first.evaluate(
+                "(el) => { const s = getComputedStyle(el); return {borderTop: s.borderTopStyle, borderLeft: s.borderLeftStyle, bg: s.backgroundColor}; }"
+            )
+            assert scheduled_style["borderTop"] == "solid"
+            assert scheduled_style["borderLeft"] == "double"
+            assert scheduled_style["bg"] == "rgb(245, 238, 220)"
+            assert suggested_style["borderTop"] == "dashed"
+            assert suggested_style["borderLeft"] == "dashed"
+            assert completed_style["bg"] != scheduled_style["bg"]
+            assert suggested_style["bg"] != scheduled_style["bg"]
+
+            await page.locator(".task-filter-list").get_by_role(
+                "link", name="Maki vet", exact=True
+            ).click()
+            await expect(page).to_have_url(re.compile(r"task=\d+"))
+            await expect(
+                page.locator(".calendar-grid").get_by_role(
+                    "link", name="Scheduled next date: Maki vet", exact=True
+                )
+            ).to_be_visible()
+            await expect(
+                page.locator(".calendar-grid").get_by_role(
+                    "link", name="Suggested estimate: Maki bath", exact=True
+                )
+            ).to_have_count(0)
+            await page.get_by_role("link", name="Clear filter").click()
+            await expect(
+                page.locator(".calendar-grid").get_by_role(
+                    "link", name="Suggested estimate: Maki bath", exact=True
+                )
+            ).to_be_visible()
+
+            await page.locator(".calendar-grid").get_by_role(
+                "link", name="Scheduled next date: Maki vet", exact=True
+            ).click()
+            await expect(
+                page.get_by_role("heading", name="Maki vet", exact=True)
+            ).to_be_visible()
+            await page.get_by_role("button", name="Archive task").click()
+            await expect(page).to_have_url(f"{base_url}/")
+            await expect(
+                page.get_by_role("article", name="Maki vet")
+            ).to_have_count(0)
+
+            await page.goto(f"{base_url}/calendar/")
+            await expect(
+                page.get_by_role("heading", name="Calendar", exact=True)
+            ).to_be_visible()
+            await expect(
+                page.locator(".calendar-grid .calendar-entry.is-scheduled")
+            ).to_have_count(0)
+            archived_entry = page.locator(
+                ".calendar-grid .calendar-entry.is-completed.is-archived"
+            ).first
+            await expect(archived_entry).to_be_visible()
+            await expect(archived_entry).to_contain_text("Maki vet")
+            await expect(archived_entry).to_contain_text("Archived")
+            await expect(
+                page.get_by_role("region", name="Upcoming dates").get_by_role(
+                    "link", name="Maki vet"
+                )
+            ).to_have_count(0)
+
+            await page.goto(
+                f"{base_url}/calendar/?month={next_month_first.strftime('%Y-%m')}"
+            )
+            await expect(
+                page.get_by_role("heading", name=target_month_label)
+            ).to_be_visible()
+            await expect(
+                page.locator(".calendar-grid").get_by_role(
+                    "link", name="Scheduled next date: Maki vet", exact=True
+                )
+            ).to_have_count(0)
+            await expect(
+                page.locator(".calendar-grid").get_by_role(
+                    "link", name="Suggested estimate: Maki bath", exact=True
+                )
+            ).to_be_visible()
+
+            await page.goto(f"{base_url}/tasks/{task_pk}/")
+            archived_summary = page.get_by_role("region", name="Task summary")
+            await expect(archived_summary).not_to_contain_text("Next date:")
+            await expect(archived_summary).not_to_contain_text("No next date set")
+            await expect(
+                archived_summary.get_by_role("link", name="Update next date")
+            ).to_have_count(0)
+            await expect(
+                archived_summary.get_by_role("link", name="Set next date")
+            ).to_have_count(0)
+            await expect(
+                page.locator(".history-section").get_by_text(
+                    "Recorded next date:"
+                ).first
+            ).to_be_visible()
+            await page.get_by_role("button", name="Restore task").click()
+            await expect(page).to_have_url(f"{base_url}/")
+            await expect(
+                page.get_by_role("article", name="Maki vet").locator(
+                    ".task-next-date time"
+                )
+            ).to_have_attribute("datetime", next_month_first.isoformat())
+
+            await page.goto(
+                f"{base_url}/calendar/?month={next_month_first.strftime('%Y-%m')}"
+            )
+            await expect(
+                page.locator(".calendar-grid").get_by_role(
+                    "link", name="Scheduled next date: Maki vet", exact=True
+                )
+            ).to_be_visible()
+
+            for width, height in ((390, 844), (320, 700)):
+                await page.set_viewport_size({"width": width, "height": height})
+                await page.goto(
+                    f"{base_url}/calendar/?month={next_month_first.strftime('%Y-%m')}"
+                )
+                await expect(page.locator(".calendar-agenda")).to_be_visible()
+                await expect(page.locator(".calendar-grid")).to_be_hidden()
+                await expect(
+                    page.locator(".calendar-agenda").get_by_role(
+                        "link", name="Scheduled next date: Maki vet", exact=True
+                    )
+                ).to_be_visible()
+                filters = page.locator("[data-calendar-filters]")
+                await expect(filters).not_to_have_attribute("open", "")
+                await filters.locator("summary").click()
+                await expect(filters).to_have_attribute("open", "")
+                await expect(
+                    filters.get_by_role("link", name="Maki vet", exact=True)
+                ).to_be_visible()
+                await assert_no_document_overflow(
+                    page, ("next-date calendar mobile", width)
+                )
+                await assert_containers_no_overflow(
+                    page,
+                    [
+                        ".calendar-main",
+                        ".calendar-agenda",
+                        ".calendar-entry-link",
+                        ".calendar-entry-content",
+                        ".next-dates",
+                        ".calendar-filters",
+                    ],
+                    ("next-date calendar mobile", width),
+                )
+        finally:
+            await browser.close()
+
+
+async def next_date_scheduling_mobile_and_200_percent_resize(base_url):
+    today = timezone.localdate()
+    scheduled_next = (today.replace(day=28) + timedelta(days=4)).replace(day=1)
+    async with async_playwright() as playwright:
+        browser = await playwright.chromium.launch(headless=True)
+        try:
+            owner = await sync_to_async(User.objects.create_user)(
+                username="next-date-resize-owner",
+                password="Sensible-care-pass-42!",
+            )
+            household = await sync_to_async(Household.objects.create)()
+            await sync_to_async(Membership.objects.create)(
+                user=owner, household=household
+            )
+            vet_task = await sync_to_async(Task.objects.create)(
+                household=household,
+                name="Maki vet with a longer scheduled care label",
+                scheduling_mode=Task.SchedulingMode.NEXT_DATE,
+            )
+            vet_completion = await sync_to_async(Completion.objects.create)(
+                task=vet_task,
+                completed_on=today,
+                attributed_to=owner,
+                next_date=scheduled_next,
+                note="Vet instructions with a long line to confirm wrapping stays usable",
+            )
+            await sync_to_async(CompletionRevision.objects.create)(
+                completion=vet_completion,
+                previous_completed_on=today - timedelta(days=2),
+                previous_attributed_to=owner,
+                previous_note="Older vet instructions plus context",
+                previous_next_date=today,
+                new_completed_on=today,
+                new_attributed_to=owner,
+                new_note="Vet instructions with a long line to confirm wrapping stays usable",
+                new_next_date=scheduled_next,
+                changed_by=owner,
+            )
+            bath_task = await sync_to_async(Task.objects.create)(
+                household=household,
+                name="Maki bath",
+                target_interval_days=(scheduled_next - today).days,
+            )
+            await sync_to_async(Completion.objects.create)(
+                task=bath_task,
+                completed_on=today,
+                attributed_to=owner,
+            )
+            detail_path = f"/tasks/{vet_task.pk}/"
+            completion_new_path = f"/tasks/{vet_task.pk}/completions/new/"
+            calendar_path = (
+                f"/calendar/?month={scheduled_next.strftime('%Y-%m')}"
+            )
+
+            page = await browser.new_page(viewport={"width": 1280, "height": 800})
+            page.set_default_timeout(8000)
+            await page.goto(f"{base_url}/login/")
+            await page.get_by_label("Username").fill("next-date-resize-owner")
+            await page.get_by_label("Password").fill("Sensible-care-pass-42!")
+            await page.get_by_role("button", name="Sign in").click()
+            await expect(page).to_have_url(f"{base_url}/")
+
+            async def check_page(path, label, width, height, at_200_percent=False):
+                await page.set_viewport_size({"width": width, "height": height})
+                await page.goto(f"{base_url}{path}")
+                if path == detail_path:
+                    await page.locator(".revision-history > summary").click()
+                    await expect(
+                        page.locator(".revision-next-date-change")
+                    ).to_be_visible()
+                    await expect(
+                        page.locator(".revision-note-change")
+                    ).to_be_visible()
+                if at_200_percent:
+                    await page.evaluate(
+                        '() => { document.documentElement.style.fontSize = "200%"; }'
+                    )
+                await page.evaluate(
+                    "() => new Promise((resolve) => requestAnimationFrame(() => resolve()))"
+                )
+                await assert_no_document_overflow(page, (label, width))
+                await assert_containers_no_overflow(
+                    page,
+                    [
+                        ".page-shell",
+                        ".form-card",
+                        ".field",
+                        ".field-fieldset",
+                        ".task-card",
+                        ".task-summary",
+                        ".history-card",
+                        ".revision-history",
+                        ".revision-list",
+                        ".revision-next-date-change",
+                        ".revision-note-change",
+                        ".calendar-main",
+                        ".calendar-agenda",
+                        ".next-dates",
+                        ".next-date-card",
+                        ".calendar-entry-link",
+                        ".calendar-entry-content",
+                    ],
+                    (label, width),
+                )
+                if path == "/tasks/new/":
+                    await expect(page.locator("legend.field-legend")).to_be_visible()
+                    await expect(
+                        page.locator('input[name="scheduling_mode"]')
+                    ).to_have_count(2)
+                elif path == "/":
+                    await expect(page.locator(".task-list")).to_be_visible()
+                elif path == completion_new_path:
+                    await expect(
+                        page.get_by_label("Next date (optional)")
+                    ).to_be_visible()
+                    await expect(page.locator("#id_note")).to_be_visible()
+                elif path == detail_path:
+                    await expect(
+                        page.get_by_role("region", name="Task summary")
+                    ).to_contain_text("Next date:")
+                    await expect(
+                        page.locator(".history-next-date").first
+                    ).to_contain_text("Recorded next date:")
+                elif path == calendar_path:
+                    await expect(
+                        page.get_by_role("region", name="Upcoming dates")
+                    ).to_be_visible()
+                    await expect(
+                        page.locator(".calendar-grid .calendar-entry.is-scheduled")
+                    ).to_have_count(1)
+                    await expect(
+                        page.locator(".calendar-grid .calendar-entry.is-suggested")
+                    ).to_have_count(1)
+
+            paths = (
+                ("/tasks/new/", "next-date task form"),
+                ("/", "next-date schedule"),
+                (completion_new_path, "next-date completion form"),
+                (detail_path, "next-date detail"),
+                (calendar_path, "next-date calendar"),
+            )
+            for path, label in paths:
+                await check_page(path, label, 1280, 800, at_200_percent=True)
+            for width, height in ((390, 844), (320, 700)):
+                for path, label in paths:
+                    await check_page(path, label, width, height)
+        finally:
+            await browser.close()
+
+
 class HomeCycleBrowserTests(StaticLiveServerTestCase):
     def test_new_member_can_create_account_and_open_empty_household(self):
         async_to_sync(sign_up_and_open_household)(self.live_server_url)
@@ -3171,3 +3881,13 @@ class HomeCycleBrowserTests(StaticLiveServerTestCase):
         async_to_sync(
             completion_notes_long_wrapping_mobile_and_200_percent
         )(self.live_server_url)
+
+    def test_next_date_scheduling_create_log_edit_undo_and_calendar(self):
+        async_to_sync(next_date_scheduling_create_log_edit_undo_and_calendar)(
+            self.live_server_url
+        )
+
+    def test_next_date_scheduling_mobile_and_200_percent_resize(self):
+        async_to_sync(next_date_scheduling_mobile_and_200_percent_resize)(
+            self.live_server_url
+        )

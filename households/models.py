@@ -2,7 +2,7 @@ from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.validators import MinValueValidator
 from django.db import IntegrityError, models, transaction
-from django.db.models import Q
+from django.db.models import F, Q
 
 
 COMPLETION_NOTE_MAX_LENGTH = 2000
@@ -178,8 +178,17 @@ class TaskCategory(models.Model):
 
 
 class Task(models.Model):
+    class SchedulingMode(models.TextChoices):
+        INTERVAL = "interval", "Suggest from target interval"
+        NEXT_DATE = "next_date", "Set next date after each completion"
+
     household = models.ForeignKey(Household, on_delete=models.CASCADE, related_name="tasks")
     name = models.CharField(max_length=120)
+    scheduling_mode = models.CharField(
+        max_length=16,
+        choices=SchedulingMode.choices,
+        default=SchedulingMode.INTERVAL,
+    )
     target_interval_days = models.PositiveIntegerField(
         null=True,
         blank=True,
@@ -201,8 +210,20 @@ class Task(models.Model):
             models.CheckConstraint(
                 condition=Q(target_interval_days__isnull=True) | Q(target_interval_days__gte=1),
                 name="task_interval_positive_or_null",
-            )
+            ),
+            models.CheckConstraint(
+                condition=Q(scheduling_mode__in=("interval", "next_date")),
+                name="task_scheduling_mode_valid",
+            ),
+            models.CheckConstraint(
+                condition=Q(scheduling_mode="interval") | Q(target_interval_days__isnull=True),
+                name="task_next_date_mode_without_target_interval",
+            ),
         ]
+
+    @property
+    def uses_next_date_scheduling(self):
+        return self.scheduling_mode == self.SchedulingMode.NEXT_DATE
 
     def clean(self):
         if self.category_id and self.household_id:
@@ -210,6 +231,18 @@ class Task(models.Model):
                 raise ValidationError(
                     {"category": "Task and category must share a household."}
                 )
+        if self.scheduling_mode not in self.SchedulingMode.values:
+            raise ValidationError(
+                {"scheduling_mode": "Choose a valid scheduling mode."}
+            )
+        if self.uses_next_date_scheduling and self.target_interval_days is not None:
+            raise ValidationError(
+                {
+                    "target_interval_days": (
+                        "Target interval only applies when suggesting from a target interval."
+                    )
+                }
+            )
 
     def save(self, *args, **kwargs):
         self.clean()
@@ -226,6 +259,7 @@ class Completion(models.Model):
         blank=True,
         related_name="attributed_completions",
     )
+    next_date = models.DateField(null=True, blank=True)
     note = models.TextField(
         blank=True,
         default="",
@@ -240,7 +274,11 @@ class Completion(models.Model):
             models.UniqueConstraint(
                 fields=("task", "completed_on"),
                 name="one_completion_per_task_date",
-            )
+            ),
+            models.CheckConstraint(
+                condition=Q(next_date__isnull=True) | Q(next_date__gte=F("completed_on")),
+                name="completion_next_date_not_before_completed_on",
+            ),
         ]
 
     def clean(self):
@@ -252,6 +290,11 @@ class Completion(models.Model):
                     f"{COMPLETION_NOTE_MAX_LENGTH} characters."
                 }
             )
+        if self.next_date is not None and self.completed_on is not None:
+            if self.next_date < self.completed_on:
+                raise ValidationError(
+                    {"next_date": "Next date cannot be before the completion date."}
+                )
 
     def save(self, *args, **kwargs):
         self.clean()
@@ -290,6 +333,8 @@ class CompletionRevision(models.Model):
         default="",
         max_length=COMPLETION_NOTE_MAX_LENGTH,
     )
+    previous_next_date = models.DateField(null=True, blank=True)
+    new_next_date = models.DateField(null=True, blank=True)
     changed_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,
@@ -305,6 +350,10 @@ class CompletionRevision(models.Model):
     @property
     def note_changed(self):
         return self.previous_note != self.new_note
+
+    @property
+    def next_date_changed(self):
+        return self.previous_next_date != self.new_next_date
 
     @property
     def has_long_note_change(self):

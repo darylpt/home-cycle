@@ -465,7 +465,7 @@ class FormAndTemplateImprovementTests(TestCase):
 
     def test_task_edit_uses_context_intro_and_archive_confirm_and_danger_class(self):
         edit = self.client.get(reverse("task_edit", args=[self.task.pk]))
-        self.assertContains(edit, "Update how this task is named, targeted, or classified.")
+        self.assertContains(edit, "Update how this task is named, scheduled, or classified.")
         self.assertNotContains(edit, "+ Add task")
         create = self.client.get(reverse("task_create"))
         self.assertNotContains(create, "+ Add task")
@@ -474,7 +474,10 @@ class FormAndTemplateImprovementTests(TestCase):
         self.assertNotIn("data-confirm=", html)
         self.assertNotIn("Archive task", html)
         self.assertContains(schedule, "Log another date")
-        self.assertContains(schedule, "Suggested dates are estimates, not deadlines.")
+        self.assertContains(
+            schedule,
+            "Suggested dates are estimates, not deadlines; next-date tasks show the next date you recorded.",
+        )
         detail = self.client.get(reverse("task_detail", args=[self.task.pk]))
         detail_html = detail.content.decode()
         self.assertIn("data-confirm=", detail_html)
@@ -880,10 +883,13 @@ class CalendarEncodingAndContextTests(TestCase):
         html = response.content.decode()
         self.assertIn('class="calendar-legend"', html)
         self.assertIn("Suggested (estimate)", html)
+        self.assertIn("Scheduled", html)
         self.assertIn("calendar-legend-chip is-completed", html)
+        self.assertIn("calendar-legend-chip is-scheduled", html)
         self.assertIn("calendar-legend-chip is-suggested", html)
         self.assertIn("calendar-legend-chip is-archived", html)
         self.assertIn("icon-check", html)
+        self.assertIn("icon-calendar", html)
         self.assertIn("icon-clock", html)
         self.assertIn("icon-archive", html)
         self.assertIn('aria-hidden="true"', html)
@@ -1506,3 +1512,213 @@ class TokenContrastAndCssGuardTests(TestCase):
         )
         self.assertIn("Has note", calendar_entry)
         self.assertNotIn("completion.note", calendar_entry)
+
+
+class ScheduledCssAndMarkupGuardTests(TestCase):
+    def _css(self):
+        return (
+            Path(__file__).resolve().parents[2]
+            / "static"
+            / "households"
+            / "app.css"
+        ).read_text(encoding="utf-8")
+
+    def _token(self, css, name):
+        match = re.search(rf"{re.escape(name)}:\s*(#[0-9a-fA-F]{{6}});", css)
+        self.assertIsNotNone(match, name)
+        return match.group(1)
+
+    def test_scheduled_tokens_and_contrast_ratios(self):
+        css = self._css()
+        amber_800 = self._token(css, "--color-amber-800")
+        amber_700 = self._token(css, "--color-amber-700")
+        wash = self._token(css, "--color-scheduled-wash")
+        paper = self._token(css, "--color-paper")
+        ink_900 = self._token(css, "--color-ink-900")
+        ink_600 = self._token(css, "--color-ink-600")
+        self.assertEqual(amber_800, "#4a3510")
+        self.assertEqual(amber_700, "#7d5a1c")
+        self.assertEqual(wash, "#f5eedc")
+        self.assertIn("--scheduled-ink: var(--color-amber-800);", css)
+        self.assertIn("--scheduled-border: var(--color-amber-700);", css)
+        self.assertIn("--scheduled-wash: var(--color-scheduled-wash);", css)
+        for foreground in (amber_800, ink_900, ink_600):
+            with self.subTest(foreground=foreground, background="scheduled-wash"):
+                self.assertGreaterEqual(_contrast_ratio(foreground, wash), 4.5)
+        self.assertGreaterEqual(_contrast_ratio(amber_700, paper), 4.5)
+
+    def test_css_guardrails_for_scheduled_kind_forms_and_next_date_history(self):
+        css = self._css()
+        self.assertRegex(
+            css,
+            r"\.calendar-entry\.is-scheduled \.calendar-entry-link,\s*"
+            r"\.calendar-legend-chip\.is-scheduled \{[^}]*"
+            r"border: 1px solid var\(--scheduled-border\);[^}]*"
+            r"border-left: 4px double var\(--scheduled-border\);[^}]*"
+            r"background: var\(--scheduled-wash\);",
+        )
+        self.assertIn("border-left: 4px double", css)
+        self.assertIn("[hidden] { display: none !important; }", css)
+        for selector in (
+            ".field-fieldset",
+            ".field-legend",
+            ".radio-group",
+            ".radio-option",
+            ".radio-option:has(input:checked)",
+            '.field .radio-option input[type="radio"]',
+            ".task-next-date",
+            ".task-next-date.is-unset",
+            ".task-next-date-action",
+            ".history-next-date",
+            ".revision-next-date-change",
+            ".revision-next-date-label",
+            ".revision-next-date-empty",
+            ".next-date-card li",
+            ".tag-scheduled",
+            ".tag-suggested",
+            ".task-next-date-action a",
+        ):
+            with self.subTest(selector=selector):
+                self.assertIn(selector, css)
+        radio_rule = re.search(
+            r'\.field \.radio-option input\[type="radio"\]\s*\{([^}]*)\}',
+            css,
+            re.S,
+        )
+        self.assertIsNotNone(radio_rule)
+        self.assertIn("width: 1.15rem;", radio_rule.group(1))
+        self.assertIn("height: 1.15rem;", radio_rule.group(1))
+        self.assertIn("min-height: 0;", radio_rule.group(1))
+        radio_option_rule = re.search(r"\.radio-option\s*\{([^}]*)\}", css, re.S)
+        self.assertIsNotNone(radio_option_rule)
+        self.assertIn("min-height: 44px;", radio_option_rule.group(1))
+        self.assertIn("cursor: pointer;", radio_option_rule.group(1))
+        for preserved in (
+            ".calendar-entry.is-suggested .calendar-entry-link",
+            "border: 1px dashed var(--green);",
+            "border-left: 3px dashed var(--green);",
+            ".calendar-entry.is-completed .calendar-entry-link",
+            "border-left: 3px solid var(--green);",
+            ".calendar-entry.is-archived .calendar-entry-link",
+        ):
+            self.assertIn(preserved, css)
+
+    def test_csp_markup_safety_across_scheduling_templates(self):
+        templates_dir = (
+            Path(__file__).resolve().parents[1] / "templates" / "households"
+        )
+        for name in (
+            "schedule.html",
+            "task_form.html",
+            "completion_form.html",
+            "_form_field.html",
+            "task_detail.html",
+            "calendar.html",
+            "_calendar_entry.html",
+            "_icon.html",
+        ):
+            markup = (templates_dir / name).read_text(encoding="utf-8")
+            with self.subTest(template=name):
+                self.assertNotIn("style=", markup)
+                self.assertNotIn("<script", markup)
+                self.assertIsNone(
+                    re.search(r"\son[a-z]+\s*=", markup),
+                    name,
+                )
+
+    def test_app_js_has_progressive_scheduling_mode_toggle_hook(self):
+        app_js = (
+            Path(__file__).resolve().parents[2]
+            / "static"
+            / "households"
+            / "app.js"
+        ).read_text(encoding="utf-8")
+        for hook in (
+            "[data-task-form]",
+            "[data-interval-only-field]",
+            'input[name="scheduling_mode"]',
+            "intervalField.hidden = isNextDate",
+            "intervalInput.disabled = isNextDate",
+            'selected.value === "next_date"',
+        ):
+            with self.subTest(hook=hook):
+                self.assertIn(hook, app_js)
+
+
+class SchedulingFormMarkupTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(
+            username="scheduling-form-user",
+            password="Scheduling-pass-42!",
+        )
+        self.household = Household.objects.create()
+        Membership.objects.create(user=self.user, household=self.household)
+        self.client.force_login(self.user)
+
+    def test_task_form_renders_accessible_radio_fieldset_and_interval_hook(self):
+        response = self.client.get(reverse("task_create"))
+        self.assertEqual(response.status_code, 200)
+        html = response.content.decode()
+        self.assertIn('<form method="post" class="form-stack" data-task-form>', html)
+        self.assertIn('<fieldset class="field field-fieldset"', html)
+        self.assertIn('<legend class="field-legend">Scheduling mode</legend>', html)
+        self.assertIn('<div class="radio-group" id="id_scheduling_mode">', html)
+        self.assertIn(
+            'aria-describedby="id_scheduling_mode_helptext"',
+            html.split('<fieldset class="field field-fieldset"', 1)[1].split(">", 1)[0],
+        )
+        self.assertIn('id="id_scheduling_mode_helptext"', html)
+        self.assertIn(
+            "Choose whether HomeCycle estimates a suggested date from a target interval",
+            html,
+        )
+        self.assertRegex(
+            html,
+            r'<label class="radio-option" for="id_scheduling_mode_0">'
+            r'<input[^>]*value="interval"[^>]*>'
+            r'<span>Suggest from target interval</span></label>',
+        )
+        self.assertRegex(
+            html,
+            r'<label class="radio-option" for="id_scheduling_mode_1">'
+            r'<input[^>]*value="next_date"[^>]*>'
+            r'<span>Set next date after each completion</span></label>',
+        )
+        self.assertNotIn('<label for="id_scheduling_mode">', html)
+        self.assertIn('<div class="field" data-interval-only-field>', html)
+        self.assertIn(
+            "switching to next-date scheduling clears any saved target interval.",
+            html,
+        )
+        self.assertEqual(html.count('class="required-mark"'), 1)
+        self.assertIn("Add a shared record of when this household task was last done and how its next date is tracked.", html)
+
+    def test_task_form_invalid_scheduling_mode_renders_inline_error_before_help(self):
+        response = self.client.post(
+            reverse("task_create"),
+            {
+                "name": "Broken task",
+                "scheduling_mode": "bogus",
+                "target_interval_days": "",
+                "category_label": "",
+                "subcategory_label": "",
+            },
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(Task.objects.filter(name="Broken task").exists())
+        html = response.content.decode()
+        fieldset = html.split('<fieldset class="field field-fieldset"', 1)[1].split(
+            ">", 1
+        )[0]
+        self.assertIn(
+            'aria-describedby="id_scheduling_mode_helptext id_scheduling_mode_error"',
+            fieldset,
+        )
+        self.assertIn('aria-invalid="true"', fieldset)
+        self.assertIn('id="id_scheduling_mode_error"', html)
+        self.assertIn('id="id_scheduling_mode_helptext"', html)
+        self.assertLess(
+            html.index('id="id_scheduling_mode_error"'),
+            html.index('id="id_scheduling_mode_helptext"'),
+        )
+        self.assertNotIn("style=", html)

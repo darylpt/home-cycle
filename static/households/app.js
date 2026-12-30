@@ -93,6 +93,39 @@
         }
     }
 
+    const taskForm = document.querySelector("[data-task-form]");
+    if (taskForm) {
+        const intervalField = taskForm.querySelector(
+            "[data-interval-only-field]"
+        );
+        const intervalInput =
+            intervalField &&
+            intervalField.querySelector('input[name="target_interval_days"]');
+        const syncSchedulingMode = () => {
+            const selected = taskForm.querySelector(
+                'input[name="scheduling_mode"]:checked'
+            );
+            const isNextDate = Boolean(
+                selected && selected.value === "next_date"
+            );
+            if (intervalField) {
+                intervalField.hidden = isNextDate;
+            }
+            if (intervalInput) {
+                intervalInput.disabled = isNextDate;
+            }
+        };
+        taskForm.addEventListener("change", (event) => {
+            if (
+                event.target.matches &&
+                event.target.matches('input[name="scheduling_mode"]')
+            ) {
+                syncSchedulingMode();
+            }
+        });
+        syncSchedulingMode();
+    }
+
     document.addEventListener("click", (event) => {
         const button = event.target.closest("[data-copy-invite]");
         if (!button) {

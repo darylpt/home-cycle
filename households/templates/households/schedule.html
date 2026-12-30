@@ -4,7 +4,7 @@
 <section class="page-heading" aria-labelledby="home-title">
     <div class="page-heading-copy">
         <h1 id="home-title">Tasks</h1>
-        <p class="intro">See how long it has been since each task was last done. Suggested dates are estimates, not deadlines.</p>
+        <p class="intro">See how long it has been since each task was last done. Suggested dates are estimates, not deadlines; next-date tasks show the next date you recorded.</p>
     </div>
     {% if tasks %}<a class="button button-primary" href="{% url 'task_create' %}">Add a task</a>{% endif %}
 </section>
@@ -27,7 +27,13 @@
                     {% else %}
                         <p class="task-status">Not logged yet</p>
                     {% endif %}
-                    {% if task.target_interval_days %}<p class="task-interval">Target: every {{ task.target_interval_days }} day{{ task.target_interval_days|pluralize }}</p>{% else %}<p class="task-interval">No target interval</p>{% endif %}
+                    {% if task.uses_next_date_scheduling %}
+                        <p class="task-interval">Next date set after each completion</p>
+                    {% elif task.target_interval_days %}
+                        <p class="task-interval">Target: every {{ task.target_interval_days }} day{{ task.target_interval_days|pluralize }}</p>
+                    {% else %}
+                        <p class="task-interval">No target interval</p>
+                    {% endif %}
                     {% if task.observed_median_days != None %}
                         <p class="task-cadence">Usually done every {{ task.observed_median_days|floatformat:"-1" }} days</p>
                         <p class="task-cadence-note">Based on {{ task.completion_date_count }} recorded completions</p>
@@ -36,12 +42,23 @@
                     {% else %}
                         <p class="task-cadence">Not enough history</p>
                     {% endif %}
-                    {% if task.suggested_date %}<p class="task-suggestion">Suggested next date: <time datetime="{{ task.suggested_date|date:'Y-m-d' }}">{{ task.suggested_date|date:"M j, Y" }}</time></p>{% endif %}
+                    {% if task.uses_next_date_scheduling %}
+                        {% if task.scheduled_next_date %}
+                            <p class="task-next-date">Next date: <time datetime="{{ task.scheduled_next_date|date:'Y-m-d' }}">{{ task.scheduled_next_date|date:"M j, Y" }}</time></p>
+                        {% else %}
+                            <p class="task-next-date is-unset">No next date set</p>
+                        {% endif %}
+                    {% elif task.suggested_date %}
+                        <p class="task-suggestion">Suggested next date: <time datetime="{{ task.suggested_date|date:'Y-m-d' }}">{{ task.suggested_date|date:"M j, Y" }}</time></p>
+                    {% endif %}
                 </div>
                 <div class="task-actions">
                     {% if task.completed_today %}
                         <a class="button button-quiet" href="{% url 'task_detail' task.pk %}?next={{ next_path|urlencode }}">View history</a>
                         <a class="button button-quiet" href="{% url 'completion_create' task.pk %}?next={{ next_path|urlencode }}">Log another date</a>
+                    {% elif task.uses_next_date_scheduling %}
+                        <a class="button button-primary" href="{% url 'completion_create' task.pk %}?next={{ next_path|urlencode }}">Log completion</a>
+                        <a class="button button-quiet" href="{% url 'task_detail' task.pk %}?next={{ next_path|urlencode }}">View history</a>
                     {% else %}
                         <form method="post" action="{% url 'completion_create' task.pk %}" class="quick-log-form">
                             {% csrf_token %}

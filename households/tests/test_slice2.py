@@ -1,5 +1,6 @@
 import hashlib
 import json
+import re
 from datetime import date, timedelta
 from pathlib import Path
 from urllib.parse import quote
@@ -10,6 +11,7 @@ from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
 
+from households.forms import CompletionForm, TaskForm
 from households.models import (
     Completion,
     CompletionRevision,
@@ -1554,7 +1556,7 @@ class CalendarSlice2Tests(Slice2BaseTestCase):
         )
         Completion.objects.create(task=dated, completed_on=self.today)
         unfiltered = self.client.get(reverse("calendar"))
-        self.assertContains(unfiltered, "Every active task has a suggested date.")
+        self.assertContains(unfiltered, "Every active task has a scheduled or suggested date.")
         self.assertNotContains(unfiltered, "Clear filter")
 
         filtered = self.client.get(reverse("calendar"), {"task": dated.pk})
@@ -1624,7 +1626,7 @@ class CalendarNextDatesTests(Slice2BaseTestCase):
         html = response.content.decode()
         self.assertIn('aria-labelledby="next-dates-title"', html)
         self.assertIn('id="next-dates-title"', html)
-        self.assertIn("Next suggested dates", html)
+        self.assertIn("Upcoming dates", html)
         self.assertIn("not deadlines", html)
         self.assertIn(f'{reverse("task_detail", args=[ten.pk])}?next=', html)
 
@@ -2241,3 +2243,1501 @@ class QuickLogTests(Slice2BaseTestCase):
         self.assertContains(response, 'name="next" value="/"')
         self.assertContains(response, 'id="id_completed_on_error"')
         self.assertEqual(self.task.completions.count(), 1)
+
+
+class TaskSummaryNextDateTests(Slice2BaseTestCase):
+    def test_add_task_summary_accepts_plain_dates_and_completion_iterables(self):
+        interval = Task.objects.create(
+            household=self.household,
+            name="Maki bath",
+            target_interval_days=7,
+        )
+        add_task_summary(
+            interval,
+            [self.today - timedelta(days=10), self.today - timedelta(days=3)],
+        )
+        self.assertEqual(interval.completion_date_count, 2)
+        self.assertEqual(interval.last_completed_on, self.today - timedelta(days=3))
+        self.assertIsNone(interval.latest_completion)
+        self.assertEqual(interval.suggested_date, self.today + timedelta(days=4))
+        self.assertIsNone(interval.scheduled_next_date)
+        self.assertEqual(interval.upcoming_date, self.today + timedelta(days=4))
+        self.assertEqual(interval.upcoming_date_kind, "suggested")
+
+        completion = Completion.objects.create(
+            task=interval,
+            completed_on=self.today - timedelta(days=3),
+            next_date=self.today + timedelta(days=1),
+        )
+        add_task_summary(interval, [completion])
+        self.assertEqual(interval.latest_completion, completion)
+        self.assertIsNone(interval.scheduled_next_date)
+        self.assertEqual(interval.suggested_date, self.today + timedelta(days=4))
+        self.assertEqual(interval.upcoming_date_kind, "suggested")
+
+        next_task = Task.objects.create(
+            household=self.household,
+            name="Maki vet",
+            scheduling_mode=Task.SchedulingMode.NEXT_DATE,
+        )
+        scheduled = Completion.objects.create(
+            task=next_task,
+            completed_on=self.today - timedelta(days=5),
+            next_date=self.today + timedelta(days=3),
+        )
+        add_task_summary(next_task, [scheduled])
+        self.assertIsNone(next_task.suggested_date)
+        self.assertEqual(
+            next_task.scheduled_next_date,
+            self.today + timedelta(days=3),
+        )
+        self.assertEqual(
+            next_task.upcoming_date,
+            self.today + timedelta(days=3),
+        )
+        self.assertEqual(next_task.upcoming_date_kind, "scheduled")
+        self.assertEqual(next_task.latest_completion, scheduled)
+
+        maximum = Completion.objects.create(
+            task=next_task,
+            completed_on=self.today - timedelta(days=4),
+            next_date=date.max,
+        )
+        add_task_summary(next_task, list(next_task.completions.all()))
+        self.assertEqual(next_task.scheduled_next_date, date.max)
+        self.assertEqual(next_task.upcoming_date, date.max)
+        self.assertIsNone(next_task.suggested_date)
+        self.assertEqual(next_task.latest_completion, maximum)
+
+    def test_latest_completion_blank_clears_plan_and_backdated_keeps_newer_plan(self):
+        task = Task.objects.create(
+            household=self.household,
+            name="Maki vet",
+            scheduling_mode=Task.SchedulingMode.NEXT_DATE,
+        )
+        older = self.today - timedelta(days=5)
+        completion = Completion.objects.create(
+            task=task,
+            completed_on=older,
+            next_date=self.today + timedelta(days=2),
+        )
+        add_task_summary(task, task.completions.all())
+        self.assertEqual(task.scheduled_next_date, self.today + timedelta(days=2))
+
+        latest = Completion.objects.create(
+            task=task,
+            completed_on=self.today - timedelta(days=1),
+            next_date=None,
+        )
+        add_task_summary(task, task.completions.all())
+        self.assertEqual(task.latest_completion, latest)
+        self.assertIsNone(task.scheduled_next_date)
+        self.assertIsNone(task.upcoming_date)
+        self.assertIsNone(task.upcoming_date_kind)
+
+        backdated = Completion.objects.create(
+            task=task,
+            completed_on=self.today - timedelta(days=3),
+            next_date=self.today + timedelta(days=9),
+        )
+        add_task_summary(task, task.completions.all())
+        self.assertEqual(task.latest_completion, latest)
+        self.assertIsNone(task.scheduled_next_date)
+
+        Completion.objects.filter(pk=latest.pk).update(next_date=self.today + timedelta(days=4))
+        add_task_summary(task, task.completions.all())
+        self.assertEqual(task.scheduled_next_date, self.today + timedelta(days=4))
+        self.assertEqual(backdated.next_date, self.today + timedelta(days=9))
+
+    def test_editing_older_completion_changes_plan_only_when_it_becomes_latest(self):
+        task = Task.objects.create(
+            household=self.household,
+            name="Maki vet",
+            scheduling_mode=Task.SchedulingMode.NEXT_DATE,
+        )
+        older = Completion.objects.create(
+            task=task,
+            completed_on=self.today - timedelta(days=10),
+            next_date=self.today + timedelta(days=4),
+        )
+        newer = Completion.objects.create(
+            task=task,
+            completed_on=self.today - timedelta(days=5),
+            next_date=self.today + timedelta(days=8),
+        )
+        edit_older_url = reverse(
+            "completion_edit", args=[task.pk, older.pk]
+        )
+        self.client.post(
+            edit_older_url,
+            {
+                "completed_on": (self.today - timedelta(days=8)).isoformat(),
+                "attributed_to": "",
+                "next_date": (self.today + timedelta(days=1)).isoformat(),
+            },
+        )
+        add_task_summary(task, task.completions.all())
+        self.assertEqual(task.latest_completion, newer)
+        self.assertEqual(task.scheduled_next_date, self.today + timedelta(days=8))
+
+        self.client.post(
+            edit_older_url,
+            {
+                "completed_on": (self.today - timedelta(days=2)).isoformat(),
+                "attributed_to": "",
+                "next_date": (self.today + timedelta(days=2)).isoformat(),
+            },
+        )
+        older.refresh_from_db()
+        newer.refresh_from_db()
+        add_task_summary(task, task.completions.all())
+        self.assertGreater(older.completed_on, newer.completed_on)
+        self.assertEqual(task.latest_completion, older)
+        self.assertEqual(task.scheduled_next_date, self.today + timedelta(days=2))
+
+
+class CompletionFormNextDateTests(Slice2BaseTestCase):
+    def setUp(self):
+        super().setUp()
+        self.next_task = Task.objects.create(
+            household=self.household,
+            name="Maki vet",
+            scheduling_mode=Task.SchedulingMode.NEXT_DATE,
+        )
+        self.create_url = reverse("completion_create", args=[self.next_task.pk])
+
+    def test_next_date_field_shown_accessibly_for_next_date_task_and_absent_for_interval(self):
+        response = self.client.get(self.create_url)
+        self.assertEqual(response.status_code, 200)
+        form = response.context["form"]
+        self.assertTrue(form.show_next_date)
+        self.assertIn("next_date", form.fields)
+        self.assertEqual(
+            list(form.fields),
+            ["completed_on", "attributed_to", "next_date", "note"],
+        )
+        html = response.content.decode()
+        self.assertIn('<label for="id_next_date">Next date (optional)</label>', html)
+        self.assertIn('id="id_next_date_helptext"', html)
+        self.assertIn(
+            "Optional follow-up or appointment date if you already know it.",
+            html,
+        )
+        self.assertIn(
+            "Record the date this task was done, who did it, an optional next date, and an optional note to remember context.",
+            html,
+        )
+        next_field_row = html.split('<label for="id_next_date">', 1)[1].split(
+            "</div>", 1
+        )[0]
+        self.assertNotIn("required-mark", next_field_row)
+        next_input = html.split('name="next_date"', 1)[1].split(">", 1)[0]
+        self.assertNotIn("max=", next_input)
+        self.assertNotIn("min=", next_input)
+        self.assertLess(
+            html.index('id="id_completed_on"'),
+            html.index('id="id_next_date"'),
+        )
+        self.assertLess(
+            html.index('id="id_next_date"'),
+            html.index('id="id_note"'),
+        )
+
+        interval_create_url = reverse("completion_create", args=[self.task.pk])
+        interval_response = self.client.get(interval_create_url)
+        interval_form = interval_response.context["form"]
+        self.assertFalse(interval_form.show_next_date)
+        self.assertNotIn("next_date", interval_form.fields)
+        interval_html = interval_response.content.decode()
+        self.assertNotIn("Next date (optional)", interval_html)
+        self.assertNotIn('name="next_date"', interval_html)
+        self.assertIn(
+            "Record the date this task was done, who did it, and an optional note to remember context.",
+            interval_html,
+        )
+        injected = self.client.post(
+            interval_create_url,
+            {
+                "completed_on": self.today.isoformat(),
+                "attributed_to": str(self.user.pk),
+                "next_date": (self.today + timedelta(days=5)).isoformat(),
+            },
+        )
+        self.assertEqual(injected.status_code, 302)
+        completion = Completion.objects.get(task=self.task)
+        self.assertIsNone(completion.next_date)
+
+    def test_next_date_validation_rejects_before_completed_on_and_allows_backdated(self):
+        completed_on = self.today - timedelta(days=5)
+        invalid_next = completed_on - timedelta(days=1)
+        response = self.client.post(
+            self.create_url,
+            {
+                "completed_on": completed_on.isoformat(),
+                "attributed_to": str(self.user.pk),
+                "next_date": invalid_next.isoformat(),
+                "note": "Should not save",
+            },
+        )
+        self.assertEqual(response.status_code, 200)
+        form = response.context["form"]
+        self.assertFalse(form.is_valid())
+        self.assertEqual(
+            form.errors["next_date"],
+            ["Next date cannot be before the completion date."],
+        )
+        self.assertFalse(Completion.objects.filter(task=self.next_task).exists())
+        html = response.content.decode()
+        self.assertIn(
+            'aria-describedby="id_next_date_helptext id_next_date_error"',
+            html,
+        )
+        self.assertRegex(
+            html,
+            r'<input[^>]*name="next_date"[^>]*aria-invalid="true"',
+        )
+        self.assertLess(
+            html.index('id="id_next_date_error"'),
+            html.index('id="id_next_date_helptext"'),
+        )
+
+        overdue_completed = self.today - timedelta(days=10)
+        overdue_next = self.today - timedelta(days=2)
+        overdue_response = self.client.post(
+            self.create_url,
+            {
+                "completed_on": overdue_completed.isoformat(),
+                "attributed_to": str(self.user.pk),
+                "next_date": overdue_next.isoformat(),
+                "note": "Backdated checkup\nnext visit scheduled",
+                "next": "/calendar/?month=2026-01",
+            },
+        )
+        self.assertRedirects(overdue_response, "/calendar/?month=2026-01")
+        saved = Completion.objects.get(
+            task=self.next_task,
+            completed_on=overdue_completed,
+        )
+        self.assertEqual(saved.next_date, overdue_next)
+        self.assertEqual(saved.attributed_to, self.user)
+        self.assertEqual(saved.note, "Backdated checkup\nnext visit scheduled")
+
+        equal_response = self.client.post(
+            self.create_url,
+            {
+                "completed_on": (self.today - timedelta(days=1)).isoformat(),
+                "attributed_to": "",
+                "next_date": (self.today - timedelta(days=1)).isoformat(),
+            },
+        )
+        self.assertEqual(equal_response.status_code, 302)
+        self.assertEqual(
+            Completion.objects.get(
+                task=self.next_task,
+                completed_on=self.today - timedelta(days=1),
+            ).next_date,
+            self.today - timedelta(days=1),
+        )
+
+        max_response = self.client.post(
+            self.create_url,
+            {
+                "completed_on": self.today.isoformat(),
+                "attributed_to": "",
+                "next_date": date.max.isoformat(),
+            },
+        )
+        self.assertEqual(max_response.status_code, 302)
+        maximum = Completion.objects.get(
+            task=self.next_task,
+            completed_on=self.today,
+        )
+        self.assertEqual(maximum.next_date, date.max)
+
+    def test_switched_back_interval_edit_shows_preserved_next_date_and_validates(self):
+        interval_task = Task.objects.create(
+            household=self.household,
+            name="Maki bath",
+            target_interval_days=7,
+        )
+        completion = Completion.objects.create(
+            task=interval_task,
+            completed_on=self.today - timedelta(days=5),
+            next_date=self.today - timedelta(days=2),
+        )
+        edit_url = reverse(
+            "completion_edit", args=[interval_task.pk, completion.pk]
+        )
+        response = self.client.get(edit_url)
+        self.assertEqual(response.status_code, 200)
+        form = response.context["form"]
+        self.assertTrue(form.show_next_date)
+        self.assertIn("next_date", form.fields)
+        self.assertEqual(
+            form.fields["next_date"].help_text,
+            "Previously recorded next date. You can clear or adjust it while this task uses interval scheduling.",
+        )
+        self.assertEqual(
+            response.context["page_title"],
+            "Correct completion",
+        )
+        self.assertIn(
+            "Adjust the date, attribution, next date, or note for this completion.",
+            response.content.decode(),
+        )
+
+        invalid = self.client.post(
+            edit_url,
+            {
+                "completed_on": (self.today - timedelta(days=1)).isoformat(),
+                "attributed_to": "",
+                "next_date": (self.today - timedelta(days=2)).isoformat(),
+                "note": "",
+            },
+        )
+        self.assertEqual(invalid.status_code, 200)
+        self.assertEqual(
+            invalid.context["form"].errors["next_date"],
+            ["Next date cannot be before the completion date."],
+        )
+        completion.refresh_from_db()
+        self.assertEqual(completion.completed_on, self.today - timedelta(days=5))
+        self.assertEqual(completion.next_date, self.today - timedelta(days=2))
+
+        cleared = self.client.post(
+            edit_url,
+            {
+                "completed_on": (self.today - timedelta(days=1)).isoformat(),
+                "attributed_to": "",
+                "next_date": "",
+                "note": "",
+            },
+        )
+        self.assertEqual(cleared.status_code, 302)
+        completion.refresh_from_db()
+        self.assertEqual(completion.completed_on, self.today - timedelta(days=1))
+        self.assertIsNone(completion.next_date)
+        hidden = self.client.get(edit_url)
+        self.assertFalse(hidden.context["form"].show_next_date)
+        self.assertNotIn("next_date", hidden.context["form"].fields)
+        self.assertNotIn(
+            "Next date (optional)",
+            hidden.content.decode(),
+        )
+
+        normal = Completion.objects.create(
+            task=self.task,
+            completed_on=self.today,
+        )
+        normal_edit_url = reverse("completion_edit", args=[self.task.pk, normal.pk])
+        hidden_normal = self.client.get(normal_edit_url)
+        self.assertNotIn("next_date", hidden_normal.context["form"].fields)
+        injected = self.client.post(
+            normal_edit_url,
+            {
+                "completed_on": self.today.isoformat(),
+                "attributed_to": "",
+                "next_date": (self.today + timedelta(days=4)).isoformat(),
+                "note": "",
+            },
+            follow=True,
+        )
+        self.assertContains(injected, "No changes to save.")
+        normal.refresh_from_db()
+        self.assertIsNone(normal.next_date)
+
+
+class CompletionRevisionNextDateTests(Slice2BaseTestCase):
+    def setUp(self):
+        super().setUp()
+        self.next_task = Task.objects.create(
+            household=self.household,
+            name="Maki vet",
+            scheduling_mode=Task.SchedulingMode.NEXT_DATE,
+        )
+
+    def test_next_date_only_edits_create_revisions_render_transitions_and_noop(self):
+        completion = Completion.objects.create(
+            task=self.next_task,
+            completed_on=self.today,
+            attributed_to=self.user,
+            next_date=self.today + timedelta(days=5),
+        )
+        self.assertEqual(completion.next_date, self.today + timedelta(days=5))
+        edit_url = reverse(
+            "completion_edit", args=[self.next_task.pk, completion.pk]
+        )
+        detail_url = reverse("task_detail", args=[self.next_task.pk])
+
+        initial_detail = self.client.get(detail_url)
+        self.assertContains(
+            initial_detail,
+            f'Recorded next date: <time datetime="{(self.today + timedelta(days=5)).isoformat()}">',
+            html=False,
+        )
+
+        noop = self.client.post(
+            edit_url,
+            {
+                "completed_on": self.today.isoformat(),
+                "attributed_to": str(self.user.pk),
+                "next_date": (self.today + timedelta(days=5)).isoformat(),
+                "note": "",
+            },
+            follow=True,
+        )
+        self.assertContains(noop, "No changes to save.")
+        self.assertFalse(CompletionRevision.objects.exists())
+
+        changed = self.client.post(
+            edit_url,
+            {
+                "completed_on": self.today.isoformat(),
+                "attributed_to": str(self.user.pk),
+                "next_date": (self.today + timedelta(days=10)).isoformat(),
+                "note": "",
+            },
+            follow=True,
+        )
+        self.assertContains(changed, "Completion corrected.")
+        self.assertContains(changed, "Edited")
+        revision = CompletionRevision.objects.get(completion=completion)
+        self.assertEqual(revision.previous_next_date, self.today + timedelta(days=5))
+        self.assertEqual(revision.new_next_date, self.today + timedelta(days=10))
+        self.assertTrue(revision.next_date_changed)
+        self.assertFalse(revision.note_changed)
+        html = changed.content.decode()
+        self.assertIn('class="revision-next-date-change"', html)
+        self.assertIn('<span class="revision-next-date-label">Next date:</span>', html)
+        self.assertIn((self.today + timedelta(days=5)).strftime("%b %-d, %Y"), html)
+        self.assertIn((self.today + timedelta(days=10)).strftime("%b %-d, %Y"), html)
+        self.assertIn(
+            '<span aria-hidden="true">&rarr;</span><span class="visually-hidden"> changed to </span>',
+            html,
+        )
+        self.assertNotIn('class="revision-note-change"', html)
+
+        cleared = self.client.post(
+            edit_url,
+            {
+                "completed_on": self.today.isoformat(),
+                "attributed_to": str(self.user.pk),
+                "next_date": "",
+                "note": "",
+            },
+            follow=True,
+        )
+        self.assertContains(cleared, "No next date set")
+        clear_html = cleared.content.decode()
+        self.assertIn('<span class="revision-next-date-empty">Not set</span>', clear_html)
+        self.assertIn("Correction history (2)", clear_html)
+        completion.refresh_from_db()
+        self.assertIsNone(completion.next_date)
+        latest_revision = completion.revisions.first()
+        self.assertEqual(latest_revision.previous_next_date, self.today + timedelta(days=10))
+        self.assertIsNone(latest_revision.new_next_date)
+        self.assertTrue(latest_revision.next_date_changed)
+
+        restored = self.client.post(
+            edit_url,
+            {
+                "completed_on": self.today.isoformat(),
+                "attributed_to": str(self.user.pk),
+                "next_date": (self.today + timedelta(days=2)).isoformat(),
+                "note": "",
+            },
+            follow=True,
+        )
+        self.assertContains(restored, "Correction history (3)")
+        final_revision = completion.revisions.first()
+        self.assertIsNone(final_revision.previous_next_date)
+        self.assertEqual(final_revision.new_next_date, self.today + timedelta(days=2))
+
+    def test_next_date_and_note_edit_revision_and_undo_restores_all_fields(self):
+        completion = Completion.objects.create(
+            task=self.next_task,
+            completed_on=self.today - timedelta(days=2),
+            attributed_to=self.user,
+            note="Old note",
+            next_date=self.today + timedelta(days=5),
+        )
+        edit_url = reverse(
+            "completion_edit", args=[self.next_task.pk, completion.pk]
+        )
+        response = self.client.post(
+            edit_url,
+            {
+                "completed_on": (self.today - timedelta(days=1)).isoformat(),
+                "attributed_to": "",
+                "next_date": (self.today + timedelta(days=9)).isoformat(),
+                "note": "New note",
+            },
+            follow=True,
+        )
+        self.assertContains(response, "Completion corrected.")
+        html = response.content.decode()
+        self.assertIn('class="revision-next-date-change"', html)
+        self.assertIn('class="revision-note-change"', html)
+        self.assertIn("New note", html)
+        self.assertIn("Recorded next date:", html)
+        revision = CompletionRevision.objects.get(completion=completion)
+        self.assertEqual(revision.previous_completed_on, self.today - timedelta(days=2))
+        self.assertEqual(revision.new_completed_on, self.today - timedelta(days=1))
+        self.assertEqual(revision.previous_attributed_to, self.user)
+        self.assertIsNone(revision.new_attributed_to)
+        self.assertEqual(revision.previous_note, "Old note")
+        self.assertEqual(revision.new_note, "New note")
+        self.assertEqual(revision.previous_next_date, self.today + timedelta(days=5))
+        self.assertEqual(revision.new_next_date, self.today + timedelta(days=9))
+
+        undo = self.client.post(
+            reverse(
+                "completion_undo",
+                args=[self.next_task.pk, completion.pk, revision.pk],
+            ),
+            follow=True,
+        )
+        self.assertContains(undo, "Correction undone.")
+        completion.refresh_from_db()
+        revision.refresh_from_db()
+        self.assertEqual(completion.completed_on, self.today - timedelta(days=2))
+        self.assertEqual(completion.attributed_to, self.user)
+        self.assertEqual(completion.note, "Old note")
+        self.assertEqual(completion.next_date, self.today + timedelta(days=5))
+        self.assertIsNotNone(revision.undone_at)
+        self.assertContains(undo, "Recorded next date:")
+
+    def test_legacy_null_next_date_revision_renders_no_line_and_undo_restores_none(self):
+        completion = Completion.objects.create(
+            task=self.next_task,
+            completed_on=self.today,
+            attributed_to=self.user,
+            next_date=self.today + timedelta(days=4),
+        )
+        legacy = CompletionRevision.objects.create(
+            completion=completion,
+            previous_completed_on=self.today - timedelta(days=1),
+            previous_attributed_to=None,
+            previous_note="",
+            new_completed_on=self.today,
+            new_attributed_to=self.user,
+            new_note="",
+            changed_by=self.user,
+        )
+        detail = self.client.get(reverse("task_detail", args=[self.next_task.pk]))
+        self.assertNotIn(
+            'class="revision-next-date-change"',
+            detail.content.decode(),
+        )
+        undo = self.client.post(
+            reverse(
+                "completion_undo",
+                args=[self.next_task.pk, completion.pk, legacy.pk],
+            ),
+            follow=True,
+        )
+        self.assertContains(undo, "Correction undone.")
+        completion.refresh_from_db()
+        self.assertEqual(completion.completed_on, self.today - timedelta(days=1))
+        self.assertIsNone(completion.next_date)
+        self.assertIsNone(completion.attributed_to_id)
+        self.assertEqual(completion.note, "")
+
+
+class ScheduleAndDetailNextDateTests(Slice2BaseTestCase):
+    def setUp(self):
+        super().setUp()
+        self.task.delete()
+
+    def test_schedule_next_date_card_copy_and_call_to_action(self):
+        interval_task = Task.objects.create(
+            household=self.household,
+            name="Maki bath",
+            target_interval_days=7,
+        )
+        next_task = Task.objects.create(
+            household=self.household,
+            name="Maki vet",
+            scheduling_mode=Task.SchedulingMode.NEXT_DATE,
+        )
+        response = self.client.get(reverse("schedule"))
+        self.assertContains(
+            response,
+            "See how long it has been since each task was last done. Suggested dates are estimates, not deadlines; next-date tasks show the next date you recorded.",
+        )
+        html = response.content.decode()
+
+        def card_for(task):
+            return html.split(f'id="task-title-{task.pk}"', 1)[1].split(
+                "</article>", 1
+            )[0]
+
+        next_card = card_for(next_task)
+        self.assertIn("Next date set after each completion", next_card)
+        self.assertIn("No next date set", next_card)
+        self.assertNotIn("Suggested", next_card)
+        self.assertNotIn("Target: every", next_card)
+        self.assertIn("Log completion", next_card)
+        self.assertIn(
+            f'href="{reverse("completion_create", args=[next_task.pk])}?next=/"',
+            next_card,
+        )
+        self.assertNotIn("quick-log-form", next_card)
+        self.assertNotIn("Log done today", next_card)
+        self.assertIn("View history", next_card)
+
+        interval_card = card_for(interval_task)
+        self.assertIn("Log done today", interval_card)
+        self.assertIn("quick-log-form", interval_card)
+        self.assertIn("Target: every 7 days", interval_card)
+
+        next_date = self.today + timedelta(days=4)
+        Completion.objects.create(
+            task=next_task,
+            completed_on=self.today - timedelta(days=2),
+            next_date=next_date,
+        )
+        dated = self.client.get(reverse("schedule"))
+        dated_html = dated.content.decode()
+        dated_card = dated_html.split(
+            f'id="task-title-{next_task.pk}"', 1
+        )[1].split("</article>", 1)[0]
+        self.assertIn(
+            f'Next date: <time datetime="{next_date.isoformat()}">{next_date.strftime("%b %-d, %Y")}</time>',
+            dated_card,
+        )
+        self.assertNotIn("No next date set", dated_card)
+        self.assertNotIn("Suggested", dated_card)
+        self.assertNotIn("Log done today", dated_card)
+        self.assertIn("Log completion", dated_card)
+
+    def test_schedule_sorts_uncompleted_then_dated_then_undated_and_completed_today_actions(self):
+        Task.objects.create(household=self.household, name="Zeta never")
+        overdue = Task.objects.create(
+            household=self.household,
+            name="Bravo overdue",
+            scheduling_mode=Task.SchedulingMode.NEXT_DATE,
+        )
+        Completion.objects.create(
+            task=overdue,
+            completed_on=self.today - timedelta(days=5),
+            next_date=self.today - timedelta(days=2),
+        )
+        suggested = Task.objects.create(
+            household=self.household,
+            name="Charlie suggested",
+            target_interval_days=3,
+        )
+        Completion.objects.create(
+            task=suggested,
+            completed_on=self.today - timedelta(days=1),
+        )
+        scheduled_later = Task.objects.create(
+            household=self.household,
+            name="Alpha scheduled",
+            scheduling_mode=Task.SchedulingMode.NEXT_DATE,
+        )
+        Completion.objects.create(
+            task=scheduled_later,
+            completed_on=self.today,
+            next_date=self.today + timedelta(days=4),
+        )
+        undated_sched = Task.objects.create(
+            household=self.household,
+            name="Delta undated",
+            scheduling_mode=Task.SchedulingMode.NEXT_DATE,
+        )
+        Completion.objects.create(
+            task=undated_sched,
+            completed_on=self.today,
+        )
+        undated_interval = Task.objects.create(
+            household=self.household,
+            name="Echo undated",
+        )
+        Completion.objects.create(
+            task=undated_interval,
+            completed_on=self.today,
+        )
+        response = self.client.get(reverse("schedule"))
+        self.assertEqual(
+            [task.name for task in response.context["tasks"]],
+            [
+                "Zeta never",
+                "Bravo overdue",
+                "Charlie suggested",
+                "Alpha scheduled",
+                "Delta undated",
+                "Echo undated",
+            ],
+        )
+        html = response.content.decode()
+
+        def card_for(task):
+            return html.split(f'id="task-title-{task.pk}"', 1)[1].split(
+                "</article>", 1
+            )[0]
+
+        overdue_card = card_for(overdue)
+        self.assertIn("Log completion", overdue_card)
+        self.assertNotIn("quick-log-form", overdue_card)
+        suggested_card = card_for(suggested)
+        self.assertIn("quick-log-form", suggested_card)
+        self.assertIn("Log done today", suggested_card)
+        self.assertIn("Suggested next date:", suggested_card)
+        for completed_today_task in (scheduled_later, undated_sched, undated_interval):
+            with self.subTest(task=completed_today_task.name):
+                card = card_for(completed_today_task)
+                self.assertIn("Done today", card)
+                self.assertIn("Log another date", card)
+                self.assertIn("View history", card)
+                self.assertNotIn("button-primary", card.split("task-actions", 1)[1])
+        self.assertIn("No next date set", card_for(undated_sched))
+
+    def test_detail_next_date_summary_set_update_links_recorded_next_date_and_archive_restore(self):
+        next_task = Task.objects.create(
+            household=self.household,
+            name="Maki vet",
+            scheduling_mode=Task.SchedulingMode.NEXT_DATE,
+        )
+        detail_url = reverse("task_detail", args=[next_task.pk])
+        initial = self.client.get(detail_url)
+        initial_html = initial.content.decode()
+        self.assertIn("Next date set after each completion", initial_html)
+        self.assertIn("No next date set", initial_html)
+        self.assertNotIn("Suggested next date:", initial_html)
+        self.assertNotIn("Set next date", initial_html)
+
+        next_date = self.today
+        completion = Completion.objects.create(
+            task=next_task,
+            completed_on=self.today,
+            attributed_to=self.user,
+            next_date=next_date,
+        )
+        calendar_next = "/calendar/?month=2026-01"
+        detail = self.client.get(detail_url, {"next": calendar_next})
+        detail_html = detail.content.decode()
+        self.assertIn(
+            f'Next date: <time datetime="{next_date.isoformat()}">{next_date.strftime("%b %-d, %Y")}</time>',
+            detail_html,
+        )
+        self.assertIn(
+            f'href="{reverse("completion_edit", args=[next_task.pk, completion.pk])}?next={quote(calendar_next, safe="/")}"',
+            detail_html,
+        )
+        self.assertIn("Update next date", detail_html)
+        self.assertIn("Recorded next date:", detail_html)
+        self.assertIn(
+            f'<time datetime="{next_date.isoformat()}">{next_date.strftime("%b %-d, %Y")}</time>',
+            detail_html,
+        )
+
+        blank_task = Task.objects.create(
+            household=self.household,
+            name="Maki groom",
+            scheduling_mode=Task.SchedulingMode.NEXT_DATE,
+        )
+        blank_completion = Completion.objects.create(
+            task=blank_task,
+            completed_on=self.today,
+            attributed_to=self.user,
+        )
+        blank_detail = self.client.get(reverse("task_detail", args=[blank_task.pk]))
+        self.assertContains(blank_detail, "No next date set")
+        self.assertContains(blank_detail, "Set next date")
+        self.assertContains(
+            blank_detail,
+            f'href="{reverse("completion_edit", args=[blank_task.pk, blank_completion.pk])}"',
+        )
+
+        self.client.post(reverse("task_archive", args=[next_task.pk]))
+        archived_detail = self.client.get(detail_url)
+        archived_html = archived_detail.content.decode()
+        self.assertNotIn("Next date:", archived_html)
+        self.assertNotIn("No next date set", archived_html)
+        self.assertNotIn("Update next date", archived_html)
+        self.assertNotIn("Set next date", archived_html)
+        self.assertNotIn("Suggested next date:", archived_html)
+        self.assertIn("Recorded next date:", archived_html)
+        self.assertNotIn("Log completion", archived_html)
+
+        self.client.post(reverse("task_archive", args=[blank_task.pk]))
+        current_month = self.today.replace(day=1).strftime("%Y-%m")
+        archived_calendar = self.client.get(
+            reverse("calendar"),
+            {"month": current_month},
+        )
+        archived_html = archived_calendar.content.decode()
+        self.assertNotIn("calendar-entry is-scheduled", archived_html)
+        self.assertIn("calendar-entry is-completed is-archived", archived_html)
+        archived_upcoming = archived_calendar.context["next_dates"]
+        self.assertEqual(archived_upcoming, [])
+
+        self.client.post(reverse("task_restore", args=[next_task.pk]))
+        restored_detail = self.client.get(detail_url)
+        restored_html = restored_detail.content.decode()
+        self.assertIn("Next date:", restored_html)
+        self.assertIn("Update next date", restored_html)
+        self.assertIn("Recorded next date:", restored_html)
+
+        restored_calendar = self.client.get(
+            reverse("calendar"),
+            {"month": current_month},
+        )
+        restored_calendar_html = restored_calendar.content.decode()
+        self.assertIn("calendar-entry is-scheduled", restored_calendar_html)
+        scheduled_entry = next(
+            entry
+            for day in restored_calendar.context["days"]
+            for entry in day["entries"]
+            if entry["kind"] == "scheduled"
+            and entry["task"].pk == next_task.pk
+        )
+        self.assertEqual(scheduled_entry["kind_label"], "Scheduled")
+        self.assertEqual(
+            restored_calendar.context["undated_empty_note"],
+            "Every active task has a scheduled or suggested date.",
+        )
+
+
+class CalendarScheduledDatesTests(Slice2BaseTestCase):
+    def setUp(self):
+        super().setUp()
+        self.task.delete()
+
+    def create_next_task(
+        self,
+        name,
+        *,
+        completed_on=None,
+        next_date=None,
+        category=None,
+        archived=False,
+        note="",
+    ):
+        task = Task.objects.create(
+            household=self.household,
+            name=name,
+            scheduling_mode=Task.SchedulingMode.NEXT_DATE,
+            category=category,
+        )
+        Completion.objects.create(
+            task=task,
+            completed_on=completed_on or self.today,
+            next_date=next_date,
+            note=note,
+        )
+        if archived:
+            task.archived_at = timezone.now()
+            task.save(update_fields=("archived_at",))
+        return task
+
+    def test_scheduled_entry_encoding_accessible_name_legend_and_note_absence(self):
+        task = self.create_next_task(
+            "Maki vet",
+            next_date=self.today,
+            note="Secret completion note",
+        )
+        response = self.client.get(reverse("calendar"))
+        self.assertEqual(response.status_code, 200)
+        html = response.content.decode()
+        self.assertIn("calendar-legend-chip is-scheduled", html)
+        self.assertIn("calendar-legend-chip is-scheduled\"><span class=\"calendar-entry-icon\" aria-hidden=\"true\"><svg class=\"icon icon-calendar\"", html)
+        self.assertIn("Scheduled</span>", html)
+        scheduled_context = next(
+            entry
+            for day in response.context["days"]
+            for entry in day["entries"]
+            if entry["kind"] == "scheduled" and entry["task"].pk == task.pk
+        )
+        self.assertEqual(scheduled_context["kind_label"], "Scheduled")
+        self.assertEqual(scheduled_context["meta"], "")
+        self.assertFalse(scheduled_context.get("has_note"))
+        entry_match = re.search(
+            r'(?s)<li class="calendar-entry is-scheduled">.*?</li>',
+            html,
+        )
+        self.assertIsNotNone(entry_match)
+        entry_html = entry_match.group(0)
+        self.assertIn(
+            '<span class="visually-hidden">Scheduled next date: </span>',
+            entry_html,
+        )
+        self.assertIn("icon-calendar", entry_html)
+        self.assertNotIn("calendar-entry-note", entry_html)
+        self.assertNotIn("Has note", entry_html)
+        self.assertNotIn("Secret completion note", html)
+        self.assertIn("calendar-entry is-completed", html)
+        self.assertIn("calendar-entry-note", html)
+
+    def test_scheduled_legend_is_visible_without_scheduled_tasks_and_date_max_is_safe(self):
+        interval = Task.objects.create(
+            household=self.household,
+            name="Maki bath",
+            target_interval_days=7,
+        )
+        Completion.objects.create(task=interval, completed_on=self.today)
+        plain = self.client.get(reverse("calendar"))
+        plain_html = plain.content.decode()
+        self.assertIn("calendar-legend-chip is-scheduled", plain_html)
+        self.assertIn("icon-calendar", plain_html)
+        self.assertIn("Scheduled", plain_html)
+
+        max_task = self.create_next_task("Forever care", next_date=date.max)
+        schedule = self.client.get(reverse("schedule"))
+        self.assertContains(schedule, "Forever care")
+        self.assertContains(schedule, "Dec 31, 9999")
+        calendar_response = self.client.get(
+            reverse("calendar"),
+            {"month": "9999-12"},
+        )
+        self.assertEqual(calendar_response.status_code, 200)
+        self.assertIsNone(calendar_response.context["next_month_url"])
+        self.assertEqual(
+            calendar_response.context["previous_month_url"],
+            "?month=9999-11",
+        )
+        self.assertTrue(
+            any(
+                entry["kind"] == "scheduled"
+                and entry["task"].pk == max_task.pk
+                for day in calendar_response.context["days"]
+                for entry in day["entries"]
+            )
+        )
+
+    def test_archived_next_date_task_has_completed_entry_only_and_restore_resurfaces(self):
+        task = self.create_next_task("Maki vet", next_date=self.today)
+        self.client.post(reverse("task_archive", args=[task.pk]))
+        response = self.client.get(reverse("calendar"))
+        html = response.content.decode()
+        self.assertNotIn("calendar-entry is-scheduled", html)
+        self.assertIn("calendar-entry is-completed is-archived", html)
+        entries = [
+            entry
+            for day in response.context["days"]
+            for entry in day["entries"]
+        ]
+        self.assertTrue(
+            any(
+                entry["kind"] == "completed"
+                and entry["task"].pk == task.pk
+                and entry["archived"]
+                for entry in entries
+            )
+        )
+        self.assertFalse(any(entry["kind"] == "scheduled" for entry in entries))
+        self.assertEqual(response.context["next_dates"], [])
+        self.assertNotIn(
+            task.pk,
+            [undated.pk for undated in response.context["undated_tasks"]],
+        )
+
+        self.client.post(reverse("task_restore", args=[task.pk]))
+        restored = self.client.get(reverse("calendar"))
+        restored_html = restored.content.decode()
+        self.assertIn("calendar-entry is-scheduled", restored_html)
+        self.assertEqual(
+            len(restored.context["next_dates"]),
+            1,
+        )
+        self.assertEqual(
+            restored.context["next_dates"][0]["entries"][0]["kind"],
+            "scheduled",
+        )
+
+    def test_calendar_filters_cover_scheduled_entries_upcoming_undated_and_jump(self):
+        root = TaskCategory.resolve(self.household, "Dogs", None)
+        vet = TaskCategory.resolve(self.household, "Dogs", "Veterinary")
+        cats = TaskCategory.resolve(self.household, "Cats", None)
+        next_month_first = (self.today.replace(day=28) + timedelta(days=4)).replace(
+            day=1
+        )
+        if next_month_first <= self.today:
+            next_month_first = (
+                next_month_first.replace(day=28) + timedelta(days=4)
+            ).replace(day=1)
+        maki_vet = self.create_next_task(
+            "Maki vet",
+            next_date=next_month_first,
+            category=vet,
+        )
+        cat_meds = self.create_next_task(
+            "Cat meds",
+            next_date=self.today + timedelta(days=1),
+            category=cats,
+        )
+        blank_plan = self.create_next_task("Blank plan", next_date=None)
+        plant = Task.objects.create(
+            household=self.household,
+            name="Plant care",
+            target_interval_days=3,
+        )
+        Completion.objects.create(task=plant, completed_on=self.today)
+        self.create_next_task(
+            "Old vet",
+            next_date=next_month_first,
+            category=vet,
+            archived=True,
+        )
+
+        current = self.client.get(reverse("calendar"))
+        next_entries = [
+            entry
+            for next_date in current.context["next_dates"]
+            for entry in next_date["entries"]
+        ]
+        self.assertEqual(
+            {entry["task"].pk for entry in next_entries},
+            {maki_vet.pk, cat_meds.pk, plant.pk},
+        )
+        kinds = {entry["task"].pk: (entry["kind"], entry["kind_label"]) for entry in next_entries}
+        self.assertEqual(kinds[maki_vet.pk], ("scheduled", "Scheduled"))
+        self.assertEqual(kinds[cat_meds.pk], ("scheduled", "Scheduled"))
+        self.assertEqual(kinds[plant.pk], ("suggested", "Suggested"))
+        self.assertEqual(
+            [task.pk for task in current.context["undated_tasks"]],
+            [blank_plan.pk],
+        )
+        current_html = current.content.decode()
+        self.assertIn('class="tag tag-scheduled">Scheduled</span>', current_html)
+        self.assertIn('class="tag tag-suggested">Suggested</span>', current_html)
+        self.assertNotIn("Old vet", current_html.split('class="next-dates"', 1)[1].split("</section>", 1)[0])
+
+        filtered_category = self.client.get(
+            reverse("calendar"),
+            {"category": root.pk},
+        )
+        self.assertEqual(
+            [
+                entry["task"].pk
+                for next_date in filtered_category.context["next_dates"]
+                for entry in next_date["entries"]
+            ],
+            [maki_vet.pk],
+        )
+        self.assertEqual(filtered_category.context["undated_tasks"], [])
+        self.assertEqual(
+            filtered_category.context["undated_empty_note"],
+            "No undated tasks match this filter.",
+        )
+        self.assertContains(filtered_category, "Clear filter")
+        self.assertContains(filtered_category, "Showing Dogs")
+
+        filtered_subcategory = self.client.get(
+            reverse("calendar"),
+            {"category": root.pk, "subcategory": vet.pk},
+        )
+        self.assertEqual(
+            [
+                entry["task"].pk
+                for next_date in filtered_subcategory.context["next_dates"]
+                for entry in next_date["entries"]
+            ],
+            [maki_vet.pk],
+        )
+        self.assertContains(filtered_subcategory, "Showing Dogs / Veterinary")
+
+        filtered_task = self.client.get(
+            reverse("calendar"),
+            {"task": blank_plan.pk},
+        )
+        self.assertEqual(
+            [task.pk for task in filtered_task.context["undated_tasks"]],
+            [blank_plan.pk],
+        )
+        self.assertEqual(filtered_task.context["next_dates"], [])
+        filtered_entries = [
+            entry
+            for day in filtered_task.context["days"]
+            for entry in day["entries"]
+        ]
+        self.assertTrue(filtered_entries)
+        self.assertTrue(
+            all(
+                entry["kind"] == "completed"
+                and entry["task"].pk == blank_plan.pk
+                for entry in filtered_entries
+            )
+        )
+
+        target_month = next_month_first.replace(day=1)
+        target_response = self.client.get(
+            reverse("calendar"),
+            {
+                "month": target_month.strftime("%Y-%m"),
+                "category": root.pk,
+            },
+        )
+        scheduled_entries = [
+            entry
+            for day in target_response.context["days"]
+            for entry in day["entries"]
+        ]
+        self.assertEqual(len(scheduled_entries), 1)
+        self.assertEqual(scheduled_entries[0]["kind"], "scheduled")
+        self.assertEqual(scheduled_entries[0]["task"].pk, maki_vet.pk)
+        self.assertContains(
+            target_response,
+            '<span class="visually-hidden">Scheduled next date: </span>',
+        )
+
+        previous_month = (self.today.replace(day=1) - timedelta(days=1)).replace(
+            day=1
+        )
+        empty = self.client.get(
+            reverse("calendar"),
+            {"month": previous_month.strftime("%Y-%m"), "category": root.pk},
+        )
+        self.assertEqual(empty.context["jump_month"], target_month)
+        self.assertEqual(
+            empty.context["jump_url"],
+            f"?month={target_month.strftime('%Y-%m')}&category={root.pk}",
+        )
+        self.assertContains(
+            empty,
+            f"No completions, scheduled dates, or suggested dates in {previous_month.strftime('%B %Y')}.",
+        )
+        self.assertContains(
+            empty,
+            f"Jump to {target_month.strftime('%B %Y')}",
+        )
+
+    def test_scheduled_and_suggested_same_day_ordering_and_upcoming_year_boundary(self):
+        scheduled = self.create_next_task("Zeta scheduled", next_date=self.today)
+        suggested_task = Task.objects.create(
+            household=self.household,
+            name="Alpha suggested",
+            target_interval_days=1,
+        )
+        Completion.objects.create(
+            task=suggested_task,
+            completed_on=self.today - timedelta(days=1),
+        )
+        past = self.create_next_task(
+            "Past plan",
+            completed_on=self.today - timedelta(days=10),
+            next_date=self.today - timedelta(days=2),
+        )
+        next_year = date(self.today.year + 1, 1, 15)
+        future_year = self.create_next_task("Next year plan", next_date=next_year)
+
+        response = self.client.get(reverse("calendar"))
+        upcoming = response.context["next_dates"]
+        today_entries = next(
+            next_date["entries"]
+            for next_date in upcoming
+            if next_date["date"] == self.today
+        )
+        self.assertEqual(
+            [entry["task"].pk for entry in today_entries],
+            [scheduled.pk, suggested_task.pk],
+        )
+        self.assertEqual(
+            [entry["kind"] for entry in today_entries],
+            ["scheduled", "suggested"],
+        )
+        first_day_entries = next(
+            day["entries"]
+            for day in response.context["days"]
+            if day["date"] == self.today
+        )
+        kind_order = {"completed": 0, "scheduled": 1, "suggested": 2}
+        first_day_kinds = [entry["kind"] for entry in first_day_entries]
+        self.assertEqual(
+            first_day_kinds,
+            sorted(first_day_kinds, key=kind_order.__getitem__),
+        )
+        self.assertIn("completed", first_day_kinds)
+        self.assertIn("scheduled", first_day_kinds)
+        self.assertIn("suggested", first_day_kinds)
+        all_upcoming_pks = {
+            entry["task"].pk
+            for next_date in upcoming
+            for entry in next_date["entries"]
+        }
+        self.assertNotIn(past.pk, all_upcoming_pks)
+        self.assertIn(scheduled.pk, all_upcoming_pks)
+        self.assertIn(future_year.pk, all_upcoming_pks)
+        html = response.content.decode()
+        self.assertIn(
+            f'<time datetime="{next_year.isoformat()}">{format_date(next_year, "D, M j, Y")}</time>',
+            html,
+        )
+        self.assertIn(
+            f'<time datetime="{self.today.isoformat()}">{format_date(self.today, "D, M j")}</time>',
+            html,
+        )
+        self.assertContains(response, "Recorded next dates and target-interval suggestions")
+        self.assertContains(response, 'aria-label="Completed, scheduled, and suggested dates for')
+
+    def test_jump_offers_month_for_fourth_upcoming_scheduled_date(self):
+        for name, offset in (
+            ("One", 1),
+            ("Two", 35),
+            ("Three", 70),
+            ("Four", 140),
+        ):
+            self.create_next_task(name, next_date=self.today + timedelta(days=offset))
+
+        fourth_date = self.today + timedelta(days=140)
+        target_month = fourth_date.replace(day=1)
+        selected_month = (target_month - timedelta(days=1)).replace(day=1)
+        response = self.client.get(
+            reverse("calendar"),
+            {"month": selected_month.strftime("%Y-%m")},
+        )
+        self.assertEqual(len(response.context["next_dates"]), 3)
+        self.assertFalse(response.context["days"])
+        self.assertEqual(response.context["jump_month"], target_month)
+        self.assertEqual(
+            response.context["jump_url"],
+            f"?month={target_month.strftime('%Y-%m')}",
+        )
+        self.assertContains(response, f"Jump to {target_month.strftime('%B %Y')}")
+
+
+class NextDateAuthorizationAndSafeNextTests(Slice2BaseTestCase):
+    def setUp(self):
+        super().setUp()
+        self.next_task = Task.objects.create(
+            household=self.household,
+            name="Maki vet",
+            scheduling_mode=Task.SchedulingMode.NEXT_DATE,
+        )
+        self.next_completion = Completion.objects.create(
+            task=self.next_task,
+            completed_on=self.today,
+            attributed_to=self.user,
+            next_date=self.today + timedelta(days=3),
+        )
+        self.other_user = User.objects.create_user(
+            username="other-next-date-member",
+            password="Other-pass-42!",
+        )
+        self.other_household = Household.objects.create()
+        Membership.objects.create(
+            user=self.other_user,
+            household=self.other_household,
+        )
+        self.other_task = Task.objects.create(
+            household=self.other_household,
+            name="Foreign vet",
+            scheduling_mode=Task.SchedulingMode.NEXT_DATE,
+        )
+        self.other_completion = Completion.objects.create(
+            task=self.other_task,
+            completed_on=self.today,
+            next_date=self.today + timedelta(days=4),
+        )
+        self.other_revision = CompletionRevision.objects.create(
+            completion=self.other_completion,
+            previous_completed_on=self.today - timedelta(days=1),
+            new_completed_on=self.today,
+            previous_next_date=self.today + timedelta(days=2),
+            new_next_date=self.today + timedelta(days=4),
+            changed_by=self.other_user,
+        )
+
+    def test_foreign_next_date_task_and_completion_ids_return_404_without_mutation(self):
+        self.client.force_login(self.user)
+        for url in (
+            reverse("task_detail", args=[self.other_task.pk]),
+            reverse("task_edit", args=[self.other_task.pk]),
+            reverse("completion_create", args=[self.other_task.pk]),
+            reverse(
+                "completion_edit",
+                args=[self.other_task.pk, self.other_completion.pk],
+            ),
+        ):
+            with self.subTest(url=url):
+                self.assertEqual(self.client.get(url).status_code, 404)
+
+        task_edit = self.client.post(
+            reverse("task_edit", args=[self.other_task.pk]),
+            {
+                "name": "Hijacked next date task",
+                "scheduling_mode": Task.SchedulingMode.INTERVAL,
+                "target_interval_days": "5",
+            },
+        )
+        self.assertEqual(task_edit.status_code, 404)
+        self.other_task.refresh_from_db()
+        self.assertEqual(self.other_task.name, "Foreign vet")
+        self.assertEqual(
+            self.other_task.scheduling_mode,
+            Task.SchedulingMode.NEXT_DATE,
+        )
+        self.assertIsNone(self.other_task.target_interval_days)
+
+        archive = self.client.post(
+            reverse("task_archive", args=[self.other_task.pk])
+        )
+        self.assertEqual(archive.status_code, 404)
+        self.other_task.refresh_from_db()
+        self.assertIsNone(self.other_task.archived_at)
+
+        create = self.client.post(
+            reverse("completion_create", args=[self.other_task.pk]),
+            {
+                "completed_on": (self.today - timedelta(days=1)).isoformat(),
+                "attributed_to": "",
+                "next_date": (self.today + timedelta(days=9)).isoformat(),
+            },
+        )
+        self.assertEqual(create.status_code, 404)
+        self.assertEqual(self.other_task.completions.count(), 1)
+
+        edit = self.client.post(
+            reverse(
+                "completion_edit",
+                args=[self.other_task.pk, self.other_completion.pk],
+            ),
+            {
+                "completed_on": self.today.isoformat(),
+                "attributed_to": "",
+                "next_date": (self.today + timedelta(days=20)).isoformat(),
+            },
+        )
+        self.assertEqual(edit.status_code, 404)
+        self.other_completion.refresh_from_db()
+        self.assertEqual(
+            self.other_completion.next_date,
+            self.today + timedelta(days=4),
+        )
+
+        undo = self.client.post(
+            reverse(
+                "completion_undo",
+                args=[self.other_task.pk, self.other_completion.pk, self.other_revision.pk],
+            )
+        )
+        self.assertEqual(undo.status_code, 404)
+        self.other_revision.refresh_from_db()
+        self.assertIsNone(self.other_revision.undone_at)
+
+        schedule = self.client.get(reverse("schedule"))
+        self.assertNotContains(schedule, "Foreign vet")
+        calendar_response = self.client.get(reverse("calendar"))
+        self.assertNotContains(calendar_response, "Foreign vet")
+
+    def test_next_date_routes_require_login_and_reject_memberless_users(self):
+        self.client.logout()
+        detail_url = reverse("task_detail", args=[self.next_task.pk])
+        for url in (
+            reverse("schedule"),
+            reverse("calendar"),
+            detail_url,
+            reverse("completion_create", args=[self.next_task.pk]),
+        ):
+            with self.subTest(url=url):
+                response = self.client.get(url)
+                self.assertEqual(response.status_code, 302)
+                self.assertIn(reverse("login"), response["Location"])
+        unauth_post = self.client.post(
+            reverse("task_archive", args=[self.next_task.pk])
+        )
+        self.assertEqual(unauth_post.status_code, 302)
+        self.next_task.refresh_from_db()
+        self.assertIsNone(self.next_task.archived_at)
+
+        memberless = User.objects.create_user(
+            username="memberless-next-date",
+            password="Memberless-pass-42!",
+        )
+        self.client.force_login(memberless)
+        self.assertEqual(self.client.get(detail_url).status_code, 403)
+        self.assertEqual(
+            self.client.post(
+                reverse("completion_create", args=[self.next_task.pk]),
+                {
+                    "completed_on": self.today.isoformat(),
+                    "next_date": (self.today + timedelta(days=1)).isoformat(),
+                },
+            ).status_code,
+            403,
+        )
+
+    def test_next_date_safe_next_links_and_redirects(self):
+        self.client.force_login(self.user)
+        next_path = "/calendar/?month=2026-01"
+        detail_url = reverse("task_detail", args=[self.next_task.pk])
+        detail = self.client.get(detail_url, {"next": next_path})
+        detail_html = detail.content.decode()
+        self.assertIn(
+            f'href="{reverse("completion_edit", args=[self.next_task.pk, self.next_completion.pk])}?next={quote(next_path, safe="/")}"',
+            detail_html,
+        )
+
+        edit_url = reverse(
+            "completion_edit",
+            args=[self.next_task.pk, self.next_completion.pk],
+        )
+        edit = self.client.get(edit_url, {"next": next_path})
+        edit_html = edit.content.decode()
+        self.assertIn(f'<input type="hidden" name="next" value="{next_path}">', edit_html)
+        self.assertIn(f'href="{next_path}"', edit_html)
+
+        changed = self.client.post(
+            edit_url,
+            {
+                "completed_on": self.today.isoformat(),
+                "attributed_to": str(self.user.pk),
+                "next_date": (self.today + timedelta(days=8)).isoformat(),
+                "note": "",
+                "next": next_path,
+            },
+        )
+        self.assertEqual(changed.status_code, 302)
+        self.assertEqual(changed["Location"], next_path)
+        self.next_completion.refresh_from_db()
+        self.assertEqual(
+            self.next_completion.next_date,
+            self.today + timedelta(days=8),
+        )
+        detail_with_next = self.client.get(detail_url, {"next": next_path})
+        self.assertIn(
+            f'name="next" value="{next_path}"',
+            detail_with_next.content.decode(),
+        )
+        self.assertIn("Undo correction", detail_with_next.content.decode())
+
+        malicious_next = "https://evil.example/phish"
+        malicious_detail = self.client.get(detail_url, {"next": malicious_next})
+        malicious_html = malicious_detail.content.decode()
+        self.assertNotIn("evil.example", malicious_html)
+        self.assertIn(
+            f'href="{reverse("completion_edit", args=[self.next_task.pk, self.next_completion.pk])}"',
+            malicious_html,
+        )
+
+        malicious_edit = self.client.post(
+            edit_url,
+            {
+                "completed_on": self.today.isoformat(),
+                "attributed_to": str(self.user.pk),
+                "next_date": (self.today + timedelta(days=6)).isoformat(),
+                "note": "",
+                "next": malicious_next,
+            },
+        )
+        self.assertEqual(malicious_edit.status_code, 302)
+        self.assertEqual(
+            malicious_edit["Location"],
+            detail_url,
+        )
+
+        create_url = reverse("completion_create", args=[self.next_task.pk])
+        malicious_create = self.client.post(
+            create_url,
+            {
+                "completed_on": (self.today - timedelta(days=1)).isoformat(),
+                "attributed_to": "",
+                "next_date": (self.today + timedelta(days=7)).isoformat(),
+                "note": "",
+                "next": malicious_next,
+            },
+        )
+        self.assertEqual(malicious_create.status_code, 302)
+        self.assertEqual(malicious_create["Location"], detail_url)

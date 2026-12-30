@@ -38,7 +38,13 @@
     {% else %}
         <p class="task-status">Not logged yet</p>
     {% endif %}
-    {% if task.target_interval_days %}<p class="task-interval">Target: every {{ task.target_interval_days }} day{{ task.target_interval_days|pluralize }}</p>{% else %}<p class="task-interval">No target interval</p>{% endif %}
+    {% if task.uses_next_date_scheduling %}
+        <p class="task-interval">Next date set after each completion</p>
+    {% elif task.target_interval_days %}
+        <p class="task-interval">Target: every {{ task.target_interval_days }} day{{ task.target_interval_days|pluralize }}</p>
+    {% else %}
+        <p class="task-interval">No target interval</p>
+    {% endif %}
     {% if task.observed_median_days != None %}
         <p class="task-cadence">Usually done every {{ task.observed_median_days|floatformat:"-1" }} days</p>
         <p class="task-cadence-note">Based on {{ task.completion_date_count }} recorded completions</p>
@@ -47,7 +53,20 @@
     {% else %}
         <p class="task-cadence">Not enough history</p>
     {% endif %}
-    {% if task.suggested_date and not task.archived_at %}<p class="task-suggestion">Suggested next date: <time datetime="{{ task.suggested_date|date:'Y-m-d' }}">{{ task.suggested_date|date:"M j, Y" }}</time> (estimate, not a deadline)</p>{% endif %}
+    {% if not task.archived_at %}
+        {% if task.uses_next_date_scheduling %}
+            {% if task.scheduled_next_date %}
+                <p class="task-next-date">Next date: <time datetime="{{ task.scheduled_next_date|date:'Y-m-d' }}">{{ task.scheduled_next_date|date:"M j, Y" }}</time></p>
+            {% else %}
+                <p class="task-next-date is-unset">No next date set</p>
+            {% endif %}
+            {% if task.latest_completion %}
+                <p class="task-next-date-action"><a href="{% url 'completion_edit' task.pk task.latest_completion.pk %}{% if next %}?next={{ next|urlencode }}{% endif %}">{% if task.scheduled_next_date %}Update next date{% else %}Set next date{% endif %}</a></p>
+            {% endif %}
+        {% elif task.suggested_date %}
+            <p class="task-suggestion">Suggested next date: <time datetime="{{ task.suggested_date|date:'Y-m-d' }}">{{ task.suggested_date|date:"M j, Y" }}</time> (estimate, not a deadline)</p>
+        {% endif %}
+    {% endif %}
 </section>
 
 <section class="history-section" aria-labelledby="history-title">
@@ -59,6 +78,9 @@
                     <div class="history-card-main">
                         <h3 id="completion-title-{{ completion.pk }}">Completion <time datetime="{{ completion.completed_on|date:'Y-m-d' }}">{{ completion.completed_on|date:"M j, Y" }}</time> {% if completion.has_revisions %}<span class="badge badge-edited">Edited</span>{% endif %}</h3>
                         <p>Completed by {{ completion.attributed_to.username|default:"Unattributed" }}</p>
+                        {% if completion.next_date %}
+                            <p class="history-next-date">Recorded next date: <time datetime="{{ completion.next_date|date:'Y-m-d' }}">{{ completion.next_date|date:"M j, Y" }}</time></p>
+                        {% endif %}
                         {% if completion.note %}
                             <div class="history-note">
                                 <p class="history-note-label">Note</p>
@@ -79,6 +101,14 @@
                                                 </span>
                                                 {% if revision.undone_at %}<span class="badge revision-undone">Undone</span>{% endif %}
                                             </p>
+                                            {% if revision.next_date_changed %}
+                                                <p class="revision-next-date-change">
+                                                    <span class="revision-next-date-label">Next date:</span>
+                                                    {% if revision.previous_next_date %}<time datetime="{{ revision.previous_next_date|date:'Y-m-d' }}">{{ revision.previous_next_date|date:"M j, Y" }}</time>{% else %}<span class="revision-next-date-empty">Not set</span>{% endif %}
+                                                    <span aria-hidden="true">&rarr;</span><span class="visually-hidden"> changed to </span>
+                                                    {% if revision.new_next_date %}<time datetime="{{ revision.new_next_date|date:'Y-m-d' }}">{{ revision.new_next_date|date:"M j, Y" }}</time>{% else %}<span class="revision-next-date-empty">Not set</span>{% endif %}
+                                                </p>
+                                            {% endif %}
                                             {% if revision.note_changed %}
                                                 <p class="revision-note-change">
                                                     <span class="revision-note-label">Note:</span>

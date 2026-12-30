@@ -85,10 +85,22 @@ def redirect_with_safe_next(next_url, fallback_view, **kwargs):
     return redirect(fallback_view, **kwargs)
 
 
-def add_task_summary(task, completion_dates):
-    dates = sorted(completion_dates)
+def add_task_summary(task, completions):
+    records = list(completions)
+    if records and hasattr(records[0], "completed_on"):
+        ordered = sorted(
+            records,
+            key=lambda completion: (completion.completed_on, completion.pk or 0),
+        )
+        dates = [completion.completed_on for completion in ordered]
+        latest_completion = ordered[-1]
+    else:
+        dates = sorted(records)
+        latest_completion = None
+
     task.completion_date_count = len(dates)
     task.last_completed_on = dates[-1] if dates else None
+    task.latest_completion = latest_completion
     task.days_since_last_completed = (
         (timezone.localdate() - task.last_completed_on).days
         if task.last_completed_on
@@ -99,13 +111,28 @@ def add_task_summary(task, completion_dates):
         if len(dates) >= 3
         else None
     )
-    task.suggested_date = (
-        task.last_completed_on + timedelta(days=task.target_interval_days)
-        if task.last_completed_on
-        and task.target_interval_days
-        and task.target_interval_days <= (date.max - task.last_completed_on).days
-        else None
-    )
+    if task.uses_next_date_scheduling:
+        task.suggested_date = None
+        task.scheduled_next_date = (
+            latest_completion.next_date if latest_completion is not None else None
+        )
+        task.upcoming_date = task.scheduled_next_date
+        task.upcoming_date_kind = (
+            "scheduled" if task.scheduled_next_date is not None else None
+        )
+    else:
+        task.scheduled_next_date = None
+        task.suggested_date = (
+            task.last_completed_on + timedelta(days=task.target_interval_days)
+            if task.last_completed_on
+            and task.target_interval_days
+            and task.target_interval_days <= (date.max - task.last_completed_on).days
+            else None
+        )
+        task.upcoming_date = task.suggested_date
+        task.upcoming_date_kind = (
+            "suggested" if task.suggested_date is not None else None
+        )
     return task
 
 
@@ -361,18 +388,15 @@ def schedule(request):
     )
     today = timezone.localdate()
     for task in tasks:
-        add_task_summary(
-            task,
-            (completion.completed_on for completion in task.completions.all()),
-        )
+        add_task_summary(task, task.completions.all())
         task.completed_today = any(
             completion.completed_on == today
             for completion in task.completions.all()
         )
     tasks.sort(
         key=lambda task: (
-            0 if task.last_completed_on is None else 1 if task.suggested_date else 2,
-            task.suggested_date or today,
+            0 if task.last_completed_on is None else 1 if task.upcoming_date else 2,
+            task.upcoming_date or today,
             task.name.casefold(),
             task.pk,
         )
@@ -411,6 +435,8 @@ WEEKDAYS = (
     "Friday",
     "Saturday",
 )
+
+ENTRY_KIND_ORDER = {"completed": 0, "scheduled": 1, "suggested": 2}
 
 
 def month_from_query(value, today):
@@ -460,25 +486,38 @@ def filter_pk(value):
     return pk if pk > 0 else None
 
 
-def next_suggested_dates(tasks, today, limit=3):
+def next_upcoming_dates(tasks, today, limit=3):
     grouped = defaultdict(list)
     for task in tasks:
         if task.archived_at is not None:
             continue
-        if task.suggested_date is not None and task.suggested_date >= today:
-            grouped[task.suggested_date].append(task)
+        if task.upcoming_date is not None and task.upcoming_date >= today:
+            grouped[task.upcoming_date].append(task)
     return [
         {
-            "date": suggested_date,
+            "date": upcoming_date,
             "entries": [
-                {"task": task, "meta": ""}
+                {
+                    "task": task,
+                    "kind": task.upcoming_date_kind,
+                    "kind_label": (
+                        "Scheduled"
+                        if task.upcoming_date_kind == "scheduled"
+                        else "Suggested"
+                    ),
+                    "meta": "",
+                }
                 for task in sorted(
-                    grouped[suggested_date],
-                    key=lambda task: (task.name.casefold(), task.pk),
+                    grouped[upcoming_date],
+                    key=lambda task: (
+                        0 if task.upcoming_date_kind == "scheduled" else 1,
+                        task.name.casefold(),
+                        task.pk,
+                    ),
                 )
             ],
         }
-        for suggested_date in sorted(grouped)[:limit]
+        for upcoming_date in sorted(grouped)[:limit]
     ]
 
 
@@ -495,10 +534,7 @@ def calendar_context(request, household, selected_month, today):
         .prefetch_related("completions")
     )
     for task in tasks:
-        add_task_summary(
-            task,
-            (completion.completed_on for completion in task.completions.all()),
-        )
+        add_task_summary(task, task.completions.all())
     tasks.sort(key=lambda task: (task.name.casefold(), task.pk))
 
     categories = list(household.task_categories.select_related("parent"))
@@ -557,14 +593,18 @@ def calendar_context(request, household, selected_month, today):
     for task in filtered_tasks:
         if task.archived_at is not None:
             continue
-        if task.suggested_date is None:
+        if task.upcoming_date is None:
             undated_tasks.append(task)
-        elif selected_month <= task.suggested_date <= last_day:
-            entries_by_date[task.suggested_date].append(
+        elif selected_month <= task.upcoming_date <= last_day:
+            entries_by_date[task.upcoming_date].append(
                 {
                     "task": task,
-                    "kind": "suggested",
-                    "kind_label": "Suggested",
+                    "kind": task.upcoming_date_kind,
+                    "kind_label": (
+                        "Scheduled"
+                        if task.upcoming_date_kind == "scheduled"
+                        else "Suggested"
+                    ),
                     "meta": "",
                 }
             )
@@ -593,7 +633,7 @@ def calendar_context(request, household, selected_month, today):
     for entries in entries_by_date.values():
         entries.sort(
             key=lambda entry: (
-                entry["kind"] != "completed",
+                ENTRY_KIND_ORDER.get(entry["kind"], 3),
                 entry["task"].name.casefold(),
                 entry["task"].pk,
             )
@@ -663,19 +703,19 @@ def calendar_context(request, household, selected_month, today):
     elif filter_status and not undated_tasks:
         undated_empty_note = "No undated tasks match this filter."
     else:
-        undated_empty_note = "Every active task has a suggested date."
+        undated_empty_note = "Every active task has a scheduled or suggested date."
 
-    next_dates = next_suggested_dates(filtered_tasks, today)
+    next_dates = next_upcoming_dates(filtered_tasks, today)
     jump_month = None
     jump_url = None
     future_dates = sorted(
         {
-            task.suggested_date
+            task.upcoming_date
             for task in filtered_tasks
             if task.archived_at is None
-            and task.suggested_date is not None
-            and task.suggested_date >= today
-            and task.suggested_date > last_day
+            and task.upcoming_date is not None
+            and task.upcoming_date >= today
+            and task.upcoming_date > last_day
         }
     )
     if not days and future_dates:
@@ -714,7 +754,10 @@ def calendar_context(request, household, selected_month, today):
         ),
         "weeks": weeks,
         "days": days,
-        "empty_note": f"No completions or suggested dates in {selected_month.strftime('%B %Y')}.",
+        "empty_note": (
+            f"No completions, scheduled dates, or suggested dates in "
+            f"{selected_month.strftime('%B %Y')}."
+        ),
         "jump_month": jump_month,
         "jump_url": jump_url,
         "agenda_title": "Activity",
@@ -777,7 +820,7 @@ def task_create(request):
         {
             "form": form,
             "page_title": "Add a recurring task",
-            "intro": "Add a shared record of when this household task was last done.",
+            "intro": "Add a shared record of when this household task was last done and how its next date is tracked.",
             "submit_label": "Save task",
             "next": "",
             "cancel_url": reverse("schedule"),
@@ -811,7 +854,7 @@ def task_edit(request, task_id):
         {
             "form": form,
             "page_title": "Edit task",
-            "intro": "Update how this task is named, targeted, or classified.",
+            "intro": "Update how this task is named, scheduled, or classified.",
             "submit_label": "Save changes",
             "next": next_url or "",
             "cancel_url": next_url or reverse("schedule"),
@@ -848,10 +891,7 @@ def archived_tasks(request):
         .prefetch_related("completions")
     )
     for task in tasks:
-        add_task_summary(
-            task,
-            (completion.completed_on for completion in task.completions.all()),
-        )
+        add_task_summary(task, task.completions.all())
     return render(
         request,
         "households/archived_tasks.html",
@@ -891,7 +931,7 @@ def task_detail(request, task_id):
             "revisions__new_attributed_to",
         )
     )
-    add_task_summary(task, (completion.completed_on for completion in completions))
+    add_task_summary(task, completions)
     for completion in completions:
         revisions = list(completion.revisions.all())
         completion.visible_revisions = revisions
@@ -982,6 +1022,11 @@ def completion_create(request, task_id):
             "task_detail",
             task_id=task.pk,
         )
+    intro = (
+        "Record the date this task was done, who did it, an optional next date, and an optional note to remember context."
+        if form.show_next_date
+        else "Record the date this task was done, who did it, and an optional note to remember context."
+    )
     return render(
         request,
         "households/completion_form.html",
@@ -989,7 +1034,7 @@ def completion_create(request, task_id):
             "form": form,
             "task": task,
             "page_title": "Log completion",
-            "intro": "Record the date this task was done, who did it, and an optional note to remember context.",
+            "intro": intro,
             "submit_label": "Save completion",
             "next": next_url or "",
             "cancel_url": next_url or reverse("task_detail", args=[task.pk]),
@@ -1019,6 +1064,7 @@ def completion_edit(request, task_id, completion_id):
             previous_attributed_to = completion.attributed_to
             previous_attributed_to_id = completion.attributed_to_id
             previous_note = normalize_completion_note(completion.note)
+            previous_next_date = completion.next_date
             form = CompletionForm(
                 request.POST or None,
                 instance=completion,
@@ -1032,6 +1078,7 @@ def completion_edit(request, task_id, completion_id):
                     previous_completed_on != corrected.completed_on
                     or previous_attributed_to_id != corrected.attributed_to_id
                     or previous_note != corrected.note
+                    or previous_next_date != corrected.next_date
                 )
                 if changes:
                     try:
@@ -1056,9 +1103,11 @@ def completion_edit(request, task_id, completion_id):
                         previous_completed_on=previous_completed_on,
                         previous_attributed_to=previous_attributed_to,
                         previous_note=previous_note,
+                        previous_next_date=previous_next_date,
                         new_completed_on=corrected.completed_on,
                         new_attributed_to=corrected.attributed_to,
                         new_note=corrected.note,
+                        new_next_date=corrected.next_date,
                         changed_by=request.user,
                     )
                 return {"form": form, "saved": True, "changed": changes}
@@ -1076,6 +1125,11 @@ def completion_edit(request, task_id, completion_id):
             "task_detail",
             task_id=task.pk,
         )
+    intro = (
+        "Adjust the date, attribution, next date, or note for this completion."
+        if form.show_next_date
+        else "Adjust the date, attribution, or note for this completion."
+    )
     return render(
         request,
         "households/completion_form.html",
@@ -1083,7 +1137,7 @@ def completion_edit(request, task_id, completion_id):
             "form": form,
             "task": task,
             "page_title": "Correct completion",
-            "intro": "Adjust the date, attribution, or note for this completion.",
+            "intro": intro,
             "submit_label": "Save correction",
             "next": next_url or "",
             "cancel_url": next_url or reverse("task_detail", args=[task.pk]),
@@ -1127,6 +1181,7 @@ def completion_undo(request, task_id, completion_id, revision_id):
             completion.completed_on = revision.previous_completed_on
             completion.attributed_to = revision.previous_attributed_to
             completion.note = revision.previous_note
+            completion.next_date = revision.previous_next_date
             try:
                 with transaction.atomic():
                     completion.save(
@@ -1134,6 +1189,7 @@ def completion_undo(request, task_id, completion_id, revision_id):
                             "completed_on",
                             "attributed_to",
                             "note",
+                            "next_date",
                             "updated_at",
                         )
                     )

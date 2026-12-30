@@ -372,3 +372,316 @@ class TaskFormClassificationTests(TestCase):
         saved = form.save()
 
         self.assertIsNone(saved.category)
+
+
+class TaskSchedulingModeModelTests(TestCase):
+    def setUp(self):
+        self.household = Household.objects.create()
+
+    def test_scheduling_mode_defaults_to_interval(self):
+        task = Task.objects.create(household=self.household, name="Care")
+        self.assertEqual(task.scheduling_mode, Task.SchedulingMode.INTERVAL)
+        self.assertFalse(task.uses_next_date_scheduling)
+
+    def test_next_date_mode_without_target_interval_is_valid(self):
+        task = Task.objects.create(
+            household=self.household,
+            name="Vet visit",
+            scheduling_mode=Task.SchedulingMode.NEXT_DATE,
+        )
+        task.full_clean()
+        self.assertTrue(task.uses_next_date_scheduling)
+        self.assertIsNone(task.target_interval_days)
+
+    def test_invalid_scheduling_mode_rejected_by_clean_and_db_constraint(self):
+        invalid = Task(
+            household=self.household,
+            name="Broken mode",
+            scheduling_mode="bogus",
+        )
+        with self.assertRaises(ValidationError) as context:
+            invalid.full_clean()
+        self.assertIn("scheduling_mode", context.exception.message_dict)
+
+        with self.assertRaises(ValidationError):
+            invalid.save()
+        self.assertFalse(Task.objects.filter(name="Broken mode").exists())
+
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                Task.objects.bulk_create(
+                    [
+                        Task(
+                            household=self.household,
+                            name="Bulk broken mode",
+                            scheduling_mode="bogus",
+                        )
+                    ]
+                )
+
+    def test_next_date_mode_with_target_interval_rejected_by_clean_and_db(self):
+        invalid = Task(
+            household=self.household,
+            name="Vet with interval",
+            scheduling_mode=Task.SchedulingMode.NEXT_DATE,
+            target_interval_days=5,
+        )
+        with self.assertRaises(ValidationError) as context:
+            invalid.full_clean()
+        self.assertIn("target_interval_days", context.exception.message_dict)
+
+        with self.assertRaises(ValidationError):
+            invalid.save()
+        self.assertFalse(Task.objects.filter(name="Vet with interval").exists())
+
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                Task.objects.bulk_create(
+                    [
+                        Task(
+                            household=self.household,
+                            name="Bulk next date with interval",
+                            scheduling_mode=Task.SchedulingMode.NEXT_DATE,
+                            target_interval_days=5,
+                        )
+                    ]
+                )
+
+
+class CompletionNextDateModelTests(TestCase):
+    def setUp(self):
+        self.household = Household.objects.create()
+        self.task = Task.objects.create(household=self.household, name="Care")
+
+    def test_next_date_defaults_to_none(self):
+        completion = Completion.objects.create(
+            task=self.task,
+            completed_on=date(2026, 1, 1),
+        )
+        self.assertIsNone(completion.next_date)
+
+    def test_next_date_equal_and_after_completed_on_allowed_including_date_max(self):
+        equal = Completion.objects.create(
+            task=self.task,
+            completed_on=date(2026, 1, 10),
+            next_date=date(2026, 1, 10),
+        )
+        overdue = Completion.objects.create(
+            task=self.task,
+            completed_on=date(2026, 1, 1),
+            next_date=date(2026, 1, 5),
+        )
+        maximum = Completion.objects.create(
+            task=self.task,
+            completed_on=date(2026, 1, 2),
+            next_date=date.max,
+        )
+        equal.full_clean()
+        overdue.full_clean()
+        maximum.full_clean()
+        self.assertEqual(equal.next_date, date(2026, 1, 10))
+        self.assertEqual(overdue.next_date, date(2026, 1, 5))
+        self.assertEqual(maximum.next_date, date.max)
+
+    def test_next_date_before_completed_on_rejected_by_clean_and_db(self):
+        invalid = Completion(
+            task=self.task,
+            completed_on=date(2026, 1, 10),
+            next_date=date(2026, 1, 9),
+        )
+        with self.assertRaises(ValidationError) as context:
+            invalid.full_clean()
+        self.assertIn("next_date", context.exception.message_dict)
+        self.assertIn(
+            "Next date cannot be before the completion date.",
+            context.exception.message_dict["next_date"][0],
+        )
+
+        with self.assertRaises(ValidationError):
+            invalid.save()
+        self.assertFalse(Completion.objects.exists())
+
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                Completion.objects.bulk_create(
+                    [
+                        Completion(
+                            task=self.task,
+                            completed_on=date(2026, 2, 10),
+                            next_date=date(2026, 2, 9),
+                        )
+                    ]
+                )
+
+    def test_interval_task_completion_can_preserve_next_date(self):
+        completion = Completion.objects.create(
+            task=self.task,
+            completed_on=date(2026, 1, 10),
+            next_date=date(2026, 1, 20),
+        )
+        completion.full_clean()
+        self.assertEqual(completion.next_date, date(2026, 1, 20))
+
+
+class CompletionRevisionNextDateTests(TestCase):
+    def setUp(self):
+        self.household = Household.objects.create()
+        self.task = Task.objects.create(household=self.household, name="Care")
+        self.completion = Completion.objects.create(
+            task=self.task,
+            completed_on=date(2026, 1, 1),
+        )
+
+    def test_next_date_fields_default_to_none_for_legacy_revisions(self):
+        legacy = CompletionRevision.objects.create(
+            completion=self.completion,
+            previous_completed_on=date(2026, 1, 1),
+            new_completed_on=date(2026, 1, 2),
+        )
+        self.assertIsNone(legacy.previous_next_date)
+        self.assertIsNone(legacy.new_next_date)
+        self.assertFalse(legacy.next_date_changed)
+
+    def test_next_date_changed_matrix(self):
+        cases = (
+            (None, None, False),
+            (date(2026, 2, 1), date(2026, 2, 1), False),
+            (None, date(2026, 2, 1), True),
+            (date(2026, 2, 1), None, True),
+            (date(2026, 2, 1), date(2026, 2, 2), True),
+        )
+        for previous, new, expected in cases:
+            with self.subTest(previous=previous, new=new):
+                revision = CompletionRevision(
+                    completion=self.completion,
+                    previous_completed_on=date(2026, 1, 1),
+                    new_completed_on=date(2026, 1, 1),
+                    previous_next_date=previous,
+                    new_next_date=new,
+                )
+                self.assertEqual(revision.next_date_changed, expected)
+
+
+class TaskFormSchedulingTests(TestCase):
+    def setUp(self):
+        self.household = Household.objects.create()
+
+    def test_form_creates_next_date_task_and_clears_leftover_target_interval(self):
+        for leftover in ("5", "not-a-number"):
+            with self.subTest(leftover=leftover):
+                form = TaskForm(
+                    {
+                        "name": f"Maki vet {leftover}",
+                        "scheduling_mode": Task.SchedulingMode.NEXT_DATE,
+                        "target_interval_days": leftover,
+                    },
+                    household=self.household,
+                )
+                self.assertTrue(form.is_valid(), form.errors)
+                self.assertNotIn("target_interval_days", form.errors)
+                task = form.save()
+                task.refresh_from_db()
+                self.assertEqual(
+                    task.scheduling_mode,
+                    Task.SchedulingMode.NEXT_DATE,
+                )
+                self.assertIsNone(task.target_interval_days)
+
+    def test_form_defaults_to_interval_when_mode_omitted(self):
+        form = TaskForm(
+            {"name": "Maki bath", "target_interval_days": "7"},
+            household=self.household,
+        )
+        self.assertTrue(form.is_valid(), form.errors)
+        task = form.save()
+        self.assertEqual(task.scheduling_mode, Task.SchedulingMode.INTERVAL)
+        self.assertEqual(task.target_interval_days, 7)
+
+    def test_switching_existing_interval_task_to_next_date_clears_interval(self):
+        task = Task.objects.create(
+            household=self.household,
+            name="Maki bath",
+            target_interval_days=7,
+        )
+        form = TaskForm(
+            {
+                "name": "Maki bath",
+                "scheduling_mode": Task.SchedulingMode.NEXT_DATE,
+                "target_interval_days": "7",
+            },
+            instance=task,
+            household=self.household,
+        )
+        self.assertTrue(form.is_valid(), form.errors)
+        saved = form.save()
+        saved.refresh_from_db()
+        self.assertEqual(saved.scheduling_mode, Task.SchedulingMode.NEXT_DATE)
+        self.assertIsNone(saved.target_interval_days)
+
+    def test_switching_next_date_task_to_interval_allows_target_interval(self):
+        task = Task.objects.create(
+            household=self.household,
+            name="Maki vet",
+            scheduling_mode=Task.SchedulingMode.NEXT_DATE,
+        )
+        form = TaskForm(
+            {
+                "name": "Maki vet",
+                "scheduling_mode": Task.SchedulingMode.INTERVAL,
+                "target_interval_days": "14",
+            },
+            instance=task,
+            household=self.household,
+        )
+        self.assertTrue(form.is_valid(), form.errors)
+        saved = form.save()
+        saved.refresh_from_db()
+        self.assertEqual(saved.scheduling_mode, Task.SchedulingMode.INTERVAL)
+        self.assertEqual(saved.target_interval_days, 14)
+
+    def test_omitted_mode_preserves_existing_next_date_mode_on_edit(self):
+        task = Task.objects.create(
+            household=self.household,
+            name="Maki vet",
+            scheduling_mode=Task.SchedulingMode.NEXT_DATE,
+        )
+        form = TaskForm(
+            {"name": "Maki vet updated"},
+            instance=task,
+            household=self.household,
+        )
+        self.assertTrue(form.is_valid(), form.errors)
+        saved = form.save()
+        saved.refresh_from_db()
+        self.assertEqual(saved.scheduling_mode, Task.SchedulingMode.NEXT_DATE)
+        self.assertEqual(saved.name, "Maki vet updated")
+
+    def test_invalid_scheduling_mode_rejected(self):
+        form = TaskForm(
+            {"name": "Broken", "scheduling_mode": "bogus"},
+            household=self.household,
+        )
+        self.assertFalse(form.is_valid())
+        self.assertIn("scheduling_mode", form.errors)
+        self.assertFalse(Task.objects.filter(name="Broken").exists())
+
+    def test_scheduling_mode_field_uses_radio_widget_and_field_order(self):
+        form = TaskForm(household=self.household)
+        self.assertEqual(
+            list(form.fields),
+            [
+                "name",
+                "scheduling_mode",
+                "target_interval_days",
+                "category_label",
+                "subcategory_label",
+            ],
+        )
+        field = form.fields["scheduling_mode"]
+        self.assertEqual(field.widget.input_type, "radio")
+        self.assertFalse(field.required)
+        self.assertEqual(field.label, "Scheduling mode")
+        self.assertEqual(
+            list(field.choices),
+            list(Task.SchedulingMode.choices),
+        )

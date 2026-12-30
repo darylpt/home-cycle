@@ -39,6 +39,26 @@ class AccessibleFormMixin:
 
     def full_clean(self):
         super().full_clean()
+        for field_name, field_errors in list(self._errors.items()):
+            deduped = []
+            seen = set()
+            for error in field_errors:
+                key = getattr(error, "message", str(error))
+                if key in seen:
+                    continue
+                seen.add(key)
+                deduped.append(error)
+            if len(deduped) != len(field_errors):
+                field_id = (
+                    self[field_name].auto_id
+                    if field_name in self.fields
+                    else None
+                )
+                self._errors[field_name] = self.error_class(
+                    deduped,
+                    renderer=self.renderer,
+                    field_id=field_id,
+                )
         self._sync_accessibility_attrs()
 
     def add_error(self, field, error):
@@ -81,11 +101,25 @@ class HomeCycleAuthenticationForm(AccessibleFormMixin, AuthenticationForm):
 
 
 class TaskForm(AccessibleFormMixin, forms.ModelForm):
+    scheduling_mode = forms.ChoiceField(
+        label="Scheduling mode",
+        choices=Task.SchedulingMode.choices,
+        initial=Task.SchedulingMode.INTERVAL,
+        required=False,
+        widget=forms.RadioSelect,
+        help_text=(
+            "Choose whether HomeCycle estimates a suggested date from a target interval "
+            "or lets you record an explicit next date after each completion."
+        ),
+    )
     target_interval_days = forms.IntegerField(
         label="Target interval in days",
         required=False,
         min_value=1,
-        help_text="Leave blank to see elapsed time without a target interval.",
+        help_text=(
+            "Optional for interval scheduling. Leave blank to track elapsed time only; "
+            "switching to next-date scheduling clears any saved target interval."
+        ),
         widget=forms.NumberInput(
             attrs={"min": 1, "step": 1, "inputmode": "numeric"}
         ),
@@ -107,7 +141,7 @@ class TaskForm(AccessibleFormMixin, forms.ModelForm):
 
     class Meta:
         model = Task
-        fields = ("name", "target_interval_days")
+        fields = ("name", "scheduling_mode", "target_interval_days")
         labels = {"name": "Task name"}
 
     def __init__(self, *args, household, **kwargs):
@@ -116,7 +150,13 @@ class TaskForm(AccessibleFormMixin, forms.ModelForm):
         if not self.instance.household_id:
             self.instance.household = household
         self.order_fields(
-            ("name", "target_interval_days", "category_label", "subcategory_label")
+            (
+                "name",
+                "scheduling_mode",
+                "target_interval_days",
+                "category_label",
+                "subcategory_label",
+            )
         )
         self.fields["name"].widget.attrs.update({"autocomplete": "off"})
         self.fields["category_label"].widget.attrs["list"] = "category-suggestions"
@@ -149,6 +189,16 @@ class TaskForm(AccessibleFormMixin, forms.ModelForm):
                 result.append(label)
         return result
 
+    def clean_scheduling_mode(self):
+        mode = self.cleaned_data.get("scheduling_mode")
+        if not mode:
+            return (
+                self.instance.scheduling_mode
+                if self.instance.pk
+                else Task.SchedulingMode.INTERVAL
+            )
+        return mode
+
     def clean(self):
         cleaned_data = super().clean()
         if (
@@ -160,6 +210,9 @@ class TaskForm(AccessibleFormMixin, forms.ModelForm):
                 "subcategory_label",
                 "Choose a category before adding a subcategory.",
             )
+        if cleaned_data.get("scheduling_mode") == Task.SchedulingMode.NEXT_DATE:
+            cleaned_data["target_interval_days"] = None
+            self._errors.pop("target_interval_days", None)
         return cleaned_data
 
     def save(self, commit=True):
@@ -173,7 +226,12 @@ class TaskForm(AccessibleFormMixin, forms.ModelForm):
                 self.cleaned_data["subcategory_label"],
             )
             task.save(
-                update_fields=("name", "target_interval_days", "category")
+                update_fields=(
+                    "name",
+                    "scheduling_mode",
+                    "target_interval_days",
+                    "category",
+                )
                 if not task._state.adding
                 else None
             )
@@ -193,6 +251,15 @@ class CompletionForm(AccessibleFormMixin, forms.ModelForm):
         label="Completed by",
         empty_label="Unattributed",
     )
+    next_date = forms.DateField(
+        label="Next date (optional)",
+        required=False,
+        help_text=(
+            "Optional follow-up or appointment date if you already know it. "
+            "Leave blank if it isn't scheduled yet."
+        ),
+        widget=forms.DateInput(attrs={"type": "date"}),
+    )
     note = CompletionNoteField(
         label="Note (optional)",
         required=False,
@@ -205,13 +272,23 @@ class CompletionForm(AccessibleFormMixin, forms.ModelForm):
 
     class Meta:
         model = Completion
-        fields = ("completed_on", "attributed_to", "note")
+        fields = ("completed_on", "attributed_to", "next_date", "note")
         labels = {"completed_on": "Completion date"}
         widgets = {"completed_on": forms.DateInput(attrs={"type": "date"})}
 
     def __init__(self, *args, task, household, current_user, **kwargs):
         super().__init__(*args, **kwargs)
         self.task = task
+        self.show_next_date = task.uses_next_date_scheduling or bool(
+            self.instance.pk and self.instance.next_date is not None
+        )
+        if not self.show_next_date:
+            self.fields.pop("next_date")
+        elif not task.uses_next_date_scheduling:
+            self.fields["next_date"].help_text = (
+                "Previously recorded next date. You can clear or adjust it while this task "
+                "uses interval scheduling."
+            )
         self.fields["attributed_to"].queryset = User.objects.filter(
             household_membership__household=household
         ).distinct()
@@ -249,4 +326,10 @@ class CompletionForm(AccessibleFormMixin, forms.ModelForm):
                     "completed_on",
                     "A completion already exists on this date.",
                 )
+        next_date = cleaned_data.get("next_date")
+        if completed_on and next_date and next_date < completed_on:
+            self.add_error(
+                "next_date",
+                "Next date cannot be before the completion date.",
+            )
         return cleaned_data
