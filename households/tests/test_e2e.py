@@ -13,6 +13,7 @@ from households.models import (
     Invitation,
     Membership,
     Task,
+    TaskCategory,
 )
 from playwright.async_api import expect, async_playwright
 
@@ -211,7 +212,7 @@ async def create_task_archive_and_restore(base_url):
             await page.get_by_role("button", name="Create account").click()
 
             await page.get_by_role("link", name="Add your first task").click()
-            await expect(page.get_by_role("heading", name="Add a recurring task")).to_be_visible()
+            await expect(page.get_by_role("heading", name="Add a care task")).to_be_visible()
             await page.get_by_label("Task name").fill("Maki bath")
             await page.get_by_label("Target interval in days").fill("7")
             await page.get_by_role("button", name="Save task").click()
@@ -223,7 +224,9 @@ async def create_task_archive_and_restore(base_url):
             await expect(
                 page.get_by_role("heading", name="Maki bath", exact=True)
             ).to_be_visible()
+            await expect(page.get_by_role("link", name="Edit task")).to_be_visible()
             await page.get_by_role("link", name="Edit task").click()
+            await expect(page.get_by_role("heading", name="Edit care task")).to_be_visible()
             await page.get_by_label("Target interval in days").fill("10")
             await page.get_by_role("button", name="Save changes").click()
             task = page.get_by_role("article", name="Maki bath")
@@ -464,7 +467,7 @@ async def cadence_summaries_and_schedule_order(base_url):
             await expect(cadence).to_contain_text("Done 6 days ago")
             await expect(cadence.locator(".task-cadence")).to_contain_text("5 days")
             await expect(cadence).to_contain_text(
-                f"Suggested next date: {(today - timedelta(days=2)).strftime('%b %-d, %Y')}"
+                f"Suggested: {(today - timedelta(days=2)).strftime('%b %-d, %Y')}"
             )
 
             await add_completion("Cadence routine", today)
@@ -472,7 +475,7 @@ async def cadence_summaries_and_schedule_order(base_url):
             cadence = page.get_by_role("article", name="Cadence routine")
             await expect(cadence.locator(".task-cadence")).to_contain_text("6 days")
             await expect(cadence).to_contain_text(
-                f"Suggested next date: {(today + timedelta(days=4)).strftime('%b %-d, %Y')}"
+                f"Suggested: {(today + timedelta(days=4)).strftime('%b %-d, %Y')}"
             )
 
             await cadence.get_by_role("link", name="Cadence routine", exact=True).click()
@@ -482,7 +485,7 @@ async def cadence_summaries_and_schedule_order(base_url):
             cadence = page.get_by_role("article", name="Cadence routine")
             await expect(cadence.locator(".task-cadence")).to_contain_text("6 days")
             await expect(cadence).to_contain_text(
-                f"Suggested next date: {(today + timedelta(days=8)).strftime('%b %-d, %Y')}"
+                f"Suggested: {(today + timedelta(days=8)).strftime('%b %-d, %Y')}"
             )
 
             await create_task("Sooner routine", 1)
@@ -496,15 +499,20 @@ async def cadence_summaries_and_schedule_order(base_url):
             no_target = page.get_by_role("article", name="No target routine")
             await expect(no_target).to_contain_text("Done 1 day ago")
             await expect(no_target.locator(".task-cadence")).to_contain_text("4 days")
-            await expect(no_target).not_to_contain_text("Suggested next date")
+            await expect(no_target).not_to_contain_text("Suggested:")
 
-            task_names = await page.locator(
-                'section[aria-label="Active care tasks"] article h2'
+            done_today_names = await page.locator(
+                'section[aria-labelledby="done-today-heading"] article h3'
             ).all_text_contents()
-            assert task_names == [
-                "Never routine",
+            assert done_today_names == [
                 "Sooner routine",
                 "Cadence routine",
+            ]
+            remaining_names = await page.locator(
+                'section[aria-labelledby="remaining-tasks-heading"] article h3'
+            ).all_text_contents()
+            assert remaining_names == [
+                "Never routine",
                 "No target routine",
             ]
 
@@ -3246,9 +3254,7 @@ async def next_date_scheduling_create_log_edit_undo_and_calendar(base_url):
             await expect(page).to_have_url(f"{base_url}/")
 
             vet_card = page.get_by_role("article", name="Maki vet")
-            await expect(vet_card).to_contain_text(
-                "Next date set after each completion"
-            )
+            await expect(vet_card).to_contain_text("Next-date schedule")
             await expect(vet_card).to_contain_text("No next date set")
             await expect(vet_card.get_by_text("Suggested")).to_have_count(0)
             await expect(vet_card).not_to_contain_text("Target:")
@@ -3270,7 +3276,7 @@ async def next_date_scheduling_create_log_edit_undo_and_calendar(base_url):
                 "Completion recorded for Maki bath."
             )
             await expect(bath_card).to_contain_text("Done today")
-            await expect(bath_card).to_contain_text("Suggested next date:")
+            await expect(bath_card).to_contain_text("Suggested:")
             await expect(
                 bath_card.get_by_role("button", name="Log done today")
             ).to_have_count(0)
@@ -3959,7 +3965,7 @@ async def task_detail_design_overhaul_responsive_and_accessible(base_url):
 
             await page.get_by_role("link", name="Add your first task").click()
             await expect(
-                page.get_by_role("heading", name="Add a recurring task")
+                page.get_by_role("heading", name="Add a care task")
             ).to_be_visible()
             await page.get_by_label("Task name").fill(deep_name)
             await page.get_by_label("Category", exact=True).fill("Home")
@@ -4612,6 +4618,859 @@ async def task_detail_design_overhaul_responsive_and_accessible(base_url):
             await browser.close()
 
 
+async def care_tasks_landing_redesign_responsive_and_accessible(base_url):
+    today = timezone.localdate()
+    password = "Sensible-care-pass-42!"
+    username = "landing-redesign-e2e"
+    long_name = (
+        "Quarterly deep-clean of refrigerator coils, gasket seals, and drip pan "
+        "assembly for the main kitchen appliance upgrades"
+    )
+    long_category = "Household Appliances & Heavy Maintenance"
+    long_subcategory = "Kitchen Refrigeration"
+
+    async def login(page, account_name):
+        await page.goto(f"{base_url}/login/")
+        await page.get_by_label("Username").fill(account_name)
+        await page.get_by_label("Password").fill(password)
+        await page.get_by_role("button", name="Sign in").click()
+        await expect(page).to_have_url(f"{base_url}/")
+
+    async def wait_for_layout(page):
+        await page.evaluate(
+            "() => new Promise((resolve) => requestAnimationFrame(() => resolve()))"
+        )
+
+    async def assert_layout(page, label):
+        await assert_no_document_overflow(page, label)
+        await assert_containers_no_overflow(
+            page,
+            [
+                ".page-shell",
+                ".task-card",
+                ".date-chip",
+                ".task-actions",
+                ".card-secondary-actions",
+            ],
+            label,
+        )
+        overlaps = await page.evaluate(
+            """() => {
+                const rect = (el) => {
+                    const r = el.getBoundingClientRect();
+                    return {left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height};
+                };
+                const overlap = (a, b) => !(
+                    a.right <= b.left + 1 ||
+                    b.right <= a.left + 1 ||
+                    a.bottom <= b.top + 1 ||
+                    b.bottom <= a.top + 1
+                );
+                const out = [];
+                for (const card of document.querySelectorAll(".task-card")) {
+                    const copy = card.querySelector(".task-card-copy");
+                    const chip = card.querySelector(".date-chip");
+                    const actions = card.querySelector(".task-actions");
+                    const pairs = [
+                        ["copy-actions", copy, actions],
+                        ["copy-chip", copy, chip],
+                        ["chip-actions", chip, actions],
+                    ];
+                    for (const [name, first, second] of pairs) {
+                        if (!first || !second) continue;
+                        const a = rect(first);
+                        const b = rect(second);
+                        if (a.width <= 0 || b.width <= 0) continue;
+                        if (overlap(a, b)) {
+                            const title = card.querySelector("h3");
+                            out.push({name, title: title ? title.textContent.trim() : ""});
+                        }
+                    }
+                }
+                return out;
+            }"""
+        )
+        assert not overlaps, (label, overlaps)
+
+    async def card_metrics(page):
+        return await page.evaluate(
+            """() => {
+                const cards = [...document.querySelectorAll(".task-card")].map((card) => {
+                    const box = card.getBoundingClientRect();
+                    const title = card.querySelector("h3");
+                    return {
+                        name: title ? title.textContent.trim() : "",
+                        top: box.top,
+                        bottom: box.bottom,
+                        height: box.height,
+                        done: card.classList.contains("is-done-today"),
+                        hasQuickLog: Boolean(card.querySelector(".quick-log-form")),
+                        hasScheduledChip: Boolean(card.querySelector(".date-chip.is-scheduled")),
+                        hasUnsetChip: Boolean(card.querySelector(".date-chip.is-unset")),
+                        primary: card.querySelectorAll(".button-primary").length,
+                    };
+                });
+                return {
+                    cards,
+                    innerHeight: window.innerHeight,
+                    aboveFold: cards.filter(
+                        (card) => card.top >= 0 && card.bottom <= window.innerHeight + 1
+                    ).length,
+                };
+            }"""
+        )
+
+    async def assert_coarse_targets(page, label, threshold):
+        bad = await page.evaluate(
+            """(threshold) => {
+                const bad = [];
+                for (const el of document.querySelectorAll("main a, main button, header a, header button")) {
+                    if (el.classList.contains("skip-link")) continue;
+                    if (el.offsetParent === null) continue;
+                    const r = el.getBoundingClientRect();
+                    if (r.width <= 0 || r.height <= 0) continue;
+                    if (r.height < threshold - 0.5) {
+                        bad.push({
+                            text: (el.getAttribute("aria-label") || el.textContent || "").trim().slice(0, 60),
+                            tag: el.tagName,
+                            height: r.height,
+                        });
+                    }
+                }
+                return bad;
+            }""",
+            threshold,
+        )
+        assert not bad, (label, bad)
+
+    async def assert_fine_targets(page, label, threshold):
+        bad = await page.evaluate(
+            """(threshold) => {
+                const bad = [];
+                const selector = "main .button, main .card-action-link, main .archive-link a, main button";
+                for (const el of document.querySelectorAll(selector)) {
+                    if (el.offsetParent === null) continue;
+                    const r = el.getBoundingClientRect();
+                    if (r.width <= 0 || r.height <= 0) continue;
+                    if (r.height < threshold - 0.5) {
+                        bad.push({
+                            text: (el.getAttribute("aria-label") || el.textContent || "").trim().slice(0, 60),
+                            tag: el.tagName,
+                            height: r.height,
+                        });
+                    }
+                }
+                return bad;
+            }""",
+            threshold,
+        )
+        assert not bad, (label, bad)
+
+    async def assert_csp(page, label):
+        csp = await page.evaluate(
+            """() => ({
+                inlineStyleAttrs: document.querySelectorAll("[style]").length,
+                inlineScripts: document.querySelectorAll("script:not([src])").length,
+                externalScripts: document.querySelectorAll("script[src]").length,
+                inlineHandlers: [...document.querySelectorAll("*")].flatMap((el) =>
+                    [...el.attributes]
+                        .filter((attr) => /^on/i.test(attr.name))
+                        .map((attr) => attr.name)
+                ).length,
+            })"""
+        )
+        assert csp == {
+            "inlineStyleAttrs": 0,
+            "inlineScripts": 0,
+            "externalScripts": 1,
+            "inlineHandlers": 0,
+        }, (label, csp)
+
+    async with async_playwright() as playwright:
+        browser = await playwright.chromium.launch(headless=True)
+        try:
+            user = await sync_to_async(User.objects.create_user)(
+                username=username, password=password
+            )
+            household = await sync_to_async(Household.objects.create)()
+            await sync_to_async(Membership.objects.create)(
+                user=user, household=household
+            )
+            await sync_to_async(Task.objects.create)(
+                household=household,
+                name="Winterize Outdoor Faucets",
+                archived_at=timezone.now(),
+            )
+            plants = await sync_to_async(TaskCategory.resolve)(
+                household, "Plants", "Indoor"
+            )
+            pets_vet = await sync_to_async(TaskCategory.resolve)(
+                household, "Pets", "Veterinary"
+            )
+            pets_groom = await sync_to_async(TaskCategory.resolve)(
+                household, "Pets", "Grooming"
+            )
+            long_cat = await sync_to_async(TaskCategory.resolve)(
+                household, long_category, long_subcategory
+            )
+
+            water = await sync_to_async(Task.objects.create)(
+                household=household,
+                name="Water Indoor Herbs",
+                target_interval_days=1,
+                category=plants,
+            )
+            for offset in (4, 3, 2, 1):
+                await sync_to_async(Completion.objects.create)(
+                    task=water,
+                    completed_on=today - timedelta(days=offset),
+                    attributed_to=user,
+                )
+            maki = await sync_to_async(Task.objects.create)(
+                household=household,
+                name="Maki Vet",
+                scheduling_mode=Task.SchedulingMode.NEXT_DATE,
+                category=pets_vet,
+            )
+            far_future = await sync_to_async(Task.objects.create)(
+                household=household,
+                name="Far Future Follow-up",
+                scheduling_mode=Task.SchedulingMode.NEXT_DATE,
+            )
+            dog = await sync_to_async(Task.objects.create)(
+                household=household,
+                name="Dog Grooming",
+                scheduling_mode=Task.SchedulingMode.NEXT_DATE,
+                category=pets_groom,
+            )
+            await sync_to_async(Task.objects.create)(
+                household=household,
+                name="Never logged",
+                target_interval_days=7,
+            )
+            await sync_to_async(Task.objects.create)(
+                household=household,
+                name="No target task",
+            )
+            sparse = await sync_to_async(Task.objects.create)(
+                household=household,
+                name="Sparse Dusting",
+                target_interval_days=7,
+                category=plants,
+            )
+            for offset in (6, 3):
+                await sync_to_async(Completion.objects.create)(
+                    task=sparse,
+                    completed_on=today - timedelta(days=offset),
+                )
+            long_task = await sync_to_async(Task.objects.create)(
+                household=household,
+                name=long_name,
+                scheduling_mode=Task.SchedulingMode.NEXT_DATE,
+                category=long_cat,
+            )
+            await sync_to_async(Completion.objects.create)(
+                task=long_task,
+                completed_on=today - timedelta(days=2),
+                next_date=date(9999, 12, 31),
+            )
+
+            context = await browser.new_context(
+                viewport={"width": 1280, "height": 800}
+            )
+            page = await context.new_page()
+            page.set_default_timeout(8000)
+            await login(page, username)
+            await expect(page).to_have_title("Care tasks · HomeCycle")
+            await expect(
+                page.get_by_role("heading", name="Care tasks", exact=True)
+            ).to_be_visible()
+            assert (
+                await page.locator("section[aria-labelledby='done-today-heading']").count()
+                == 0
+            )
+            assert (
+                await page.locator("section[aria-labelledby='active-tasks-heading']").count()
+                == 1
+            )
+            await expect(page.locator("#active-tasks-heading")).to_have_text(
+                "Active care tasks"
+            )
+            await assert_csp(page, "initial schedule")
+            disclaimer = (
+                "See how long it has been since each care task was last done. "
+                "Suggested dates are estimates, not deadlines; next-date tasks "
+                "show the next date you recorded."
+            )
+            await expect(page.locator(".intro")).to_have_text(disclaimer)
+            assert (
+                await page.locator("body").inner_text()
+            ).count("Suggested dates are estimates") == 1
+
+            # Full-form far-future next-date log.
+            far_card = page.get_by_role("article", name="Far Future Follow-up")
+            await expect(far_card).to_contain_text("Next-date schedule")
+            await expect(far_card).to_contain_text("No next date set")
+            await far_card.get_by_role("link", name="Log completion").click()
+            await expect(
+                page.get_by_role("heading", name="Log completion")
+            ).to_be_visible()
+            await page.get_by_label("Completion date").fill(today.isoformat())
+            await page.get_by_label("Next date (optional)").fill("9999-12-31")
+            await page.get_by_role("button", name="Save completion").click()
+            await expect(page).to_have_url(f"{base_url}/")
+            await expect(page.locator(".messages")).to_be_focused()
+            await expect(page.locator(".messages")).to_contain_text(
+                "Completion recorded."
+            )
+            done_section = page.locator(
+                'section[aria-labelledby="done-today-heading"]'
+            )
+            await expect(done_section.get_by_role("heading", level=2)).to_have_text(
+                "Done today (1)"
+            )
+            far_card = page.get_by_role("article", name="Far Future Follow-up")
+            await expect(
+                far_card.locator(".task-next-date time")
+            ).to_have_attribute("datetime", "9999-12-31")
+            await expect(far_card).to_contain_text("Dec 31, 9999")
+
+            # Full-form next-date log for Maki Vet pins the newest card first.
+            maki_card = page.get_by_role("article", name="Maki Vet")
+            await maki_card.get_by_role("link", name="Log completion").click()
+            await expect(
+                page.get_by_role("heading", name="Log completion")
+            ).to_be_visible()
+            await page.get_by_label("Completion date").fill(today.isoformat())
+            await page.get_by_label("Next date (optional)").fill("2027-02-13")
+            await page.get_by_role("button", name="Save completion").click()
+            await expect(page).to_have_url(f"{base_url}/")
+            await expect(page.locator(".messages")).to_be_focused()
+            await expect(page.locator(".messages")).to_contain_text(
+                "Completion recorded."
+            )
+            done_section = page.locator(
+                'section[aria-labelledby="done-today-heading"]'
+            )
+            await expect(done_section.get_by_role("heading", level=2)).to_have_text(
+                "Done today (2)"
+            )
+            await expect(
+                done_section.locator("article h3")
+            ).to_have_text(["Maki Vet", "Far Future Follow-up"])
+            maki_card = page.get_by_role("article", name="Maki Vet")
+            await expect(maki_card.locator(".status-pill.status-done-today")).to_be_visible()
+            await expect(
+                maki_card.locator(".status-done-today .icon-check")
+            ).to_be_visible()
+            await expect(
+                maki_card.locator(".status-done-today .icon-check")
+            ).to_have_attribute("aria-hidden", "true")
+            scheduled_chip = maki_card.locator(".date-chip.is-scheduled")
+            await expect(scheduled_chip).to_be_visible()
+            await expect(
+                scheduled_chip.locator(".icon-calendar")
+            ).to_have_attribute("aria-hidden", "true")
+            await expect(
+                maki_card.locator(".task-next-date time")
+            ).to_have_attribute("datetime", "2027-02-13")
+            await expect(maki_card.locator(".button-primary")).to_have_count(0)
+            await expect(maki_card.locator(".card-action-link")).to_have_count(2)
+            await expect(
+                page.locator(
+                    'section[aria-labelledby="remaining-tasks-heading"] '
+                    'article[aria-labelledby^="task-title-"]'
+                ).filter(has_text="Maki Vet")
+            ).to_have_count(0)
+            chip_style = await scheduled_chip.evaluate(
+                """(el) => {
+                    const s = getComputedStyle(el);
+                    return {
+                        borderTopStyle: s.borderTopStyle,
+                        borderLeftStyle: s.borderLeftStyle,
+                        backgroundColor: s.backgroundColor,
+                        color: s.color,
+                    };
+                }"""
+            )
+            assert chip_style["borderTopStyle"] == "solid"
+            assert chip_style["borderLeftStyle"] == "double"
+            assert chip_style["backgroundColor"] == "rgb(245, 238, 220)"
+            assert chip_style["color"] == "rgb(74, 53, 16)"
+            status_style = await maki_card.locator(
+                ".status-pill.status-done-today"
+            ).evaluate(
+                """(el) => {
+                    const s = getComputedStyle(el);
+                    return {
+                        backgroundColor: s.backgroundColor,
+                        borderColor: s.borderColor,
+                        color: s.color,
+                    };
+                }"""
+            )
+            assert status_style["backgroundColor"] == "rgb(226, 238, 228)"
+            assert status_style["borderColor"] == "rgb(40, 99, 79)"
+            assert status_style["color"] == "rgb(32, 76, 61)"
+            maki_box = await maki_card.bounding_box()
+            assert maki_box is not None
+            assert maki_box["y"] >= 0 and maki_box["y"] + maki_box["height"] <= 800
+            done_card_border = await maki_card.evaluate(
+                "(el) => getComputedStyle(el).borderLeftColor"
+            )
+            assert done_card_border == "rgb(40, 99, 79)", done_card_border
+            await page.set_viewport_size({"width": 390, "height": 844})
+            await page.goto(f"{base_url}/")
+            maki_card = page.get_by_role("article", name="Maki Vet")
+            maki_box = await maki_card.bounding_box()
+            assert maki_box is not None
+            assert maki_box["y"] >= 0 and maki_box["y"] + maki_box["height"] <= 844
+            await page.set_viewport_size({"width": 1280, "height": 800})
+            await page.goto(f"{base_url}/")
+
+            # One-tap quick log moves the interval card above Maki Vet.
+            water_card = page.get_by_role("article", name="Water Indoor Herbs")
+            await water_card.get_by_role("button", name="Log done today").click()
+            await expect(page).to_have_url(f"{base_url}/")
+            await expect(page.locator(".messages")).to_be_focused()
+            await expect(page.locator(".messages")).to_contain_text(
+                "Completion recorded for Water Indoor Herbs."
+            )
+            done_section = page.locator(
+                'section[aria-labelledby="done-today-heading"]'
+            )
+            await expect(done_section.get_by_role("heading", level=2)).to_have_text(
+                "Done today (3)"
+            )
+            await expect(
+                done_section.locator("article h3")
+            ).to_have_text(
+                ["Water Indoor Herbs", "Maki Vet", "Far Future Follow-up"]
+            )
+            water_card = page.get_by_role("article", name="Water Indoor Herbs")
+            await expect(water_card).to_contain_text("Target: every 1 day")
+            await expect(water_card).to_contain_text("Usually every 1 day")
+            await expect(water_card).not_to_contain_text("1 days")
+            await expect(water_card.locator(".button-primary")).to_have_count(0)
+            await expect(
+                water_card.locator(".date-chip.is-suggested .icon-clock")
+            ).to_be_visible()
+            await expect(water_card.locator(".card-action-link")).to_have_count(2)
+            water_box = await water_card.bounding_box()
+            assert water_box is not None
+            assert water_box["y"] >= 0 and water_box["y"] + water_box["height"] <= 800
+            await page.set_viewport_size({"width": 390, "height": 844})
+            await page.goto(f"{base_url}/")
+            water_card = page.get_by_role("article", name="Water Indoor Herbs")
+            water_box = await water_card.bounding_box()
+            assert water_box is not None
+            assert water_box["y"] >= 0 and water_box["y"] + water_box["height"] <= 844
+            await page.set_viewport_size({"width": 1280, "height": 800})
+            await page.goto(f"{base_url}/")
+
+            # Form copy: Add/Edit care task on forms; detail keeps Edit task.
+            await page.goto(f"{base_url}/tasks/new/")
+            await expect(page).to_have_title("Add a care task · HomeCycle")
+            await expect(
+                page.get_by_role("heading", name="Add a care task", exact=True)
+            ).to_be_visible()
+            await expect(page.locator(".intro")).to_contain_text("care task")
+            await page.goto(f"{base_url}/tasks/{maki.pk}/")
+            await expect(
+                page.get_by_role("heading", name="Maki Vet", exact=True)
+            ).to_be_visible()
+            await expect(page.get_by_role("link", name="Edit task")).to_be_visible()
+            await page.get_by_role("link", name="Edit task").click()
+            await expect(page).to_have_title("Edit care task · HomeCycle")
+            await expect(
+                page.get_by_role("heading", name="Edit care task", exact=True)
+            ).to_be_visible()
+            await page.goto(f"{base_url}/")
+
+            # Desktop density & action hierarchy.
+            desktop_metrics = await card_metrics(page)
+            ordinary_desktop = [
+                card
+                for card in desktop_metrics["cards"]
+                if card["name"] != long_name
+            ]
+            assert ordinary_desktop, desktop_metrics
+            for card in ordinary_desktop:
+                assert card["height"] <= 160, card
+            assert desktop_metrics["aboveFold"] >= 3, desktop_metrics
+            for card in desktop_metrics["cards"]:
+                if card["done"]:
+                    assert card["primary"] == 0, card
+                else:
+                    assert card["primary"] == 1, card
+            quiet_styles = await page.locator(".card-action-link").evaluate_all(
+                """(els) => els.map((el) => {
+                    const s = getComputedStyle(el);
+                    return {
+                        borderTopWidth: s.borderTopWidth,
+                        borderRightWidth: s.borderRightWidth,
+                        borderBottomWidth: s.borderBottomWidth,
+                        borderLeftWidth: s.borderLeftWidth,
+                    };
+                })"""
+            )
+            assert quiet_styles
+            for style in quiet_styles:
+                assert all(value == "0px" for value in style.values()), style
+
+            # Fine-pointer mobile density.
+            await page.set_viewport_size({"width": 390, "height": 844})
+            await page.goto(f"{base_url}/")
+            mobile_metrics = await card_metrics(page)
+            ordinary_mobile = [
+                card
+                for card in mobile_metrics["cards"]
+                if card["name"] != long_name
+            ]
+            for card in ordinary_mobile:
+                assert card["height"] <= 220, card
+
+            # Edge-case layout across viewports and 200% text resize.
+            for width, height in ((1280, 800), (768, 1024), (390, 844), (320, 568)):
+                await page.set_viewport_size({"width": width, "height": height})
+                await page.goto(f"{base_url}/")
+                await wait_for_layout(page)
+                await assert_layout(page, f"landing {width}px")
+                long_card = page.get_by_role("article", name=long_name)
+                await expect(long_card).to_contain_text(long_category)
+                await expect(long_card).to_contain_text(long_subcategory)
+                await expect(long_card).to_contain_text("Dec 31, 9999")
+                await expect(
+                    long_card.locator(".task-next-date time")
+                ).to_have_attribute("datetime", "9999-12-31")
+                await assert_fine_targets(page, f"fine {width}px", 24)
+            await page.set_viewport_size({"width": 1280, "height": 800})
+            await page.goto(f"{base_url}/")
+            await page.evaluate(
+                '() => { document.documentElement.style.fontSize = "200%"; }'
+            )
+            await wait_for_layout(page)
+            await assert_layout(page, "landing 1280 200%")
+            long_card = page.get_by_role("article", name=long_name)
+            await expect(long_card).to_contain_text("Dec 31, 9999")
+
+            # Coarse-pointer heights, targets, and layout.
+            coarse_context = await browser.new_context(
+                viewport={"width": 390, "height": 844},
+                has_touch=True,
+            )
+            coarse_page = await coarse_context.new_page()
+            coarse_page.set_default_timeout(8000)
+            await login(coarse_page, username)
+            assert await coarse_page.evaluate(
+                "window.matchMedia('(any-pointer: coarse)').matches"
+            )
+            await wait_for_layout(coarse_page)
+            coarse_metrics = await card_metrics(coarse_page)
+            for card in coarse_metrics["cards"]:
+                if card["name"] == long_name:
+                    continue
+                if card["done"]:
+                    assert card["height"] <= 220, card
+                elif card["hasScheduledChip"] or card["hasUnsetChip"]:
+                    assert card["height"] <= 220, card
+                elif card["hasQuickLog"]:
+                    assert card["height"] <= 255, card
+                assert card["height"] <= 255, card
+            coarse_sparse = next(
+                card
+                for card in coarse_metrics["cards"]
+                if card["name"] == "Sparse Dusting"
+            )
+            assert coarse_sparse["hasQuickLog"] is True
+            assert coarse_sparse["height"] <= 255, coarse_sparse
+            await assert_layout(coarse_page, "coarse 390px")
+            await assert_coarse_targets(coarse_page, "coarse 390px", 44)
+            coarse_link_styles = await coarse_page.locator(
+                ".card-action-link"
+            ).evaluate_all(
+                """(els) => els.map((el) => {
+                    const s = getComputedStyle(el);
+                    return {
+                        borderTopWidth: s.borderTopWidth,
+                        minHeight: s.minHeight,
+                        height: el.getBoundingClientRect().height,
+                    };
+                })"""
+            )
+            for style in coarse_link_styles:
+                assert style["borderTopWidth"] == "0px", style
+                assert style["height"] >= 44 - 0.5, style
+            await coarse_page.set_viewport_size({"width": 320, "height": 568})
+            await coarse_page.goto(f"{base_url}/")
+            await wait_for_layout(coarse_page)
+            await assert_layout(coarse_page, "coarse 320px")
+            await assert_coarse_targets(coarse_page, "coarse 320px", 44)
+            await coarse_context.close()
+
+            # Accessibility, contrast, and CSP on the mixed landing page.
+            await page.set_viewport_size({"width": 1280, "height": 800})
+            await page.goto(f"{base_url}/")
+            await assert_csp(page, "mixed schedule after flows")
+            a11y = await page.evaluate(
+                """() => {
+                    const headings = [...document.querySelectorAll("h1,h2,h3,h4,h5,h6")].map((h) => ({
+                        level: Number(h.tagName[1]),
+                        text: h.textContent.trim(),
+                    }));
+                    let outlineOk = headings.length > 0 && headings[0].level === 1;
+                    for (let i = 1; i < headings.length; i += 1) {
+                        if (headings[i].level > headings[i - 1].level + 1) outlineOk = false;
+                    }
+                    const ids = [...document.querySelectorAll("[id]")].map((el) => el.id);
+                    const duplicates = [...new Set(ids.filter((id, index) => ids.indexOf(id) !== index))];
+                    const actions = [];
+                    for (const card of document.querySelectorAll(".task-card")) {
+                        const title = card.querySelector("h3");
+                        const titleLink = card.querySelector("h3 a");
+                        if (title && titleLink) {
+                            actions.push({
+                                kind: "title",
+                                cardTitle: title.textContent.trim(),
+                                text: titleLink.textContent.trim(),
+                                aria: titleLink.getAttribute("aria-label"),
+                            });
+                        }
+                        for (const el of card.querySelectorAll("a, button")) {
+                            if (el === titleLink) continue;
+                            actions.push({
+                                kind: "action",
+                                cardTitle: title ? title.textContent.trim() : "",
+                                text: el.textContent.trim(),
+                                aria: el.getAttribute("aria-label"),
+                            });
+                        }
+                    }
+                    const contrast = (() => {
+                        const parse = (value) => value.match(/\\d+(?:\\.\\d+)?/g).slice(0, 3).map(Number);
+                        const luminance = ([r, g, b]) => {
+                            const convert = (channel) => {
+                                const v = channel / 255;
+                                return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+                            };
+                            return 0.2126 * convert(r) + 0.7152 * convert(g) + 0.0722 * convert(b);
+                        };
+                        const ratio = (fg, bg) => {
+                            const first = luminance(parse(fg));
+                            const second = luminance(parse(bg));
+                            return (Math.max(first, second) + 0.05) / (Math.min(first, second) + 0.05);
+                        };
+                        const out = {};
+                        for (const selector of [
+                            ".date-chip.is-scheduled",
+                            ".date-chip.is-suggested",
+                            ".date-chip.is-unset",
+                            ".status-done-today",
+                            ".card-action-link",
+                        ]) {
+                            const el = document.querySelector(selector);
+                            if (!el) { out[selector] = null; continue; }
+                            const style = getComputedStyle(el);
+                            let background = style.backgroundColor;
+                            if (/rgba\\(0, 0, 0, 0\\)/.test(background)) {
+                                const card = el.closest(".task-card");
+                                background = card ? getComputedStyle(card).backgroundColor : "rgb(255, 255, 255)";
+                            }
+                            out[selector] = ratio(style.color, background);
+                        }
+                        return out;
+                    })();
+                    return {headings, outlineOk, duplicates, actions, contrast};
+                }"""
+            )
+            assert a11y["outlineOk"], a11y
+            assert a11y["duplicates"] == [], a11y
+            for action in a11y["actions"]:
+                if action["kind"] == "title":
+                    assert action["aria"] is None, action
+                    assert action["text"] == action["cardTitle"], action
+                else:
+                    assert action["aria"] == f'{action["text"]} for {action["cardTitle"]}', action
+            for selector, ratio in a11y["contrast"].items():
+                assert ratio is not None and ratio >= 4.5, (selector, ratio)
+
+            # Keyboard focus order and visible 3px focus outlines.
+            focus_order = []
+            for _ in range(60):
+                await page.keyboard.press("Tab")
+                info = await page.evaluate(
+                    """() => {
+                        const el = document.activeElement;
+                        if (!el || el === document.body) return null;
+                        const style = getComputedStyle(el);
+                        const rect = el.getBoundingClientRect();
+                        return {
+                            name: (el.getAttribute("aria-label") || el.textContent || "").trim(),
+                            tag: el.tagName,
+                            outlineWidth: style.outlineWidth,
+                            outlineStyle: style.outlineStyle,
+                            outlineColor: style.outlineColor,
+                            width: rect.width,
+                            height: rect.height,
+                        };
+                    }"""
+                )
+                if not info:
+                    continue
+                focus_order.append(info)
+                if info["name"] == "Archived tasks":
+                    break
+            assert focus_order, "no focus stops"
+            assert focus_order[0]["name"] == "Skip to main content", focus_order[0]
+            for item in focus_order:
+                assert item["width"] > 0 and item["height"] > 0, item
+                assert item["outlineWidth"] == "3px", item
+                assert item["outlineStyle"] == "solid", item
+                assert item["outlineColor"] == "rgb(40, 99, 79)", item
+            names = [item["name"] for item in focus_order]
+            assert names[-1] == "Archived tasks", names
+
+            def focus_index(name):
+                assert name in names, (name, names)
+                return names.index(name)
+
+            assert (
+                focus_index("Skip to main content")
+                < focus_index("HomeCycle home")
+                < focus_index("Care tasks")
+                < focus_index("Sign out")
+                < focus_index("Add a task")
+                < focus_index("Water Indoor Herbs")
+                < focus_index("Log another date for Water Indoor Herbs")
+                < focus_index("View history for Water Indoor Herbs")
+                < focus_index("Maki Vet")
+                < focus_index("Log another date for Maki Vet")
+                < focus_index("View history for Maki Vet")
+                < focus_index("Dog Grooming")
+                < focus_index("Log completion for Dog Grooming")
+                < focus_index("View history for Dog Grooming")
+                < focus_index("Sparse Dusting")
+                < focus_index("Log done today for Sparse Dusting")
+                < focus_index("Archived tasks")
+            )
+
+            def set_active_tasks(active_pks):
+                Task.objects.filter(household=household).exclude(
+                    pk__in=active_pks
+                ).update(archived_at=timezone.now())
+                Task.objects.filter(household=household, pk__in=active_pks).update(
+                    archived_at=None
+                )
+
+            # Four landing states, then archive/restore via UI.
+            await sync_to_async(set_active_tasks)(set())
+            await page.goto(f"{base_url}/")
+            await expect(
+                page.get_by_role("heading", name="No care tasks yet", exact=True)
+            ).to_be_visible()
+            await expect(page.locator(".empty-state")).to_be_visible()
+            assert await page.locator(".task-card").count() == 0
+            assert await page.locator(".task-group").count() == 0
+            assert await page.get_by_role("link", name="Add a task", exact=True).count() == 0
+            await expect(page.get_by_role("link", name="Archived tasks")).to_be_visible()
+
+            await sync_to_async(set_active_tasks)({dog.pk})
+            await page.goto(f"{base_url}/")
+            assert (
+                await page.locator("section[aria-labelledby='done-today-heading']").count()
+                == 0
+            )
+            await expect(page.locator("#active-tasks-heading")).to_have_text(
+                "Active care tasks"
+            )
+            await expect(page.locator("#active-tasks-heading")).to_have_class(
+                "visually-hidden"
+            )
+            await expect(page.get_by_role("article", name="Dog Grooming")).to_be_visible()
+
+            await sync_to_async(set_active_tasks)({maki.pk, dog.pk})
+            await page.goto(f"{base_url}/")
+            done_section = page.locator(
+                'section[aria-labelledby="done-today-heading"]'
+            )
+            await expect(done_section.get_by_role("heading", level=2)).to_have_text(
+                "Done today (1)"
+            )
+            await expect(
+                page.locator('#remaining-tasks-heading')
+            ).to_have_text("Up next")
+            await expect(done_section.locator("article h3")).to_have_text(["Maki Vet"])
+            remaining_section = page.locator(
+                'section[aria-labelledby="remaining-tasks-heading"]'
+            )
+            await expect(remaining_section.locator("article h3")).to_have_text(
+                ["Dog Grooming"]
+            )
+            assert await page.locator(".empty-state").count() == 0
+
+            await sync_to_async(set_active_tasks)(
+                {water.pk, maki.pk, far_future.pk}
+            )
+            await page.goto(f"{base_url}/")
+            done_section = page.locator(
+                'section[aria-labelledby="done-today-heading"]'
+            )
+            await expect(done_section.get_by_role("heading", level=2)).to_have_text(
+                "Done today (3)"
+            )
+            await expect(done_section.locator("article h3")).to_have_text(
+                ["Water Indoor Herbs", "Maki Vet", "Far Future Follow-up"]
+            )
+            assert (
+                await page.locator("section[aria-labelledby='remaining-tasks-heading']").count()
+                == 0
+            )
+            assert await page.get_by_text("Up next").count() == 0
+            assert await page.locator(".empty-state").count() == 0
+            await expect(page.get_by_role("link", name="Archived tasks")).to_be_visible()
+
+            await page.get_by_role("link", name="Maki Vet", exact=True).click()
+            await expect(
+                page.get_by_role("heading", name="Maki Vet", exact=True)
+            ).to_be_visible()
+            await expect(page.get_by_role("link", name="Edit task")).to_be_visible()
+            await page.locator(".archive-confirm > summary").click()
+            await page.get_by_role("button", name="Confirm archive").click()
+            await expect(page).to_have_url(f"{base_url}/")
+            done_section = page.locator(
+                'section[aria-labelledby="done-today-heading"]'
+            )
+            await expect(done_section.get_by_role("heading", level=2)).to_have_text(
+                "Done today (2)"
+            )
+            await expect(page.get_by_role("article", name="Maki Vet")).to_have_count(0)
+            await page.get_by_role("link", name="Archived tasks").click()
+            await expect(
+                page.get_by_role("heading", name="Archived tasks", exact=True)
+            ).to_be_visible()
+            archived_maki = page.get_by_role("article", name="Maki Vet")
+            await expect(archived_maki).to_be_visible()
+            await archived_maki.get_by_role("link", name="View history").click()
+            await expect(
+                page.get_by_role("heading", name="Maki Vet", exact=True)
+            ).to_be_visible()
+            await page.get_by_role("button", name="Restore task").click()
+            await expect(page).to_have_url(f"{base_url}/")
+            done_section = page.locator(
+                'section[aria-labelledby="done-today-heading"]'
+            )
+            await expect(done_section.get_by_role("heading", level=2)).to_have_text(
+                "Done today (3)"
+            )
+            restored = page.get_by_role("article", name="Maki Vet")
+            await expect(restored).to_be_visible()
+            await expect(
+                restored.locator(".task-next-date time")
+            ).to_have_attribute("datetime", "2027-02-13")
+        finally:
+            await browser.close()
+
+
 class HomeCycleBrowserTests(StaticLiveServerTestCase):
     def test_new_member_can_create_account_and_open_empty_household(self):
         async_to_sync(sign_up_and_open_household)(self.live_server_url)
@@ -4714,5 +5573,10 @@ class HomeCycleBrowserTests(StaticLiveServerTestCase):
 
     def test_task_detail_design_overhaul_responsive_and_accessible(self):
         async_to_sync(task_detail_design_overhaul_responsive_and_accessible)(
+            self.live_server_url
+        )
+
+    def test_care_tasks_landing_redesign_responsive_and_accessible(self):
+        async_to_sync(care_tasks_landing_redesign_responsive_and_accessible)(
             self.live_server_url
         )

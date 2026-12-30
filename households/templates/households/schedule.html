@@ -1,7 +1,7 @@
 {% extends "households/base.html" %}
 {% block title %}Care tasks · HomeCycle{% endblock %}
 {% block content %}
-<section class="page-heading" aria-labelledby="home-title">
+<section class="page-heading schedule-heading" aria-labelledby="home-title">
     <div class="page-heading-copy">
         <h1 id="home-title">Care tasks</h1>
         <p class="intro">See how long it has been since each care task was last done. Suggested dates are estimates, not deadlines; next-date tasks show the next date you recorded.</p>
@@ -10,71 +10,35 @@
 </section>
 
 {% if tasks %}
-    <section class="task-list" aria-label="Active care tasks">
-        {% for task in tasks %}
-            <article class="task-card" aria-labelledby="task-title-{{ task.pk }}">
-                <div class="task-card-copy">
-                    {% if task.category %}<p class="task-kind">{{ task.category.display_label }}</p>{% endif %}
-                    <h2 id="task-title-{{ task.pk }}"><a href="{% url 'task_detail' task.pk %}?next={{ next_path|urlencode }}">{{ task.name }}</a></h2>
-                    {% if task.last_completed_on %}
-                        <p class="task-status">
-                            {% if task.days_since_last_completed == 0 %}Done today
-                            {% elif task.days_since_last_completed == 1 %}Done 1 day ago
-                            {% else %}Done {{ task.days_since_last_completed }} days ago
-                            {% endif %}
-                        </p>
-                        <p class="task-date">Last done <time datetime="{{ task.last_completed_on|date:'Y-m-d' }}">{{ task.last_completed_on|date:"M j, Y" }}</time></p>
-                    {% else %}
-                        <p class="task-status">Not logged yet</p>
-                    {% endif %}
-                    {% if task.uses_next_date_scheduling %}
-                        <p class="task-interval">Next date set after each completion</p>
-                    {% elif task.target_interval_days %}
-                        <p class="task-interval">Target: every {{ task.target_interval_days }} day{{ task.target_interval_days|pluralize }}</p>
-                    {% else %}
-                        <p class="task-interval">No target interval</p>
-                    {% endif %}
-                    {% if task.observed_median_days != None %}
-                        <p class="task-cadence">Usually done every {{ task.observed_median_days|floatformat:"-1" }} days</p>
-                        <p class="task-cadence-note">Based on {{ task.completion_date_count }} recorded completions</p>
-                    {% elif task.completion_date_count %}
-                        <p class="task-cadence">Not enough history ({{ task.completion_date_count }} date{{ task.completion_date_count|pluralize }})</p>
-                    {% else %}
-                        <p class="task-cadence">Not enough history</p>
-                    {% endif %}
-                    {% if task.uses_next_date_scheduling %}
-                        {% if task.scheduled_next_date %}
-                            <p class="task-next-date">Next date: <time datetime="{{ task.scheduled_next_date|date:'Y-m-d' }}">{{ task.scheduled_next_date|date:"M j, Y" }}</time></p>
-                        {% else %}
-                            <p class="task-next-date is-unset">No next date set</p>
-                        {% endif %}
-                    {% elif task.suggested_date %}
-                        <p class="task-suggestion">Suggested next date: <time datetime="{{ task.suggested_date|date:'Y-m-d' }}">{{ task.suggested_date|date:"M j, Y" }}</time></p>
-                    {% endif %}
+    {% if done_today_tasks %}
+        <section class="task-group task-group-done" aria-labelledby="done-today-heading">
+            <div class="task-group-header">
+                <h2 id="done-today-heading" class="task-group-heading">Done today <span class="task-group-count">({{ done_today_tasks|length }})</span></h2>
+            </div>
+            <div class="task-list">
+                {% for task in done_today_tasks %}{% include "households/_task_card.html" %}{% endfor %}
+            </div>
+        </section>
+    {% endif %}
+    {% if remaining_tasks %}
+        {% if done_today_tasks %}
+            <section class="task-group task-group-remaining" aria-labelledby="remaining-tasks-heading">
+                <div class="task-group-header">
+                    <h2 id="remaining-tasks-heading" class="task-group-heading">Up next</h2>
                 </div>
-                <div class="task-actions">
-                    {% if task.completed_today %}
-                        <a class="button button-quiet" href="{% url 'task_detail' task.pk %}?next={{ next_path|urlencode }}">View history</a>
-                        <a class="button button-quiet" href="{% url 'completion_create' task.pk %}?next={{ next_path|urlencode }}">Log another date</a>
-                    {% elif task.uses_next_date_scheduling %}
-                        <a class="button button-primary" href="{% url 'completion_create' task.pk %}?next={{ next_path|urlencode }}">Log completion</a>
-                        <a class="button button-quiet" href="{% url 'task_detail' task.pk %}?next={{ next_path|urlencode }}">View history</a>
-                    {% else %}
-                        <form method="post" action="{% url 'completion_create' task.pk %}" class="quick-log-form">
-                            {% csrf_token %}
-                            <input type="hidden" name="completed_on" value="{{ today|date:'Y-m-d' }}">
-                            <input type="hidden" name="attributed_to" value="{{ request.user.pk }}">
-                            <input type="hidden" name="log_today" value="1">
-                            <input type="hidden" name="next" value="{{ next_path }}">
-                            <button class="button button-primary" type="submit">Log done today</button>
-                        </form>
-                        <a class="button button-quiet" href="{% url 'completion_create' task.pk %}?next={{ next_path|urlencode }}">Log another date</a>
-                        <a class="button button-quiet" href="{% url 'task_detail' task.pk %}?next={{ next_path|urlencode }}">View history</a>
-                    {% endif %}
+                <div class="task-list">
+                    {% for task in remaining_tasks %}{% include "households/_task_card.html" %}{% endfor %}
                 </div>
-            </article>
-        {% endfor %}
-    </section>
+            </section>
+        {% else %}
+            <section class="task-group task-group-remaining" aria-labelledby="active-tasks-heading">
+                <h2 id="active-tasks-heading" class="visually-hidden">Active care tasks</h2>
+                <div class="task-list">
+                    {% for task in remaining_tasks %}{% include "households/_task_card.html" %}{% endfor %}
+                </div>
+            </section>
+        {% endif %}
+    {% endif %}
 {% else %}
     <section class="empty-state" aria-labelledby="empty-title">
         <div class="empty-icon" aria-hidden="true">{% include "households/_icon.html" with icon="tasks" %}</div>

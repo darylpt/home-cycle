@@ -2138,7 +2138,16 @@ class QuickLogTests(Slice2BaseTestCase):
         self.assertContains(schedule, "Done today")
         self.assertContains(schedule, "View history")
         self.assertContains(schedule, "Log another date")
-        self.assertContains(schedule, "button-quiet")
+        html = schedule.content.decode()
+        card = html.split('class="task-card is-done-today"', 1)[1].split(
+            "</article>", 1
+        )[0]
+        self.assertIn('class="card-action-link"', card)
+        self.assertIn('aria-label="Log another date for Care"', card)
+        self.assertIn('aria-label="View history for Care"', card)
+        self.assertNotIn(
+            "button-primary", card.split('class="task-actions"', 1)[1]
+        )
         self.assertNotContains(schedule, "Log done today")
         self.assertNotContains(schedule, "Archive task")
         self.assertNotContains(schedule, "Edit task")
@@ -2878,8 +2887,9 @@ class ScheduleAndDetailNextDateTests(Slice2BaseTestCase):
             )[0]
 
         next_card = card_for(next_task)
-        self.assertIn("Next date set after each completion", next_card)
+        self.assertIn("Next-date schedule", next_card)
         self.assertIn("No next date set", next_card)
+        self.assertIn("date-chip is-unset task-next-date", next_card)
         self.assertNotIn("Suggested", next_card)
         self.assertNotIn("Target: every", next_card)
         self.assertIn("Log completion", next_card)
@@ -2890,6 +2900,8 @@ class ScheduleAndDetailNextDateTests(Slice2BaseTestCase):
         self.assertNotIn("quick-log-form", next_card)
         self.assertNotIn("Log done today", next_card)
         self.assertIn("View history", next_card)
+        self.assertIn('aria-label="Log completion for Maki vet"', next_card)
+        self.assertIn('aria-label="View history for Maki vet"', next_card)
 
         interval_card = card_for(interval_task)
         self.assertIn("Log done today", interval_card)
@@ -2907,6 +2919,7 @@ class ScheduleAndDetailNextDateTests(Slice2BaseTestCase):
         dated_card = dated_html.split(
             f'id="task-title-{next_task.pk}"', 1
         )[1].split("</article>", 1)[0]
+        self.assertIn("date-chip is-scheduled task-next-date", dated_card)
         self.assertIn(
             f'Next date: <time datetime="{next_date.isoformat()}">{next_date.strftime("%b %-d, %Y")}</time>',
             dated_card,
@@ -2965,16 +2978,20 @@ class ScheduleAndDetailNextDateTests(Slice2BaseTestCase):
             completed_on=self.today,
         )
         response = self.client.get(reverse("schedule"))
+        done_today = response.context["done_today_tasks"]
+        remaining = response.context["remaining_tasks"]
+        self.assertEqual(
+            [task.name for task in done_today],
+            ["Echo undated", "Delta undated", "Alpha scheduled"],
+        )
+        self.assertEqual(
+            [task.name for task in remaining],
+            ["Zeta never", "Bravo overdue", "Charlie suggested"],
+        )
         self.assertEqual(
             [task.name for task in response.context["tasks"]],
-            [
-                "Zeta never",
-                "Bravo overdue",
-                "Charlie suggested",
-                "Alpha scheduled",
-                "Delta undated",
-                "Echo undated",
-            ],
+            [task.name for task in done_today]
+            + [task.name for task in remaining],
         )
         html = response.content.decode()
 
@@ -2989,7 +3006,8 @@ class ScheduleAndDetailNextDateTests(Slice2BaseTestCase):
         suggested_card = card_for(suggested)
         self.assertIn("quick-log-form", suggested_card)
         self.assertIn("Log done today", suggested_card)
-        self.assertIn("Suggested next date:", suggested_card)
+        self.assertIn("Suggested:", suggested_card)
+        self.assertIn("date-chip is-suggested task-suggestion", suggested_card)
         for completed_today_task in (scheduled_later, undated_sched, undated_interval):
             with self.subTest(task=completed_today_task.name):
                 card = card_for(completed_today_task)

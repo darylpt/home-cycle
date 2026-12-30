@@ -58,7 +58,7 @@
             <dt class="stat-label">Rhythm</dt>
             <dd class="stat-body">
                 {% if task.observed_median_days != None %}
-                    <p class="stat-value task-cadence">Every {{ task.observed_median_days|floatformat:"-1" }} day{% if task.observed_median_days != 1 %}s{% endif %}</p>
+                    <p class="stat-value task-cadence">Every {{ task.observed_median_display }}</p>
                     <p class="stat-meta task-cadence-note">Based on {{ task.completion_date_count }} recorded completions</p>
                 {% elif task.completion_date_count %}
                     <p class="stat-value task-cadence is-unset">Not enough history</p>
@@ -76,7 +76,7 @@
                 {% if task.uses_next_date_scheduling %}
                     <p class="stat-value task-interval is-mode">Next date set after each completion</p>
                 {% elif task.target_interval_days %}
-                    <p class="stat-value task-interval">Every {{ task.target_interval_days }} day{{ task.target_interval_days|pluralize }}</p>
+                    <p class="stat-value task-interval">Every {{ task.target_interval_display }}</p>
                 {% else %}
                     <p class="stat-value task-interval is-unset">No target set</p>
                 {% endif %}
@@ -128,7 +128,7 @@
             <span>Median: {{ rhythm_strip.median_display }}</span>
             {% if rhythm_strip.has_target %}
                 <span aria-hidden="true">·</span>
-                <span>Target: every {{ rhythm_strip.target_interval_days }} day{{ rhythm_strip.target_interval_days|pluralize }}</span>
+                <span>Target: every {{ rhythm_strip.target_interval_display }}</span>
             {% endif %}
         </p>
     </div>

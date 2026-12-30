@@ -105,6 +105,17 @@ def format_gap_days(days):
     return f"{days} days"
 
 
+def format_day_count(days):
+    if days is None:
+        return ""
+    if isinstance(days, bool):
+        raise TypeError("Day count cannot be a boolean.")
+    if isinstance(days, int) or days == int(days):
+        whole = int(days)
+        return f"{whole} {'day' if whole == 1 else 'days'}"
+    return f"{days:.1f} days"
+
+
 def format_target_comparison(gap_days, target_interval_days):
     if gap_days is None or not target_interval_days:
         return ""
@@ -155,6 +166,16 @@ def add_task_summary(task, completions, today=None):
         if len(dates) >= 3
         else None
     )
+    task.observed_median_display = (
+        format_day_count(task.observed_median_days)
+        if task.observed_median_days is not None
+        else ""
+    )
+    task.target_interval_display = (
+        format_day_count(task.target_interval_days)
+        if task.target_interval_days
+        else ""
+    )
     if task.uses_next_date_scheduling:
         task.suggested_date = None
         task.scheduled_next_date = (
@@ -193,14 +214,7 @@ def build_rhythm_strip(task, completions):
     is_capped = total_count > RHYTHM_WINDOW_MAX
     has_target = bool(task.target_interval_days)
     target_interval_days = task.target_interval_days if has_target else None
-    median_val = task.observed_median_days
-    median_number = (
-        str(int(median_val))
-        if median_val == int(median_val)
-        else f"{median_val:.1f}"
-    )
-    median_unit = "day" if median_val == 1 else "days"
-    median_display = f"{median_number} {median_unit}"
+    median_display = format_day_count(task.observed_median_days)
     include_upcoming = task.archived_at is None and task.upcoming_date is not None
     all_dates = [completion.completed_on for completion in window]
     if include_upcoming:
@@ -322,10 +336,7 @@ def build_rhythm_strip(task, completions):
     ]
     gap_heading = "Recent gaps" if is_capped else "Gaps between completions"
     if has_target:
-        target_clause = (
-            f"; target every {target_interval_days} "
-            f"day{'s' if target_interval_days != 1 else ''}"
-        )
+        target_clause = f"; target every {format_day_count(target_interval_days)}"
     else:
         target_clause = ""
     accessible_summary += (
@@ -354,6 +365,9 @@ def build_rhythm_strip(task, completions):
         "is_capped": is_capped,
         "has_target": has_target,
         "target_interval_days": target_interval_days,
+        "target_interval_display": (
+            format_day_count(target_interval_days) if has_target else ""
+        ),
         "median_display": median_display,
         "nodes": nodes,
         "has_suggested_node": has_suggested_node,
@@ -603,8 +617,11 @@ def signup(request):
 @login_required
 @require_safe
 def schedule(request):
-    membership = get_object_or_404(Membership.objects.select_related("household"), user=request.user)
-    tasks = list(
+    membership = get_object_or_404(
+        Membership.objects.select_related("household"),
+        user=request.user,
+    )
+    active_tasks = list(
         Task.objects.filter(
             household=membership.household,
             archived_at__isnull=True,
@@ -613,13 +630,35 @@ def schedule(request):
         .prefetch_related("completions")
     )
     today = timezone.localdate()
-    for task in tasks:
-        add_task_summary(task, task.completions.all())
-        task.completed_today = any(
-            completion.completed_on == today
-            for completion in task.completions.all()
+    done_today_tasks = []
+    remaining_tasks = []
+    for task in active_tasks:
+        completions = list(task.completions.all())
+        add_task_summary(task, completions, today=today)
+        today_completion = next(
+            (
+                completion
+                for completion in completions
+                if completion.completed_on == today
+            ),
+            None,
         )
-    tasks.sort(
+        task.today_completion = today_completion
+        task.completed_today = today_completion is not None
+        if task.completed_today:
+            done_today_tasks.append(task)
+        else:
+            remaining_tasks.append(task)
+
+    done_today_tasks.sort(key=lambda task: (task.name.casefold(), task.pk))
+    done_today_tasks.sort(
+        key=lambda task: (
+            task.today_completion.updated_at,
+            task.today_completion.pk or 0,
+        ),
+        reverse=True,
+    )
+    remaining_tasks.sort(
         key=lambda task: (
             0 if task.last_completed_on is None else 1 if task.upcoming_date else 2,
             task.upcoming_date or today,
@@ -627,6 +666,7 @@ def schedule(request):
             task.pk,
         )
     )
+    tasks = [*done_today_tasks, *remaining_tasks]
     has_archived_tasks = Task.objects.filter(
         household=membership.household,
         archived_at__isnull=False,
@@ -637,6 +677,8 @@ def schedule(request):
         {
             "household": membership.household,
             "tasks": tasks,
+            "done_today_tasks": done_today_tasks,
+            "remaining_tasks": remaining_tasks,
             "today": today,
             "next_path": request.get_full_path(),
             "has_archived_tasks": has_archived_tasks,
@@ -1045,8 +1087,8 @@ def task_create(request):
         "households/task_form.html",
         {
             "form": form,
-            "page_title": "Add a recurring task",
-            "intro": "Add a shared record of when this household task was last done and how its next date is tracked.",
+            "page_title": "Add a care task",
+            "intro": "Add a shared record of when this care task was last done and how its next date is tracked.",
             "submit_label": "Save task",
             "next": "",
             "cancel_url": reverse("schedule"),
@@ -1079,8 +1121,8 @@ def task_edit(request, task_id):
         "households/task_form.html",
         {
             "form": form,
-            "page_title": "Edit task",
-            "intro": "Update how this task is named, scheduled, or classified.",
+            "page_title": "Edit care task",
+            "intro": "Update how this care task is named, scheduled, or classified.",
             "submit_label": "Save changes",
             "next": next_url or "",
             "cancel_url": next_url or reverse("schedule"),

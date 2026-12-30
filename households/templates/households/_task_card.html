@@ -1,0 +1,73 @@
+<article class="task-card{% if task.completed_today %} is-done-today{% endif %}" aria-labelledby="task-title-{{ task.pk }}">
+    <div class="task-card-copy">
+        {% if task.category %}<p class="task-kind">{{ task.category.display_label }}</p>{% endif %}
+        <h3 id="task-title-{{ task.pk }}" class="task-card-title"><a href="{% url 'task_detail' task.pk %}?next={{ next_path|urlencode }}">{{ task.name }}</a></h3>
+        <p class="task-status-line">
+            {% if task.completed_today %}
+                <span class="status-pill status-done-today task-status">{% include "households/_icon.html" with icon="check" %}<span>Done today</span></span>
+                <span class="meta-sep" aria-hidden="true">·</span>
+                <time class="task-date" datetime="{{ task.last_completed_on|date:'Y-m-d' }}"><span class="visually-hidden">Last done </span>{{ task.last_completed_on|date:"M j, Y" }}</time>
+            {% elif task.last_completed_on %}
+                <span class="task-status">{% if task.days_since_last_completed == 1 %}Done 1 day ago{% else %}Done {{ task.days_since_last_completed }} days ago{% endif %}</span>
+                <span class="meta-sep" aria-hidden="true">·</span>
+                <time class="task-date" datetime="{{ task.last_completed_on|date:'Y-m-d' }}"><span class="visually-hidden">Last done </span>{{ task.last_completed_on|date:"M j, Y" }}</time>
+            {% else %}
+                <span class="task-status is-never">Not logged yet</span>
+            {% endif %}
+        </p>
+        <p class="task-rhythm-line">
+            {% if task.uses_next_date_scheduling %}
+                <span class="task-interval">Next-date schedule</span>
+            {% elif task.target_interval_days %}
+                <span class="task-interval">Target: every {{ task.target_interval_display }}</span>
+            {% else %}
+                <span class="task-interval">No target interval</span>
+            {% endif %}
+            <span class="meta-sep" aria-hidden="true">·</span>
+            {% if task.observed_median_days != None %}
+                <span class="task-cadence">Usually every {{ task.observed_median_display }} ({{ task.completion_date_count }} recorded)</span>
+            {% elif task.completion_date_count %}
+                <span class="task-cadence">Not enough history ({{ task.completion_date_count }} date{{ task.completion_date_count|pluralize }})</span>
+            {% else %}
+                <span class="task-cadence">Not enough history</span>
+            {% endif %}
+        </p>
+    </div>
+    <div class="task-card-side">
+        {% if task.uses_next_date_scheduling %}
+            {% if task.scheduled_next_date %}
+                <p class="date-chip is-scheduled task-next-date">{% include "households/_icon.html" with icon="calendar" %}<span>Next date: <time datetime="{{ task.scheduled_next_date|date:'Y-m-d' }}">{{ task.scheduled_next_date|date:"M j, Y" }}</time></span></p>
+            {% else %}
+                <p class="date-chip is-unset task-next-date">No next date set</p>
+            {% endif %}
+        {% elif task.suggested_date %}
+            <p class="date-chip is-suggested task-suggestion">{% include "households/_icon.html" with icon="clock" %}<span>Suggested: <time datetime="{{ task.suggested_date|date:'Y-m-d' }}">{{ task.suggested_date|date:"M j, Y" }}</time><span class="visually-hidden"> (estimate)</span></span></p>
+        {% endif %}
+        <div class="task-actions">
+            {% if task.completed_today %}
+                <div class="card-secondary-actions">
+                    <a class="card-action-link" href="{% url 'completion_create' task.pk %}?next={{ next_path|urlencode }}" aria-label="Log another date for {{ task.name }}">Log another date</a>
+                    <a class="card-action-link" href="{% url 'task_detail' task.pk %}?next={{ next_path|urlencode }}" aria-label="View history for {{ task.name }}">View history</a>
+                </div>
+            {% elif task.uses_next_date_scheduling %}
+                <a class="button button-primary" href="{% url 'completion_create' task.pk %}?next={{ next_path|urlencode }}" aria-label="Log completion for {{ task.name }}">Log completion</a>
+                <div class="card-secondary-actions">
+                    <a class="card-action-link" href="{% url 'task_detail' task.pk %}?next={{ next_path|urlencode }}" aria-label="View history for {{ task.name }}">View history</a>
+                </div>
+            {% else %}
+                <form method="post" action="{% url 'completion_create' task.pk %}" class="quick-log-form">
+                    {% csrf_token %}
+                    <input type="hidden" name="completed_on" value="{{ today|date:'Y-m-d' }}">
+                    <input type="hidden" name="attributed_to" value="{{ request.user.pk }}">
+                    <input type="hidden" name="log_today" value="1">
+                    <input type="hidden" name="next" value="{{ next_path }}">
+                    <button class="button button-primary" type="submit" aria-label="Log done today for {{ task.name }}">Log done today</button>
+                </form>
+                <div class="card-secondary-actions">
+                    <a class="card-action-link" href="{% url 'completion_create' task.pk %}?next={{ next_path|urlencode }}" aria-label="Log another date for {{ task.name }}">Log another date</a>
+                    <a class="card-action-link" href="{% url 'task_detail' task.pk %}?next={{ next_path|urlencode }}" aria-label="View history for {{ task.name }}">View history</a>
+                </div>
+            {% endif %}
+        </div>
+    </div>
+</article>
