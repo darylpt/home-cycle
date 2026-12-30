@@ -748,6 +748,7 @@ def calendar(request):
             "selected_month": selected_month,
             "weekdays": WEEKDAYS,
             "calendar_next": request.get_full_path(),
+            "hide_header_add_task": not context["has_any_tasks"],
         }
     )
     return render(request, "households/calendar.html", context)

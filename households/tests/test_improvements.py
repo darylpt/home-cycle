@@ -898,7 +898,7 @@ class CalendarEncodingAndContextTests(TestCase):
         self.assertNotIn("calendar-entry-kind", html)
         self.assertRegex(
             html,
-            r'(?s)<li class="calendar-entry is-completed is-archived">.*?Archived.*?</li>',
+            r'(?s)<li class="calendar-entry is-completed is-archived">.*?<a class="calendar-entry-link"[^>]*>.*?Archived.*?</a>.*?</li>',
         )
         self.assertRegex(
             html,
@@ -986,6 +986,7 @@ class CalendarEncodingAndContextTests(TestCase):
         self.assertIn('class="empty-state calendar-empty-state"', html)
         self.assertIn("No active tasks yet.", html)
         self.assertIn(f'href="{reverse("task_create")}">Add a task</a>', html)
+        self.assertNotIn("+ Add task", html)
         self.assertNotIn("calendar-grid-wrap", html)
         self.assertNotIn("Clear filter", html)
 
@@ -1002,6 +1003,7 @@ class CalendarEncodingAndContextTests(TestCase):
         self.assertIn("Archived care", archived_html)
         self.assertIn("calendar-entry is-completed is-archived", archived_html)
         self.assertIn("calendar-legend-chip is-archived", archived_html)
+        self.assertIn("+ Add task", archived_html)
         self.assertIn("calendar-filters", archived_html)
 
 
@@ -1360,6 +1362,15 @@ class TokenContrastAndCssGuardTests(TestCase):
         self.assertIsNotNone(match, name)
         return match.group(1)
 
+    def _rule(self, css, selector):
+        match = re.search(
+            rf"{re.escape(selector)}\s*\{{([^}}]*)\}}",
+            css,
+            re.S,
+        )
+        self.assertIsNotNone(match, selector)
+        return match.group(1)
+
     def test_muted_text_tokens_meet_contrast_on_tinted_backgrounds(self):
         css = self._css()
         ink_muted = self._token(css, "--color-ink-600")
@@ -1389,6 +1400,35 @@ class TokenContrastAndCssGuardTests(TestCase):
         self.assertIn(".calendar-day.is-today .calendar-date { background: var(--green); color: var(--white);", css)
         self.assertIn(".calendar-entry.is-suggested .calendar-entry-link", css)
         self.assertIn("border: 1px dashed var(--green);", css)
+        link_rule = self._rule(css, ".calendar-entry-link, .calendar-legend-chip")
+        self.assertIn("overflow-wrap: break-word;", link_rule)
+        self.assertIn("word-break: normal;", link_rule)
+        self.assertIn("hyphens: auto;", link_rule)
+        self.assertNotIn("overflow-wrap: anywhere;", link_rule)
+        self.assertIn("align-items: flex-start;", self._rule(css, ".calendar-entry-link"))
+        title_rule = self._rule(css, ".calendar-entry-title")
+        self.assertIn("overflow-wrap: break-word;", title_rule)
+        self.assertIn("word-break: normal;", title_rule)
+        self.assertIn("hyphens: auto;", title_rule)
+        self.assertNotIn("overflow-wrap: anywhere;", title_rule)
+        self.assertRegex(
+            css,
+            r"\.calendar-entry\.is-archived \.calendar-entry-link,\s*"
+            r"\.calendar-legend-chip\.is-archived \{[^}]*"
+            r"border: 1px solid var\(--line-strong\);[^}]*"
+            r"border-left: 3px solid var\(--line-strong\);[^}]*"
+            r"background: var\(--outside-month\);",
+        )
+        archived_rule = self._rule(css, ".calendar-entry-archived")
+        self.assertIn("white-space: nowrap;", archived_rule)
+        self.assertIn("overflow-wrap: normal;", archived_rule)
+        self.assertIn("word-break: normal;", archived_rule)
+        self.assertNotIn("margin-left: 1.35rem", archived_rule)
+        self.assertIn(
+            ".task-card h2 a { min-height: 44px; display: inline-flex; align-items: center;",
+            css,
+        )
+        self.assertIn(".calendar-entry-icon { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; margin-top: 0.12em;", css)
         self.assertIn(".offline-state [data-offline-status]:not(:empty)", css)
         self.assertIn(".member-list li:last-child, .invitation-list li:last-child { border-bottom: 0; }", css)
         self.assertIn("min-height: 44px;", css)

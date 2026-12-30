@@ -515,7 +515,7 @@ h3 { letter-spacing: -0.02em; }
     overflow-wrap: anywhere;
 }
 .weekday-short { display: none; }
-.calendar-day { height: 6rem; padding: 0.5rem; border: 1px solid var(--line); vertical-align: top; min-width: 0; overflow-wrap: anywhere; }
+.calendar-day { height: 6rem; padding: 0.4rem; border: 1px solid var(--line); vertical-align: top; min-width: 0; overflow-wrap: anywhere; }
 .calendar-day.is-outside-month { background: var(--outside-month); }
 .calendar-date {
     width: min(1.8rem, 100%);
@@ -535,18 +535,21 @@ h3 { letter-spacing: -0.02em; }
 .calendar-entry-link, .calendar-legend-chip {
     display: flex;
     align-items: center;
-    gap: 0.35rem;
+    gap: 0.3rem;
     min-width: 0;
     max-width: 100%;
     min-height: 24px;
-    padding: 0.25rem 0.35rem;
+    padding: 0.25rem 0.3rem;
     border: 1px solid transparent;
     border-radius: var(--radius-xs);
     font-size: 0.78rem;
     line-height: 1.35;
-    overflow-wrap: anywhere;
+    overflow-wrap: break-word;
+    word-break: normal;
+    hyphens: auto;
     text-decoration: none;
 }
+.calendar-entry-link { align-items: flex-start; }
 .calendar-entry.is-completed .calendar-entry-link,
 .calendar-legend-chip.is-completed {
     border: 1px solid var(--green);
@@ -561,24 +564,44 @@ h3 { letter-spacing: -0.02em; }
     color: var(--ink);
     background: var(--paper);
 }
+.calendar-entry.is-archived .calendar-entry-link,
 .calendar-legend-chip.is-archived {
-    border: 1px solid var(--line);
-    color: var(--ink-muted);
+    border: 1px solid var(--line-strong);
+    border-left: 3px solid var(--line-strong);
+    color: var(--ink);
     background: var(--outside-month);
 }
 .calendar-entry-link:hover { text-decoration: underline; }
-.calendar-entry-icon { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; color: currentColor; }
-.calendar-entry-icon .icon { width: 0.95rem; height: 0.95rem; }
-.calendar-entry-title { min-width: 0; overflow-wrap: anywhere; }
-.calendar-entry-meta, .calendar-entry-archived {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.25rem;
+.calendar-entry-icon { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; margin-top: 0.12em; color: currentColor; line-height: 1; }
+.calendar-entry-icon .icon { width: 0.9rem; height: 0.9rem; }
+.calendar-entry-content { min-width: 0; flex: 1 1 auto; }
+.calendar-entry-title { min-width: 0; overflow-wrap: break-word; word-break: normal; hyphens: auto; }
+.calendar-entry-meta {
+    display: block;
     min-width: 0;
     margin-left: 1.35rem;
-    overflow-wrap: anywhere;
+    overflow-wrap: break-word;
     color: var(--ink-muted);
     font-size: 0.72rem;
+}
+.calendar-entry-archived {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.22rem;
+    max-width: 100%;
+    margin-left: 0.2rem;
+    padding: 0.05rem 0.3rem;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-xs);
+    color: var(--ink-muted);
+    background: var(--paper);
+    font-size: 0.68rem;
+    font-weight: 650;
+    line-height: 1.3;
+    overflow-wrap: normal;
+    word-break: normal;
+    white-space: nowrap;
+    vertical-align: middle;
 }
 .calendar-entry-archived .icon { width: 0.8rem; height: 0.8rem; }
 .calendar-grid .calendar-entry-meta { display: none; }
@@ -723,6 +746,12 @@ h3 { letter-spacing: -0.02em; }
     .calendar-layout { grid-template-columns: minmax(0, 1fr); }
     .weekday-long { display: none; }
     .weekday-short { display: inline; }
+    .calendar-grid th { padding: 0.55rem 0.3rem; }
+    .calendar-day { padding: 0.3rem; }
+    .calendar-entry-link { padding: 0.2rem 0.22rem; gap: 0.2rem; font-size: 0.72rem; }
+    .calendar-entry-icon .icon { width: 0.85rem; height: 0.85rem; }
+    .calendar-entry-archived { margin-left: 0; padding: 0.04rem 0.2rem; gap: 0.15rem; font-size: 0.62rem; }
+    .calendar-entry-archived .icon { width: 0.72rem; height: 0.72rem; }
 }
 
 @container (max-width: 52rem) {
@@ -761,6 +790,7 @@ h3 { letter-spacing: -0.02em; }
 }
 
 @media (any-pointer: coarse) {
+    .task-card h2 a { min-height: 44px; display: inline-flex; align-items: center; max-width: 100%; }
     .filter-group a,
     .task-filter-list a,
     .undated-task-list a,

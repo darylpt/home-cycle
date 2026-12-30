@@ -747,10 +747,10 @@ async def household_calendar_shows_logged_completions(base_url):
                 calendar_grid.get_by_role("link", name="Suggested estimate: Plant care", exact=True)
             ).to_have_count(1)
             await expect(
-                calendar_grid.get_by_role("link", name="Completed: Bedding wash", exact=True)
+                calendar_grid.get_by_role("link", name="Completed: Bedding wash Archived", exact=True)
             ).to_have_count(1)
             archived_entry = calendar_grid.get_by_role(
-                "link", name="Completed: Bedding wash", exact=True
+                "link", name="Completed: Bedding wash Archived", exact=True
             ).locator("..")
             await expect(archived_entry.locator(".calendar-entry-archived")).to_contain_text("Archived")
             archived_entry_icon = archived_entry.locator(".calendar-entry-icon svg")
@@ -781,10 +781,10 @@ async def household_calendar_shows_logged_completions(base_url):
                 agenda.get_by_role("link", name="Suggested estimate: Plant care", exact=True)
             ).to_have_count(1)
             await expect(
-                agenda.get_by_role("link", name="Completed: Bedding wash", exact=True)
+                agenda.get_by_role("link", name="Completed: Bedding wash Archived", exact=True)
             ).to_have_count(1)
             archived_agenda_entry = agenda.get_by_role(
-                "link", name="Completed: Bedding wash", exact=True
+                "link", name="Completed: Bedding wash Archived", exact=True
             ).locator("..")
             await expect(
                 archived_agenda_entry.locator(".calendar-entry-archived")
@@ -1629,6 +1629,7 @@ async def calendar_encoding_current_month_and_mobile_today(base_url):
             ).to_be_visible()
             await expect(page.locator(".calendar-grid")).to_have_count(0)
             await expect(page.locator(".calendar-filters")).to_have_count(0)
+            await expect(page.get_by_role("link", name="+ Add task")).to_have_count(0)
 
             await page.get_by_role("link", name="Tasks", exact=True).click()
             task_count = 0
@@ -1664,9 +1665,11 @@ async def calendar_encoding_current_month_and_mobile_today(base_url):
             await create_task("Plant care", "Dogs", "Bath", interval=2)
             await create_task("Today task")
             await create_task("Archived care")
+            await create_task("Pillowcase thoroughly counters")
             await log_completion("Plant care", first_day)
             await log_completion("Today task", today)
             await log_completion("Archived care", first_day, archive=True)
+            await log_completion("Pillowcase thoroughly counters", today)
 
             await page.get_by_role("link", name="Calendar").click()
             await expect(
@@ -1696,12 +1699,12 @@ async def calendar_encoding_current_month_and_mobile_today(base_url):
                 calendar_grid.get_by_role("link", name="Completed: Today task", exact=True)
             ).to_have_count(1)
             await expect(
-                calendar_grid.get_by_role("link", name="Completed: Archived care", exact=True)
+                calendar_grid.get_by_role("link", name="Completed: Archived care Archived", exact=True)
             ).to_have_count(1)
             await expect(calendar_grid.get_by_text("Completed", exact=True)).to_have_count(0)
             await expect(calendar_grid.get_by_text("Suggested", exact=True)).to_have_count(0)
             archived_entry = calendar_grid.get_by_role(
-                "link", name="Completed: Archived care", exact=True
+                "link", name="Completed: Archived care Archived", exact=True
             ).locator("..")
             await expect(archived_entry.locator(".calendar-entry-archived")).to_contain_text(
                 "Archived"
@@ -1725,6 +1728,19 @@ async def calendar_encoding_current_month_and_mobile_today(base_url):
             assert suggested_style["borderTop"] == "dashed"
             assert suggested_style["borderLeft"] == "dashed"
             assert completed_style["bg"] != suggested_style["bg"]
+            archived_style = await page.locator(
+                ".calendar-entry.is-archived .calendar-entry-link"
+            ).first.evaluate(
+                "(el) => { const s = getComputedStyle(el); return {borderTop: s.borderTopColor, borderLeft: s.borderLeftColor, bg: s.backgroundColor, color: s.color}; }"
+            )
+            assert archived_style["borderTop"] == "rgb(124, 142, 131)"
+            assert archived_style["borderLeft"] == "rgb(124, 142, 131)"
+            assert archived_style["bg"] == "rgb(245, 247, 242)"
+            assert archived_style["color"] == "rgb(32, 53, 46)"
+            archived_link_name = await calendar_grid.locator(
+                ".calendar-entry.is-archived .calendar-entry-link"
+            ).first.evaluate(r"(el) => el.textContent.replace(/\s+/g, ' ').trim()")
+            assert "Completed:" in archived_link_name and "Archived" in archived_link_name
 
             today_style = await page.locator(
                 ".calendar-day.is-today .calendar-date"
@@ -1733,6 +1749,96 @@ async def calendar_encoding_current_month_and_mobile_today(base_url):
             )
             assert today_style["bg"] == "rgb(40, 99, 79)"
             assert today_style["color"] == "rgb(255, 255, 255)"
+            await expect(page.get_by_role("link", name="+ Add task")).to_be_visible()
+
+            async def measure_word_wrapping():
+                await page.evaluate(
+                    "() => new Promise((resolve) => requestAnimationFrame(() => resolve()))"
+                )
+                return await page.evaluate(
+                    """() => {
+                        const links = [...document.querySelectorAll(".calendar-grid .calendar-entry-link")];
+                        const link = links.find((el) => {
+                            const title = el.querySelector(".calendar-entry-title");
+                            return title && title.textContent.includes("Pillowcase");
+                        });
+                        if (!link) return {found: false};
+                        const title = link.querySelector(".calendar-entry-title");
+                        const icon = link.querySelector(".calendar-entry-icon");
+                        const titleRect = title.getBoundingClientRect();
+                        const iconRect = icon.getBoundingClientRect();
+                        const node = title.firstChild;
+                        const text = node.textContent;
+                        const wordLines = {};
+                        for (const word of ["Pillowcase", "thoroughly", "counters"]) {
+                            const start = text.indexOf(word);
+                            const tops = new Set();
+                            for (let index = start; index < start + word.length; index += 1) {
+                                const range = document.createRange();
+                                range.setStart(node, index);
+                                range.setEnd(node, index + 1);
+                                tops.add(Math.round(range.getBoundingClientRect().top));
+                            }
+                            wordLines[word] = tops.size;
+                        }
+                        return {
+                            found: true,
+                            linkOverflow: link.scrollWidth - link.clientWidth,
+                            titleHeight: titleRect.height,
+                            iconTopDelta: iconRect.top - titleRect.top,
+                            iconCenter: iconRect.top + iconRect.height / 2,
+                            titleCenter: titleRect.top + titleRect.height / 2,
+                            wordLines,
+                        };
+                    }"""
+                )
+
+            for width in (1280, 768):
+                await page.set_viewport_size({"width": width, "height": 900})
+                metrics = await measure_word_wrapping()
+                assert metrics["found"] is True, width
+                assert metrics["linkOverflow"] <= 1, (width, metrics)
+                assert metrics["wordLines"] == {
+                    "Pillowcase": 1,
+                    "thoroughly": 1,
+                    "counters": 1,
+                }, (width, metrics)
+                assert metrics["iconTopDelta"] >= -1, (width, metrics)
+                assert metrics["iconTopDelta"] <= 8, (width, metrics)
+                if metrics["titleHeight"] > 30:
+                    assert metrics["iconCenter"] < metrics["titleCenter"], (width, metrics)
+                archived_metrics = await page.evaluate(
+                    """() => {
+                        const tag = document.querySelector(".calendar-grid .calendar-entry.is-archived .calendar-entry-archived");
+                        if (!tag) return null;
+                        const link = tag.closest(".calendar-entry-link");
+                        const text = tag.querySelector("span").firstChild;
+                        const tops = new Set();
+                        for (let index = 0; index < text.textContent.length; index += 1) {
+                            const range = document.createRange();
+                            range.setStart(text, index);
+                            range.setEnd(text, index + 1);
+                            tops.add(Math.round(range.getBoundingClientRect().top));
+                        }
+                        const rect = tag.getBoundingClientRect();
+                        const linkRect = link.getBoundingClientRect();
+                        return {
+                            whiteSpace: getComputedStyle(tag).whiteSpace,
+                            lines: tops.size,
+                            within: rect.right <= linkRect.right + 1,
+                            overflow: link.scrollWidth - link.clientWidth,
+                        };
+                    }"""
+                )
+                assert archived_metrics is not None, width
+                assert archived_metrics["whiteSpace"] == "nowrap", (width, archived_metrics)
+                assert archived_metrics["lines"] == 1, (width, archived_metrics)
+                assert archived_metrics["within"] is True, (width, archived_metrics)
+                assert archived_metrics["overflow"] <= 1, (width, archived_metrics)
+                assert await page.evaluate(
+                    "document.documentElement.scrollWidth <= window.innerWidth"
+                ), width
+            await page.set_viewport_size({"width": 1280, "height": 800})
 
             await page.get_by_role("link", name="Previous month").click()
             current_month_link = page.locator(".calendar-current-month").get_by_role(
@@ -2297,6 +2403,44 @@ async def text_resize_200_percent_all_major_pages(base_url):
             await browser.close()
 
 
+async def coarse_pointer_task_title_target(base_url):
+    async with async_playwright() as playwright:
+        browser = await playwright.chromium.launch(headless=True)
+        try:
+            owner = await sync_to_async(User.objects.create_user)(
+                username="coarse-target-owner",
+                password="Sensible-care-pass-42!",
+            )
+            household = await sync_to_async(Household.objects.create)()
+            await sync_to_async(Membership.objects.create)(
+                user=owner, household=household
+            )
+            await sync_to_async(Task.objects.create)(
+                household=household,
+                name="Coarse pointer task",
+            )
+            context = await browser.new_context(has_touch=True)
+            page = await context.new_page()
+            page.set_default_timeout(8000)
+            await page.goto(f"{base_url}/login/")
+            await page.get_by_label("Username").fill("coarse-target-owner")
+            await page.get_by_label("Password").fill("Sensible-care-pass-42!")
+            await page.get_by_role("button", name="Sign in").click()
+            await expect(page).to_have_url(f"{base_url}/")
+            assert await page.evaluate(
+                "window.matchMedia('(any-pointer: coarse)').matches"
+            )
+            title_link = page.get_by_role("article", name="Coarse pointer task").get_by_role(
+                "link", name="Coarse pointer task", exact=True
+            )
+            await expect(title_link).to_be_visible()
+            box = await title_link.bounding_box()
+            assert box is not None and box["height"] >= 44, box
+            await context.close()
+        finally:
+            await browser.close()
+
+
 class HomeCycleBrowserTests(StaticLiveServerTestCase):
     def test_new_member_can_create_account_and_open_empty_household(self):
         async_to_sync(sign_up_and_open_household)(self.live_server_url)
@@ -2373,3 +2517,6 @@ class HomeCycleBrowserTests(StaticLiveServerTestCase):
         async_to_sync(text_resize_200_percent_all_major_pages)(
             self.live_server_url
         )
+
+    def test_coarse_pointer_task_title_target(self):
+        async_to_sync(coarse_pointer_task_title_target)(self.live_server_url)
