@@ -277,7 +277,7 @@ async def create_task_archive_and_restore(base_url):
                 page.get_by_role("button", name="Confirm archive")
             ).to_be_visible()
             await expect(archive_details).to_have_attribute("open", "")
-            await page.get_by_role("button", name="Cancel").click()
+            await page.get_by_role("link", name="Cancel", exact=True).click()
             await expect(archive_details).not_to_have_attribute("open", "")
             await expect(archive_summary).to_be_focused()
             await expect(
@@ -4082,6 +4082,129 @@ async def task_detail_design_overhaul_responsive_and_accessible(base_url):
                 for index in range(3)
             ), stat_boxes
 
+            async def assert_rhythm_geometry(label, horizontal):
+                metrics = await page.evaluate(
+                    """() => {
+                        const rect = (el) => {
+                            const r = el.getBoundingClientRect();
+                            return {left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height};
+                        };
+                        const overlap = (a, b) => !(a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top);
+                        const strip = document.querySelector(".rhythm-strip");
+                        const section = document.querySelector(".rhythm-section");
+                        const pills = [...strip.querySelectorAll(".rhythm-gap-pill")].map(rect).filter((r) => r.width > 0 && r.height > 0);
+                        const nodes = [...strip.querySelectorAll(".rhythm-node-wrap")].map(rect);
+                        const dots = [...strip.querySelectorAll(".rhythm-dot")].map(rect);
+                        const lines = [...strip.querySelectorAll(".rhythm-connector-line")].map(rect).filter((r) => r.right > r.left);
+                        const pillOverlaps = [];
+                        for (const p of pills) {
+                            if (nodes.some((n) => overlap(p, n))) pillOverlaps.push("node");
+                            if (dots.some((d) => overlap(p, d))) pillOverlaps.push("dot");
+                        }
+                        const pillTexts = [...strip.querySelectorAll(".rhythm-gap-pill")].map((el) => {
+                            const clone = el.cloneNode(true);
+                            clone.querySelectorAll(".visually-hidden").forEach((n) => n.remove());
+                            return clone.textContent.trim();
+                        });
+                        return {
+                            scrollWidth: strip.scrollWidth,
+                            clientWidth: strip.clientWidth,
+                            section: rect(section),
+                            strip: rect(strip),
+                            pills: pills.length,
+                            pillOverlaps,
+                            pillTexts,
+                            dotCenters: dots.map((r) => (r.top + r.bottom) / 2),
+                            lineCenters: lines.map((r) => (r.top + r.bottom) / 2),
+                            mobileGaps: [...strip.querySelectorAll(".rhythm-mobile-gap")].map((el) => ({display: getComputedStyle(el).display, text: el.textContent.trim()})),
+                        };
+                    }"""
+                )
+                assert metrics["scrollWidth"] <= metrics["clientWidth"] + 1, (
+                    label,
+                    metrics["scrollWidth"],
+                    metrics["clientWidth"],
+                )
+                assert metrics["strip"]["left"] >= metrics["section"]["left"] - 1, label
+                assert metrics["strip"]["right"] <= metrics["section"]["right"] + 1, label
+                assert metrics["pillOverlaps"] == [], (label, metrics["pillOverlaps"])
+                if horizontal:
+                    assert metrics["pills"] == 8, (label, metrics["pills"])
+                    assert metrics["pillTexts"][-1] == "7d", (label, metrics["pillTexts"])
+                    assert metrics["dotCenters"] and metrics["lineCenters"], (label, metrics)
+                    for dot_y in metrics["dotCenters"]:
+                        for line_y in metrics["lineCenters"]:
+                            assert abs(dot_y - line_y) <= 2, (label, dot_y, line_y)
+                else:
+                    assert metrics["pills"] == 0, (label, metrics["pills"])
+                    visible_gaps = [
+                        gap for gap in metrics["mobileGaps"] if gap["display"] != "none"
+                    ]
+                    assert visible_gaps, (label, metrics["mobileGaps"])
+                return metrics
+
+            async def assert_cadence_table(label, width):
+                await page.locator(".rhythm-table-disclosure > summary").click()
+                table_wrap = page.locator(".rhythm-table-wrap")
+                await expect(table_wrap).to_be_visible()
+                await expect(table_wrap).to_have_attribute("tabindex", "0")
+                await expect(table_wrap).to_have_attribute("role", "region")
+                await expect(table_wrap).to_have_attribute(
+                    "aria-label", "Completion cadence table"
+                )
+                await expect(page.locator(".rhythm-table")).to_be_visible()
+                metrics = await page.evaluate(
+                    """() => {
+                        const wrap = document.querySelector(".rhythm-table-wrap");
+                        const table = document.querySelector(".rhythm-table");
+                        const section = document.querySelector(".rhythm-section");
+                        const cells = [...table.querySelectorAll("th, td")];
+                        const wrapStyle = getComputedStyle(wrap);
+                        const tableStyle = getComputedStyle(table);
+                        const rect = (el) => {
+                            const r = el.getBoundingClientRect();
+                            return {left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height};
+                        };
+                        wrap.focus();
+                        return {
+                            tableLayout: tableStyle.tableLayout,
+                            minWidth: parseFloat(tableStyle.minWidth),
+                            tableWidth: table.getBoundingClientRect().width,
+                            wrapOverflowX: wrapStyle.overflowX,
+                            wrapScrollWidth: wrap.scrollWidth,
+                            wrapClientWidth: wrap.clientWidth,
+                            wrapBox: rect(wrap),
+                            sectionBox: rect(section),
+                            cellOverflowWrap: cells.length ? getComputedStyle(cells[0]).overflowWrap : "",
+                            cellWordBreak: cells.length ? getComputedStyle(cells[0]).wordBreak : "",
+                            dateWhiteSpace: cells.length ? getComputedStyle(cells[0]).whiteSpace : "",
+                            focused: document.activeElement === wrap,
+                        };
+                    }"""
+                )
+                assert metrics["focused"], (label, metrics)
+                assert metrics["tableLayout"] == "auto", (label, metrics)
+                assert metrics["minWidth"] >= 400, (label, metrics["minWidth"])
+                assert metrics["wrapOverflowX"] == "auto", (label, metrics)
+                assert metrics["cellOverflowWrap"] == "normal", (label, metrics)
+                assert metrics["cellWordBreak"] == "normal", (label, metrics)
+                assert metrics["dateWhiteSpace"] == "nowrap", (label, metrics)
+                assert metrics["wrapBox"]["left"] >= metrics["sectionBox"]["left"] - 1, (
+                    label,
+                    metrics,
+                )
+                assert metrics["wrapBox"]["right"] <= metrics["sectionBox"]["right"] + 1, (
+                    label,
+                    metrics,
+                )
+                if width in (390, 320):
+                    assert metrics["wrapScrollWidth"] > metrics["wrapClientWidth"], (
+                        label,
+                        metrics,
+                    )
+                    assert metrics["tableWidth"] >= 400, (label, metrics["tableWidth"])
+                return metrics
+
             rhythm_section = page.locator(".rhythm-section")
             await expect(rhythm_section).to_be_visible()
             await expect(rhythm_section.locator("#rhythm-title")).to_have_text(
@@ -4111,11 +4234,9 @@ async def task_detail_design_overhaul_responsive_and_accessible(base_url):
                 short_display,
                 full_display,
             )
-            await rhythm_section.locator(
-                ".rhythm-table-disclosure > summary"
-            ).click()
+            await assert_rhythm_geometry("desktop 1280", horizontal=True)
+            await assert_cadence_table("desktop 1280", 1280)
             table = rhythm_section.locator(".rhythm-table")
-            await expect(table).to_be_visible()
             headers = await table.locator("thead th").all_text_contents()
             assert [header.strip() for header in headers] == [
                 "Date",
@@ -4124,6 +4245,10 @@ async def task_detail_design_overhaul_responsive_and_accessible(base_url):
                 "Compared to target",
             ], headers
             await expect(table.locator("tbody tr")).to_have_count(9)
+            await rhythm_section.locator(
+                ".rhythm-table-disclosure > summary"
+            ).click()
+            await expect(table).to_be_hidden()
 
             history_rows = page.locator(".history-card")
             await expect(history_rows).to_have_count(9)
@@ -4219,7 +4344,7 @@ async def task_detail_design_overhaul_responsive_and_accessible(base_url):
                 )
                 label = ("detail", width, at_200_percent)
                 await assert_no_document_overflow(page, label)
-                vertical = at_200_percent or width <= 768
+                vertical = at_200_percent or width <= 900
                 strip_style = await page.locator(".rhythm-strip").evaluate(
                     "(el) => getComputedStyle(el).display"
                 )
@@ -4239,9 +4364,8 @@ async def task_detail_design_overhaul_responsive_and_accessible(base_url):
                 else:
                     assert short_style != "none", (label, short_style)
                     assert full_style == "none", (label, full_style)
-                if not at_200_percent:
-                    await page.locator(".rhythm-table-disclosure > summary").click()
-                    await expect(page.locator(".rhythm-table")).to_be_visible()
+                await assert_rhythm_geometry(label, horizontal=not vertical)
+                await assert_cadence_table(label, width)
                 archive_details = page.locator(".task-lifecycle details.archive-confirm")
                 await archive_details.locator("summary").click()
                 await expect(page.locator(".archive-confirm-panel")).to_be_visible()
@@ -4253,7 +4377,6 @@ async def task_detail_design_overhaul_responsive_and_accessible(base_url):
                         ".task-summary",
                         ".rhythm-section",
                         ".rhythm-strip",
-                        ".rhythm-table-wrap",
                         ".history-card",
                         ".task-lifecycle",
                         ".archive-confirm-panel",
@@ -4292,6 +4415,9 @@ async def task_detail_design_overhaul_responsive_and_accessible(base_url):
                     await expect(nav_links.nth(1)).to_have_text("Calendar")
                     await expect(nav_links.nth(2)).to_have_text("Members")
 
+            await check_detail_viewport(1024, 800)
+            await check_detail_viewport(900, 800)
+            await check_detail_viewport(820, 800)
             await check_detail_viewport(768, 1024)
             await check_detail_viewport(390, 844)
             await check_detail_viewport(320, 568)
@@ -4325,6 +4451,11 @@ async def task_detail_design_overhaul_responsive_and_accessible(base_url):
                 assert box["height"] >= 44, (selector, box)
                 assert box["width"] >= 44, (selector, box)
             await assert_no_document_overflow(touch_page, ("touch", 390))
+            await touch_page.goto(f"{base_url}/tasks/{scheduled_task.pk}/")
+            update_link = touch_page.locator(".task-next-date-action a")
+            await expect(update_link).to_be_visible()
+            update_box = await update_link.bounding_box()
+            assert update_box is not None and update_box["height"] >= 44, update_box
             await touch_context.close()
 
             await page.set_viewport_size({"width": 1280, "height": 800})
@@ -4339,7 +4470,10 @@ async def task_detail_design_overhaul_responsive_and_accessible(base_url):
             await expect(page.locator(".archive-confirm-panel")).to_be_hidden()
             await expect(archive_summary).to_be_focused()
             await archive_summary.click()
-            await page.get_by_role("button", name="Cancel").click()
+            cancel_link = page.get_by_role("link", name="Cancel", exact=True)
+            await expect(cancel_link).to_have_attribute("href", deep_path)
+            await cancel_link.click()
+            await expect(page).to_have_url(f"{base_url}{deep_path}")
             await expect(page.locator(".archive-confirm-panel")).to_be_hidden()
             await expect(archive_summary).to_be_focused()
             await archive_summary.click()
@@ -4403,9 +4537,14 @@ async def task_detail_design_overhaul_responsive_and_accessible(base_url):
             scheduled_summary = page.get_by_role("region", name="Task summary")
             await expect(scheduled_summary).to_contain_text("Schedule")
             await expect(scheduled_summary).to_contain_text("Next date:")
-            await expect(
-                scheduled_summary.get_by_role("link", name="Update next date")
-            ).to_be_visible()
+            update_next_link = scheduled_summary.get_by_role(
+                "link", name="Update next date"
+            )
+            await expect(update_next_link).to_be_visible()
+            update_next_box = await update_next_link.bounding_box()
+            assert update_next_box is not None and update_next_box["height"] >= 24, (
+                update_next_box
+            )
             await expect(scheduled_summary.locator(".summary-footnote")).to_have_count(0)
             scheduled_dot_style = await page.locator(
                 ".rhythm-dot.is-scheduled"

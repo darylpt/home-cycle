@@ -188,6 +188,7 @@
         if (!details) {
             return;
         }
+        event.preventDefault();
         details.open = false;
         const summary = details.querySelector("summary");
         if (summary) {

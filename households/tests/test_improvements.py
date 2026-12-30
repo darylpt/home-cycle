@@ -1947,8 +1947,11 @@ class TaskDetailDesignOverhaulTests(TestCase):
             lifecycle,
         )
         self.assertIn("Confirm archive", lifecycle)
-        self.assertIn("data-close-details", lifecycle)
-        self.assertIn("Cancel", lifecycle)
+        self.assertIn(
+            f'<a class="button button-quiet" href="{reverse("task_detail", args=[task.pk])}?next=/calendar/%3Fmonth%3D2026-01" data-close-details>Cancel</a>',
+            lifecycle,
+        )
+        self.assertNotIn('type="button" data-close-details', lifecycle)
         self.assertIn("csrfmiddlewaretoken", lifecycle)
         self.assertIn(f'action="{reverse("task_archive", args=[task.pk])}"', lifecycle)
         self.assertNotIn("data-confirm=", html)
@@ -2151,7 +2154,12 @@ class TaskDetailDesignOverhaulTests(TestCase):
         self.assertIn("Completion rhythm", html)
         self.assertIn('id="rhythm-summary"', html)
         self.assertIn("6d", html)
-        self.assertIn("7d target", html)
+        self.assertIn('7d<span class="visually-hidden"> target</span>', html)
+        self.assertNotIn('<span class="rhythm-gap-pill">7d target</span>', html)
+        self.assertIn(
+            '<div class="rhythm-table-wrap" tabindex="0" role="region" aria-label="Completion cadence table">',
+            html,
+        )
         self.assertIn("Recorded", html)
         self.assertIn("Suggested (estimate)", html)
         self.assertIn("View cadence table", html)
@@ -2212,8 +2220,34 @@ class TaskDetailDesignOverhaulTests(TestCase):
         self.assertIn("Next date (scheduled)", scheduled_html)
         self.assertIn("is-scheduled", scheduled_html)
         self.assertIn("0d", scheduled_html)
+        self.assertIn('<span class="rhythm-mobile-gap">Same day</span>', scheduled_html)
         self.assertNotIn("Compared to target", scheduled_html)
         self.assertNotIn("summary-footnote", scheduled_html)
+
+        scheduled_later = self._task(
+            name="Scheduled later rhythm",
+            scheduling_mode=Task.SchedulingMode.NEXT_DATE,
+        )
+        for offset in (12, 7, 0):
+            Completion.objects.create(
+                task=scheduled_later,
+                completed_on=self.today - timedelta(days=offset),
+                next_date=(
+                    self.today + timedelta(days=5) if offset == 0 else None
+                ),
+            )
+        scheduled_later_response = self.client.get(
+            reverse("task_detail", args=[scheduled_later.pk])
+        )
+        later_node = scheduled_later_response.context["rhythm_strip"]["nodes"][-1]
+        self.assertEqual(later_node["kind"], "scheduled")
+        self.assertEqual(later_node["gap_days"], 5)
+        self.assertEqual(later_node["gap_text"], "5 days")
+        later_html = scheduled_later_response.content.decode()
+        self.assertIn(
+            '<span class="rhythm-mobile-gap">5 days after previous</span>',
+            later_html,
+        )
 
         max_task = self._task(
             name="Max date rhythm",
@@ -2390,6 +2424,110 @@ class TaskDetailDesignOverhaulTests(TestCase):
         self.assertNotIn("First recorded", single_html)
         self.assertIn("No member attributed", single_html)
 
+    def test_followup_hardening_contracts_for_rhythm_table_archive_and_targets(self):
+        task = self._task(name="Dense cross-year care", target_interval_days=7)
+        for offset in (40, 32, 25, 18, 12, 7, 3, 0):
+            Completion.objects.create(
+                task=task,
+                completed_on=self.today - timedelta(days=offset),
+            )
+        detail = self.client.get(reverse("task_detail", args=[task.pk]))
+        html = detail.content.decode()
+        self.assertIn(
+            '<span class="rhythm-gap-pill">7d<span class="visually-hidden"> target</span></span>',
+            html,
+        )
+        self.assertNotIn('<span class="rhythm-gap-pill">7d target</span>', html)
+        self.assertIn(
+            '<div class="rhythm-table-wrap" tabindex="0" role="region" aria-label="Completion cadence table">',
+            html,
+        )
+        self.assertRegex(
+            html,
+            r'<a class="button button-quiet" href="/tasks/\d+/" data-close-details>Cancel</a>',
+        )
+        self.assertNotIn('type="button" data-close-details', html)
+
+        next_task = self._task(
+            name="Next date target",
+            scheduling_mode=Task.SchedulingMode.NEXT_DATE,
+        )
+        latest = Completion.objects.create(
+            task=next_task,
+            completed_on=self.today,
+            next_date=self.today + timedelta(days=4),
+        )
+        next_html = self.client.get(
+            reverse("task_detail", args=[next_task.pk])
+        ).content.decode()
+        self.assertIn(
+            f'<p class="stat-action task-next-date-action"><a href="{reverse("completion_edit", args=[next_task.pk, latest.pk])}">Update next date</a></p>',
+            next_html,
+        )
+
+        css = self._css()
+        self.assertIn(
+            ".stat-action a { display: inline-flex; align-items: center; min-height: 24px; }",
+            css,
+        )
+        strip_rule = re.search(r"\.rhythm-strip\s*\{([^}]*)\}", css, re.S)
+        self.assertIsNotNone(strip_rule)
+        self.assertIn("max-width: 100%;", strip_rule.group(1))
+        self.assertIn("overflow-x: auto;", strip_rule.group(1))
+        item_rule = re.search(r"\.rhythm-item\s*\{([^}]*)\}", css, re.S)
+        self.assertIsNotNone(item_rule)
+        self.assertIn("flex: 1 1 auto;", item_rule.group(1))
+        self.assertIn("min-width: max-content;", item_rule.group(1))
+        connector_rule = re.search(r"\.rhythm-connector\s*\{([^}]*)\}", css, re.S)
+        self.assertIsNotNone(connector_rule)
+        self.assertIn("min-width: fit-content;", connector_rule.group(1))
+        self.assertIn("height: 1.5rem;", connector_rule.group(1))
+        self.assertIn("margin-top: 0;", connector_rule.group(1))
+        self.assertIn(
+            ".rhythm-node-wrap > .rhythm-dot { margin-top: calc((1.5rem - 12px) / 2); }",
+            css,
+        )
+        self.assertIn(
+            ".rhythm-table-wrap { overflow-x: auto; max-width: 100%; margin-top: 0.6rem; }",
+            css,
+        )
+        table_rule = re.search(r"\.rhythm-table\s*\{([^}]*)\}", css, re.S)
+        self.assertIsNotNone(table_rule)
+        self.assertIn("table-layout: auto;", table_rule.group(1))
+        self.assertIn("min-width: 26rem;", table_rule.group(1))
+        self.assertNotIn("table-layout: fixed;", table_rule.group(1))
+        cell_rule = re.search(
+            r"\.rhythm-table th, \.rhythm-table td\s*\{([^}]*)\}", css, re.S
+        )
+        self.assertIsNotNone(cell_rule)
+        self.assertIn("overflow-wrap: normal;", cell_rule.group(1))
+        self.assertIn("word-break: normal;", cell_rule.group(1))
+        self.assertNotIn("overflow-wrap: anywhere;", cell_rule.group(1))
+        self.assertIn(
+            ".rhythm-table th:first-child, .rhythm-table td:first-child, .rhythm-table th:nth-child(3), .rhythm-table td:nth-child(3) { white-space: nowrap; }",
+            re.sub(r"\s+", " ", css),
+        )
+        self.assertIn("@container (max-width: 54rem)", css)
+        self.assertNotIn("@container (max-width: 48rem)", css)
+        self.assertNotIn("--button-pad-y", css)
+        coarse = css.split("@media (any-pointer: coarse)", 1)[1].split(
+            "@media (max-width: 60em)", 1
+        )[0]
+        self.assertIn("min-height: 44px;", re.sub(r"\s+", " ", coarse))
+
+        app_js = (
+            Path(__file__).resolve().parents[2]
+            / "static"
+            / "households"
+            / "app.js"
+        ).read_text(encoding="utf-8")
+        handler = app_js.split('document.addEventListener("click"', 1)[1]
+        self.assertIn("[data-close-details]", handler)
+        self.assertLess(
+            handler.index("event.preventDefault();"),
+            handler.index("details.open = false;"),
+        )
+
     def test_overhaul_csp_css_and_js_guardrails(self):
         templates_dir = self._templates()
         for name in (
@@ -2417,6 +2555,7 @@ class TaskDetailDesignOverhaulTests(TestCase):
 
         css = self._css()
         self.assertIn("--prose-measure: 65ch;", css)
+        self.assertNotIn("--button-pad-y", css)
         note_rule = re.search(r"\.history-note\s*\{([^}]*)\}", css, re.S)
         self.assertIsNotNone(note_rule)
         self.assertIn("max-width: var(--prose-measure);", note_rule.group(1))
@@ -2424,8 +2563,9 @@ class TaskDetailDesignOverhaulTests(TestCase):
         empty_rule = re.search(r"\.history-empty\s*\{([^}]*)\}", css, re.S)
         self.assertIsNotNone(empty_rule)
         self.assertIn("margin: 0.5rem auto 0;", empty_rule.group(1))
-        self.assertIn("@container (max-width: 48rem)", css)
-        vertical_block = css.split("@container (max-width: 48rem)", 1)[1].split(
+        self.assertIn("@container (max-width: 54rem)", css)
+        self.assertNotIn("@container (max-width: 48rem)", css)
+        vertical_block = css.split("@container (max-width: 54rem)", 1)[1].split(
             "@container (max-width: 42.5rem)", 1
         )[0]
         self.assertIn(".rhythm-strip { display: grid;", vertical_block)
@@ -2434,7 +2574,7 @@ class TaskDetailDesignOverhaulTests(TestCase):
         self.assertIn(".rhythm-item.is-outgoing-suggested::before", vertical_block)
         self.assertIn("@container (max-width: 52rem)", css)
         two_col = css.split("@container (max-width: 52rem)", 1)[1].split(
-            "@container (max-width: 48rem)", 1
+            "@container (max-width: 54rem)", 1
         )[0]
         self.assertIn(
             ".summary-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }",
@@ -2488,6 +2628,7 @@ class TaskDetailDesignOverhaulTests(TestCase):
         for hook in (
             'form[data-confirm]',
             "[data-close-details]",
+            "event.preventDefault();",
             'event.key !== "Escape"',
             'details.archive-confirm[open]',
             "details.open = false",

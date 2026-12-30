@@ -139,7 +139,7 @@
                 {% if not forloop.first %}
                     <div class="rhythm-connector is-{{ node.connector_kind }}" aria-hidden="true">
                         <span class="rhythm-connector-line"></span>
-                        <span class="rhythm-gap-pill">{{ node.gap_short }}{% if node.kind == "suggested" %} target{% endif %}</span>
+                        <span class="rhythm-gap-pill">{{ node.gap_short }}{% if node.kind == "suggested" %}<span class="visually-hidden"> target</span>{% endif %}</span>
                         <span class="rhythm-connector-line"></span>
                     </div>
                 {% endif %}
@@ -154,7 +154,7 @@
                             </time>
                         </span>
                         {% if not forloop.first %}
-                            <span class="rhythm-mobile-gap">{{ node.gap_text }}{% if node.kind == "recorded" %} after previous{% elif node.kind == "suggested" %} (target){% endif %}</span>
+                            <span class="rhythm-mobile-gap">{{ node.gap_text }}{% if node.kind == "recorded" %} after previous{% elif node.kind == "scheduled" %}{% if node.gap_days > 0 %} after previous{% endif %}{% elif node.kind == "suggested" %} (target){% endif %}</span>
                         {% endif %}
                         {% if node.sub_label %}
                             <span class="rhythm-sub-label is-{{ node.kind }}">{{ node.sub_label }}</span>
@@ -176,7 +176,7 @@
         </ul>
         <details class="rhythm-table-disclosure">
             <summary><span>View cadence table</span>{% include "households/_icon.html" with icon="chevron-down" %}</summary>
-            <div class="rhythm-table-wrap">
+            <div class="rhythm-table-wrap" tabindex="0" role="region" aria-label="Completion cadence table">
                 <table class="rhythm-table">
                     <caption class="visually-hidden">Completion dates and gaps between recorded completions</caption>
                     <thead>
@@ -326,7 +326,7 @@
                     {% csrf_token %}
                     <button class="button button-danger" type="submit">Confirm archive</button>
                 </form>
-                <button class="button button-quiet" type="button" data-close-details>Cancel</button>
+                <a class="button button-quiet" href="{% url 'task_detail' task.pk %}{% if next %}?next={{ next|urlencode }}{% endif %}" data-close-details>Cancel</a>
             </div>
         </div>
     </details>
