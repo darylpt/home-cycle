@@ -2102,6 +2102,61 @@ async def form_errors_and_status_pages(base_url):
             )
             assert error_style["border"] == "rgb(150, 61, 54)"
             assert error_style["outline"] == "rgb(150, 61, 54)"
+
+            await page.goto(f"{base_url}/tasks/new/")
+            await page.get_by_label("Task name").fill("Walk dog radio")
+            await page.evaluate(
+                """() => {
+                    const form = document.querySelector("form[data-task-form]");
+                    form.querySelectorAll('input[name="scheduling_mode"]').forEach((input) => {
+                        input.checked = false;
+                    });
+                    const bogus = document.createElement("input");
+                    bogus.type = "hidden";
+                    bogus.name = "scheduling_mode";
+                    bogus.value = "bogus";
+                    form.appendChild(bogus);
+                }"""
+            )
+            await page.get_by_role("button", name="Save task").click()
+            radiogroup = page.get_by_role("radiogroup", name="Scheduling mode")
+            await expect(radiogroup).to_be_visible()
+            await expect(radiogroup).to_have_attribute(
+                "aria-labelledby", "id_scheduling_mode_legend"
+            )
+            await expect(radiogroup).to_have_attribute(
+                "aria-describedby",
+                "id_scheduling_mode_helptext id_scheduling_mode_error",
+            )
+            await expect(radiogroup).to_have_attribute("aria-invalid", "true")
+            fieldset = page.locator("fieldset.field-fieldset")
+            await expect(fieldset).to_have_attribute(
+                "class", "field field-fieldset"
+            )
+            assert await fieldset.get_attribute("aria-describedby") is None
+            assert await fieldset.get_attribute("aria-invalid") is None
+            radio_attrs = await page.locator(
+                'input[name="scheduling_mode"]'
+            ).evaluate_all(
+                """(inputs) => inputs.map((input) => ({
+                    describedby: input.getAttribute("aria-describedby"),
+                    invalid: input.getAttribute("aria-invalid"),
+                }))"""
+            )
+            assert len(radio_attrs) == 2, radio_attrs
+            assert all(
+                attrs["describedby"] is None and attrs["invalid"] is None
+                for attrs in radio_attrs
+            ), radio_attrs
+            await expect(page.locator("#id_scheduling_mode_0")).to_be_focused()
+            order = await page.evaluate(
+                """() => {
+                    const error = document.querySelector("#id_scheduling_mode_error");
+                    const help = document.querySelector("#id_scheduling_mode_helptext");
+                    return Boolean(error.compareDocumentPosition(help) & Node.DOCUMENT_POSITION_FOLLOWING);
+                }"""
+            )
+            assert order
         finally:
             await browser.close()
 
@@ -3769,12 +3824,37 @@ async def next_date_scheduling_mobile_and_200_percent_resize(base_url):
                     await expect(
                         page.get_by_role("region", name="Upcoming dates")
                     ).to_be_visible()
-                    await expect(
-                        page.locator(".calendar-grid .calendar-entry.is-scheduled")
-                    ).to_have_count(1)
-                    await expect(
-                        page.locator(".calendar-grid .calendar-entry.is-suggested")
-                    ).to_have_count(1)
+                    if width <= 390 or at_200_percent:
+                        await expect(
+                            page.locator(".calendar-grid-wrap")
+                        ).to_be_hidden()
+                        await expect(
+                            page.locator(".calendar-agenda")
+                        ).to_be_visible()
+                        scheduled_agenda = page.locator(
+                            ".calendar-agenda .calendar-entry.is-scheduled"
+                        )
+                        await expect(scheduled_agenda).to_have_count(1)
+                        await expect(scheduled_agenda).to_be_visible()
+                        suggested_agenda = page.locator(
+                            ".calendar-agenda .calendar-entry.is-suggested"
+                        )
+                        await expect(suggested_agenda).to_have_count(1)
+                        await expect(suggested_agenda).to_be_visible()
+                    else:
+                        await expect(
+                            page.locator(".calendar-grid-wrap")
+                        ).to_be_visible()
+                        await expect(
+                            page.locator(
+                                ".calendar-grid .calendar-entry.is-scheduled"
+                            )
+                        ).to_have_count(1)
+                        await expect(
+                            page.locator(
+                                ".calendar-grid .calendar-entry.is-suggested"
+                            )
+                        ).to_have_count(1)
 
             paths = (
                 ("/tasks/new/", "next-date task form"),

@@ -213,6 +213,7 @@ h3 { letter-spacing: -0.02em; }
     overflow-wrap: anywhere;
 }
 .radio-option:has(input:checked) { border-color: var(--green); background: var(--mint); }
+.radio-group[aria-invalid="true"] .radio-option { border-color: var(--danger); }
 .field .radio-option input[type="radio"] {
     width: 1.15rem;
     height: 1.15rem;
@@ -415,7 +416,7 @@ h3 { letter-spacing: -0.02em; }
 .tag .icon { width: 0.8rem; height: 0.8rem; }
 .tag-archived { color: var(--ink-muted); background: var(--outside-month); border-color: var(--line); }
 .tag-scheduled { color: var(--scheduled-ink); background: var(--scheduled-wash); border-color: var(--scheduled-border); }
-.tag-suggested { color: var(--green-dark); background: var(--mint); border-color: var(--green); }
+.tag-suggested { border: 1px dashed var(--green); color: var(--ink); background: var(--paper); }
 .revision-history { margin-top: 0.45rem; color: var(--ink-muted); font-size: 0.82rem; min-width: 0; }
 .revision-history > summary {
     position: relative;

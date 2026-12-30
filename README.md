@@ -45,7 +45,7 @@ The end-to-end suite uses Chromium through Playwright:
 .venv/bin/python manage.py test households.tests.test_e2e
 ```
 
-The suite exercises the user-facing PWA with isolated test data, including two-account invitation and shared-history flows, completion notes create/edit/undo and calendar note indicators, explicit next-date scheduling create/log/edit/undo/backdated/archive-restore and scheduled calendar encoding/filters/Upcoming dates, desktop/mobile (390 and 320) and 200% text-resize layouts, quick log retention for interval tasks, next suggested dates and jump-to-month behavior, and service worker metadata.
+The suite exercises the user-facing PWA with isolated test data, including two-account invitation and shared-history flows, completion notes create/edit/undo and calendar note indicators, explicit next-date scheduling create/log/edit/undo/backdated/archive-restore and scheduled calendar encoding/filters/Upcoming dates, desktop/mobile (390 and 320) and 200% text-resize layouts, quick log retention for interval tasks, upcoming dates and jump-to-month behavior, and service worker metadata.
 
 Non-browser tests cover models, completion notes, explicit next-date scheduling forms/views/revisions/calendar context/CSS/CSP guardrails, calendar entry encoding, review fixes, standalone improvements, slice-2 membership/calendar/audit behavior, and production/backup tooling:
 

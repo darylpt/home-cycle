@@ -3741,3 +3741,208 @@ class NextDateAuthorizationAndSafeNextTests(Slice2BaseTestCase):
         )
         self.assertEqual(malicious_create.status_code, 302)
         self.assertEqual(malicious_create["Location"], detail_url)
+
+
+class StaleInstanceCrossFieldValidationTests(Slice2BaseTestCase):
+    def setUp(self):
+        super().setUp()
+        self.next_task = Task.objects.create(
+            household=self.household,
+            name="Maki vet",
+            scheduling_mode=Task.SchedulingMode.NEXT_DATE,
+        )
+
+    def test_duplicate_completed_on_with_valid_next_date_has_no_stale_next_date_error(self):
+        duplicate_date = self.today - timedelta(days=5)
+        completion = Completion.objects.create(
+            task=self.next_task,
+            completed_on=self.today,
+            next_date=self.today + timedelta(days=10),
+        )
+        Completion.objects.create(
+            task=self.next_task,
+            completed_on=duplicate_date,
+        )
+        response = self.client.post(
+            reverse(
+                "completion_edit",
+                args=[self.next_task.pk, completion.pk],
+            ),
+            {
+                "completed_on": duplicate_date.isoformat(),
+                "attributed_to": "",
+                "next_date": duplicate_date.isoformat(),
+                "note": "",
+            },
+        )
+        self.assertEqual(response.status_code, 200)
+        form = response.context["form"]
+        self.assertEqual(
+            form.errors["completed_on"],
+            ["A completion already exists on this date."],
+        )
+        self.assertNotIn("next_date", form.errors)
+        completion.refresh_from_db()
+        self.assertEqual(completion.completed_on, self.today)
+        self.assertEqual(
+            completion.next_date,
+            self.today + timedelta(days=10),
+        )
+
+    def test_future_completed_on_with_valid_next_date_has_no_stale_next_date_error(self):
+        completion = Completion.objects.create(
+            task=self.next_task,
+            completed_on=self.today - timedelta(days=1),
+            next_date=self.today + timedelta(days=5),
+        )
+        response = self.client.post(
+            reverse(
+                "completion_edit",
+                args=[self.next_task.pk, completion.pk],
+            ),
+            {
+                "completed_on": (self.today + timedelta(days=1)).isoformat(),
+                "attributed_to": "",
+                "next_date": (self.today - timedelta(days=2)).isoformat(),
+                "note": "",
+            },
+        )
+        self.assertEqual(response.status_code, 200)
+        form = response.context["form"]
+        self.assertEqual(
+            form.errors["completed_on"],
+            ["Completion date cannot be in the future."],
+        )
+        self.assertNotIn("next_date", form.errors)
+        completion.refresh_from_db()
+        self.assertEqual(completion.completed_on, self.today - timedelta(days=1))
+        self.assertEqual(completion.next_date, self.today + timedelta(days=5))
+
+    def test_malformed_next_date_with_new_completed_on_has_single_field_error(self):
+        completion = Completion.objects.create(
+            task=self.next_task,
+            completed_on=self.today - timedelta(days=10),
+            next_date=self.today - timedelta(days=5),
+        )
+        response = self.client.post(
+            reverse(
+                "completion_edit",
+                args=[self.next_task.pk, completion.pk],
+            ),
+            {
+                "completed_on": (self.today - timedelta(days=2)).isoformat(),
+                "attributed_to": "",
+                "next_date": "not-a-date",
+                "note": "",
+            },
+        )
+        self.assertEqual(response.status_code, 200)
+        form = response.context["form"]
+        next_errors = form.errors["next_date"]
+        self.assertEqual(len(next_errors), 1)
+        self.assertIn("valid date", next_errors[0].lower())
+        self.assertNotIn("Next date cannot be before", next_errors[0])
+        self.assertNotIn("completed_on", form.errors)
+        completion.refresh_from_db()
+        self.assertEqual(completion.completed_on, self.today - timedelta(days=10))
+        self.assertEqual(completion.next_date, self.today - timedelta(days=5))
+
+    def test_next_date_task_invalid_mode_with_interval_has_no_stale_interval_error(self):
+        response = self.client.post(
+            reverse("task_edit", args=[self.next_task.pk]),
+            {
+                "name": "Maki vet",
+                "scheduling_mode": "bogus",
+                "target_interval_days": "7",
+                "category_label": "",
+                "subcategory_label": "",
+            },
+        )
+        self.assertEqual(response.status_code, 200)
+        form = response.context["form"]
+        self.assertIn("scheduling_mode", form.errors)
+        self.assertNotIn("target_interval_days", form.errors)
+        self.next_task.refresh_from_db()
+        self.assertEqual(
+            self.next_task.scheduling_mode,
+            Task.SchedulingMode.NEXT_DATE,
+        )
+        self.assertIsNone(self.next_task.target_interval_days)
+
+    def test_simultaneous_duplicate_date_and_invalid_next_date_reports_both_once(self):
+        duplicate_date = self.today - timedelta(days=3)
+        completion = Completion.objects.create(
+            task=self.next_task,
+            completed_on=self.today,
+            next_date=self.today + timedelta(days=5),
+        )
+        Completion.objects.create(
+            task=self.next_task,
+            completed_on=duplicate_date,
+        )
+        response = self.client.post(
+            reverse(
+                "completion_edit",
+                args=[self.next_task.pk, completion.pk],
+            ),
+            {
+                "completed_on": duplicate_date.isoformat(),
+                "attributed_to": "",
+                "next_date": (duplicate_date - timedelta(days=1)).isoformat(),
+                "note": "",
+            },
+        )
+        self.assertEqual(response.status_code, 200)
+        form = response.context["form"]
+        self.assertEqual(
+            form.errors["completed_on"],
+            ["A completion already exists on this date."],
+        )
+        self.assertEqual(
+            form.errors["next_date"],
+            ["Next date cannot be before the completion date."],
+        )
+        completion.refresh_from_db()
+        self.assertEqual(completion.completed_on, self.today)
+        self.assertEqual(completion.next_date, self.today + timedelta(days=5))
+
+
+class TaskDetailNextDateHistoryTests(Slice2BaseTestCase):
+    def test_blank_latest_next_date_shows_set_action_while_older_record_remains(self):
+        task = Task.objects.create(
+            household=self.household,
+            name="Maki vet",
+            scheduling_mode=Task.SchedulingMode.NEXT_DATE,
+        )
+        older_next = self.today - timedelta(days=2)
+        older = Completion.objects.create(
+            task=task,
+            completed_on=self.today - timedelta(days=5),
+            next_date=older_next,
+        )
+        latest = Completion.objects.create(
+            task=task,
+            completed_on=self.today,
+            next_date=None,
+        )
+        response = self.client.get(reverse("task_detail", args=[task.pk]))
+        html = response.content.decode()
+        summary = html.split('class="task-summary', 1)[1].split("</section>", 1)[0]
+        self.assertIn("No next date set", summary)
+        self.assertIn("Set next date", summary)
+        self.assertIn(
+            f'href="{reverse("completion_edit", args=[task.pk, latest.pk])}"',
+            summary,
+        )
+        self.assertNotIn("Update next date", summary)
+        history = html.split('class="history-section"', 1)[1]
+        self.assertEqual(history.count("Recorded next date:"), 1)
+        older_card = html.split(
+            f'id="completion-title-{older.pk}"', 1
+        )[1].split("</article>", 1)[0]
+        self.assertIn("Recorded next date:", older_card)
+        self.assertIn(older_next.strftime("%b %-d, %Y"), older_card)
+        latest_card = html.split(
+            f'id="completion-title-{latest.pk}"', 1
+        )[1].split("</article>", 1)[0]
+        self.assertNotIn("Recorded next date:", latest_card)

@@ -8,7 +8,9 @@ from pathlib import Path
 from unittest.mock import patch
 from urllib.parse import quote
 
+from django import forms
 from django.contrib.auth.models import User
+from django.core.exceptions import ValidationError
 from django.db import IntegrityError
 from django.db.models.query import QuerySet
 from django.test import TestCase, override_settings
@@ -17,6 +19,7 @@ from django.utils import timezone
 
 from homecycle.settings import resolve_time_zone
 from households.forms import (
+    AccessibleFormMixin,
     CompletionForm,
     HomeCycleAuthenticationForm,
     SignUpForm,
@@ -1565,6 +1568,7 @@ class ScheduledCssAndMarkupGuardTests(TestCase):
             ".radio-group",
             ".radio-option",
             ".radio-option:has(input:checked)",
+            '.radio-group[aria-invalid="true"] .radio-option',
             '.field .radio-option input[type="radio"]',
             ".task-next-date",
             ".task-next-date.is-unset",
@@ -1593,6 +1597,16 @@ class ScheduledCssAndMarkupGuardTests(TestCase):
         self.assertIsNotNone(radio_option_rule)
         self.assertIn("min-height: 44px;", radio_option_rule.group(1))
         self.assertIn("cursor: pointer;", radio_option_rule.group(1))
+        tag_suggested_rule = re.search(
+            r"\.tag-suggested\s*\{([^}]*)\}", css, re.S
+        )
+        self.assertIsNotNone(tag_suggested_rule)
+        self.assertIn(
+            "border: 1px dashed var(--green);",
+            tag_suggested_rule.group(1),
+        )
+        self.assertIn("color: var(--ink);", tag_suggested_rule.group(1))
+        self.assertIn("background: var(--paper);", tag_suggested_rule.group(1))
         for preserved in (
             ".calendar-entry.is-suggested .calendar-entry-link",
             "border: 1px dashed var(--green);",
@@ -1640,6 +1654,8 @@ class ScheduledCssAndMarkupGuardTests(TestCase):
             "intervalField.hidden = isNextDate",
             "intervalInput.disabled = isNextDate",
             'selected.value === "next_date"',
+            '[role="radiogroup"]',
+            'input[type="radio"]',
         ):
             with self.subTest(hook=hook):
                 self.assertIn(hook, app_js)
@@ -1660,12 +1676,20 @@ class SchedulingFormMarkupTests(TestCase):
         self.assertEqual(response.status_code, 200)
         html = response.content.decode()
         self.assertIn('<form method="post" class="form-stack" data-task-form>', html)
-        self.assertIn('<fieldset class="field field-fieldset"', html)
-        self.assertIn('<legend class="field-legend">Scheduling mode</legend>', html)
-        self.assertIn('<div class="radio-group" id="id_scheduling_mode">', html)
+        self.assertIn('<fieldset class="field field-fieldset">', html)
         self.assertIn(
-            'aria-describedby="id_scheduling_mode_helptext"',
-            html.split('<fieldset class="field field-fieldset"', 1)[1].split(">", 1)[0],
+            '<legend class="field-legend" id="id_scheduling_mode_legend">Scheduling mode</legend>',
+            html,
+        )
+        radiogroup = html.split('<div class="radio-group"', 1)[1].split(">", 1)[0]
+        self.assertIn('id="id_scheduling_mode"', radiogroup)
+        self.assertIn('role="radiogroup"', radiogroup)
+        self.assertIn('aria-labelledby="id_scheduling_mode_legend"', radiogroup)
+        self.assertIn('aria-describedby="id_scheduling_mode_helptext"', radiogroup)
+        self.assertNotIn("aria-invalid", radiogroup)
+        self.assertEqual(
+            html.count('aria-describedby="id_scheduling_mode_helptext"'),
+            1,
         )
         self.assertIn('id="id_scheduling_mode_helptext"', html)
         self.assertIn(
@@ -1684,6 +1708,15 @@ class SchedulingFormMarkupTests(TestCase):
             r'<input[^>]*value="next_date"[^>]*>'
             r'<span>Set next date after each completion</span></label>',
         )
+        radio_tags = [
+            tag
+            for tag in re.findall(r"<input[^>]*>", html)
+            if 'name="scheduling_mode"' in tag
+        ]
+        self.assertEqual(len(radio_tags), 2)
+        for tag in radio_tags:
+            self.assertNotIn("aria-describedby", tag)
+            self.assertNotIn("aria-invalid", tag)
         self.assertNotIn('<label for="id_scheduling_mode">', html)
         self.assertIn('<div class="field" data-interval-only-field>', html)
         self.assertIn(
@@ -1707,14 +1740,25 @@ class SchedulingFormMarkupTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertFalse(Task.objects.filter(name="Broken task").exists())
         html = response.content.decode()
-        fieldset = html.split('<fieldset class="field field-fieldset"', 1)[1].split(
-            ">", 1
-        )[0]
+        self.assertIn('<fieldset class="field field-fieldset">', html)
+        radiogroup = html.split('<div class="radio-group"', 1)[1].split(">", 1)[0]
+        self.assertIn('role="radiogroup"', radiogroup)
+        self.assertIn('aria-labelledby="id_scheduling_mode_legend"', radiogroup)
         self.assertIn(
             'aria-describedby="id_scheduling_mode_helptext id_scheduling_mode_error"',
-            fieldset,
+            radiogroup,
         )
-        self.assertIn('aria-invalid="true"', fieldset)
+        self.assertIn('aria-invalid="true"', radiogroup)
+        self.assertEqual(html.count('aria-invalid="true"'), 1)
+        radio_tags = [
+            tag
+            for tag in re.findall(r"<input[^>]*>", html)
+            if 'name="scheduling_mode"' in tag
+        ]
+        self.assertEqual(len(radio_tags), 2)
+        for tag in radio_tags:
+            self.assertNotIn("aria-describedby", tag)
+            self.assertNotIn("aria-invalid", tag)
         self.assertIn('id="id_scheduling_mode_error"', html)
         self.assertIn('id="id_scheduling_mode_helptext"', html)
         self.assertLess(

@@ -1,7 +1,7 @@
 {% if field.field.widget.input_type == "radio" %}
-<fieldset class="field field-fieldset"{% if field.errors or field.help_text %} aria-describedby="{% if field.help_text %}{{ field.auto_id }}_helptext{% if field.errors %} {% endif %}{% endif %}{% if field.errors %}{{ field.auto_id }}_error{% endif %}"{% endif %}{% if field.errors %} aria-invalid="true"{% endif %}>
-    <legend class="field-legend">{{ field.label }}</legend>
-    <div class="radio-group" id="{{ field.auto_id }}">
+<fieldset class="field field-fieldset">
+    <legend class="field-legend" id="{{ field.auto_id }}_legend">{{ field.label }}</legend>
+    <div class="radio-group" id="{{ field.auto_id }}" role="radiogroup" aria-labelledby="{{ field.auto_id }}_legend"{% if field.errors or field.help_text %} aria-describedby="{% if field.help_text %}{{ field.auto_id }}_helptext{% if field.errors %} {% endif %}{% endif %}{% if field.errors %}{{ field.auto_id }}_error{% endif %}"{% endif %}{% if field.errors %} aria-invalid="true"{% endif %}>
         {% for option in field %}
             <label class="radio-option" for="{{ option.id_for_label }}">{{ option.tag }}<span>{{ option.choice_label }}</span></label>
         {% endfor %}

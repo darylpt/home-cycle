@@ -1,8 +1,9 @@
 from django import forms
 from django.contrib.auth.forms import AuthenticationForm, UserCreationForm
 from django.contrib.auth.models import User
-from django.core.exceptions import ValidationError
+from django.core.exceptions import NON_FIELD_ERRORS, ValidationError
 from django.db import transaction
+from django.forms.models import InlineForeignKeyField, construct_instance
 from django.utils import timezone
 
 from .models import (
@@ -20,6 +21,10 @@ class AccessibleFormMixin:
     def _sync_accessibility_attrs(self):
         for name, field in self.fields.items():
             widget = field.widget
+            if isinstance(widget, forms.RadioSelect):
+                widget.attrs.pop("aria-invalid", None)
+                widget.attrs.pop("aria-describedby", None)
+                continue
             bound_field = self[name]
             field_id = bound_field.auto_id
             if not field_id:
@@ -39,32 +44,81 @@ class AccessibleFormMixin:
 
     def full_clean(self):
         super().full_clean()
-        for field_name, field_errors in list(self._errors.items()):
-            deduped = []
-            seen = set()
-            for error in field_errors:
-                key = getattr(error, "message", str(error))
-                if key in seen:
-                    continue
-                seen.add(key)
-                deduped.append(error)
-            if len(deduped) != len(field_errors):
-                field_id = (
-                    self[field_name].auto_id
-                    if field_name in self.fields
-                    else None
-                )
-                self._errors[field_name] = self.error_class(
-                    deduped,
-                    renderer=self.renderer,
-                    field_id=field_id,
-                )
         self._sync_accessibility_attrs()
 
     def add_error(self, field, error):
         super().add_error(field, error)
         if self.fields:
             self._sync_accessibility_attrs()
+
+
+class AccessibleRadioSelect(forms.RadioSelect):
+    """Radio select whose subwidgets rely on the wrapping radiogroup ARIA."""
+
+    def create_option(
+        self, name, value, label, selected, index, subindex=None, attrs=None
+    ):
+        option = super().create_option(
+            name,
+            value,
+            label,
+            selected,
+            index,
+            subindex=subindex,
+            attrs=attrs,
+        )
+        option["attrs"].pop("aria-describedby", None)
+        option["attrs"].pop("aria-invalid", None)
+        return option
+
+
+class StaleAwareModelFormMixin:
+    """Skip model cross-field validation against stale values on invalid edits."""
+
+    paired_validation_fields = ()
+
+    def _post_clean(self):
+        opts = self._meta
+        exclude = self._get_validation_exclusions()
+        for name, field in self.fields.items():
+            if isinstance(field, InlineForeignKeyField):
+                exclude.add(name)
+        try:
+            self.instance = construct_instance(
+                self, self.instance, opts.fields, opts.exclude
+            )
+        except ValidationError as error:
+            self._update_errors(error)
+
+        paired_fields = set(self.paired_validation_fields)
+        paired_has_errors = bool(paired_fields & set(self._errors))
+        if paired_has_errors:
+            exclude.update(paired_fields)
+
+        errors = {}
+        try:
+            self.instance.clean_fields(exclude=exclude)
+        except ValidationError as error:
+            errors = error.update_error_dict(errors)
+        if not paired_has_errors:
+            try:
+                self.instance.clean()
+            except ValidationError as error:
+                errors = error.update_error_dict(errors)
+        constraint_exclude = set(exclude)
+        if errors:
+            for name in errors:
+                if name != NON_FIELD_ERRORS and name not in constraint_exclude:
+                    constraint_exclude.add(name)
+        try:
+            self.instance.validate_constraints(exclude=constraint_exclude)
+        except ValidationError as error:
+            errors = error.update_error_dict(errors)
+        if errors:
+            self._update_errors(ValidationError(errors))
+
+        if self._validate_unique:
+            self.validate_unique()
 
 
 class SignUpForm(AccessibleFormMixin, UserCreationForm):
@@ -100,13 +154,15 @@ class HomeCycleAuthenticationForm(AccessibleFormMixin, AuthenticationForm):
         )
 
 
-class TaskForm(AccessibleFormMixin, forms.ModelForm):
+class TaskForm(AccessibleFormMixin, StaleAwareModelFormMixin, forms.ModelForm):
+    paired_validation_fields = ("scheduling_mode", "target_interval_days")
+
     scheduling_mode = forms.ChoiceField(
         label="Scheduling mode",
         choices=Task.SchedulingMode.choices,
         initial=Task.SchedulingMode.INTERVAL,
         required=False,
-        widget=forms.RadioSelect,
+        widget=AccessibleRadioSelect,
         help_text=(
             "Choose whether HomeCycle estimates a suggested date from a target interval "
             "or lets you record an explicit next date after each completion."
@@ -244,7 +300,11 @@ class CompletionNoteField(forms.CharField):
         return normalize_completion_note(super().to_python(value))
 
 
-class CompletionForm(AccessibleFormMixin, forms.ModelForm):
+class CompletionForm(
+    AccessibleFormMixin, StaleAwareModelFormMixin, forms.ModelForm
+):
+    paired_validation_fields = ("completed_on", "next_date")
+
     attributed_to = forms.ModelChoiceField(
         queryset=User.objects.none(),
         required=False,

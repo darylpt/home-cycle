@@ -35,7 +35,19 @@
         }
     });
 
-    const firstInvalid = document.querySelector('.field [aria-invalid="true"]');
+    let firstInvalid = null;
+    for (const candidate of document.querySelectorAll(
+        '.field [aria-invalid="true"]'
+    )) {
+        if (candidate.matches('[role="radiogroup"]')) {
+            firstInvalid = candidate.querySelector('input[type="radio"]');
+        } else {
+            firstInvalid = candidate;
+        }
+        if (firstInvalid) {
+            break;
+        }
+    }
     if (firstInvalid) {
         firstInvalid.focus();
     } else {
