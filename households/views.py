@@ -18,6 +18,7 @@ from django.http import HttpResponse, HttpResponseRedirect
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.dateformat import format as format_date
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.template.loader import render_to_string
 from django.views.decorators.http import require_http_methods, require_POST, require_safe
@@ -36,6 +37,7 @@ from .models import (
 
 SQLITE_LOCK_RETRIES = 8
 SQLITE_LOCK_RETRY_DELAY = 0.05
+RHYTHM_WINDOW_MAX = 8
 
 
 class LastMemberRemovalError(Exception):
@@ -85,7 +87,49 @@ def redirect_with_safe_next(next_url, fallback_view, **kwargs):
     return redirect(fallback_view, **kwargs)
 
 
-def add_task_summary(task, completions):
+def format_relative_days(days):
+    if days is None or days < 0:
+        return ""
+    if days == 0:
+        return "Today"
+    if days == 1:
+        return "1 day ago"
+    return f"{days} days ago"
+
+
+def format_gap_days(days):
+    if days == 0:
+        return "Same day"
+    if days == 1:
+        return "1 day"
+    return f"{days} days"
+
+
+def format_target_comparison(gap_days, target_interval_days):
+    if gap_days is None or not target_interval_days:
+        return ""
+    diff = gap_days - target_interval_days
+    if diff == 0:
+        return "Matches target"
+    if diff < 0:
+        delta = abs(diff)
+        return f"{delta} day{'s' if delta != 1 else ''} shorter than target"
+    return f"{diff} day{'s' if diff != 1 else ''} longer than target"
+
+
+def format_day_list(gap_values):
+    items = [str(value) for value in gap_values]
+    if not items:
+        return ""
+    if len(items) == 1:
+        return f"{items[0]} day" if items[0] == "1" else f"{items[0]} days"
+    if len(items) == 2:
+        return f"{items[0]} and {items[1]} days"
+    return f"{', '.join(items[:-1])}, and {items[-1]} days"
+
+
+def add_task_summary(task, completions, today=None):
+    today = today or timezone.localdate()
     records = list(completions)
     if records and hasattr(records[0], "completed_on"):
         ordered = sorted(
@@ -102,7 +146,7 @@ def add_task_summary(task, completions):
     task.last_completed_on = dates[-1] if dates else None
     task.latest_completion = latest_completion
     task.days_since_last_completed = (
-        (timezone.localdate() - task.last_completed_on).days
+        (today - task.last_completed_on).days
         if task.last_completed_on
         else None
     )
@@ -134,6 +178,188 @@ def add_task_summary(task, completions):
             "suggested" if task.suggested_date is not None else None
         )
     return task
+
+
+def build_rhythm_strip(task, completions):
+    if task.completion_date_count < 3:
+        return None
+    ordered = sorted(
+        list(completions),
+        key=lambda completion: (completion.completed_on, completion.pk or 0),
+    )
+    total_count = len(ordered)
+    window = ordered[-RHYTHM_WINDOW_MAX:]
+    window_count = len(window)
+    is_capped = total_count > RHYTHM_WINDOW_MAX
+    has_target = bool(task.target_interval_days)
+    target_interval_days = task.target_interval_days if has_target else None
+    median_val = task.observed_median_days
+    median_number = (
+        str(int(median_val))
+        if median_val == int(median_val)
+        else f"{median_val:.1f}"
+    )
+    median_unit = "day" if median_val == 1 else "days"
+    median_display = f"{median_number} {median_unit}"
+    include_upcoming = task.archived_at is None and task.upcoming_date is not None
+    all_dates = [completion.completed_on for completion in window]
+    if include_upcoming:
+        all_dates.append(task.upcoming_date)
+    spans_multiple_years = len({value.year for value in all_dates}) > 1
+
+    nodes = []
+    previous_recorded_date = None
+    previous_year = None
+    for index, completion in enumerate(window):
+        current_date = completion.completed_on
+        include_year = spans_multiple_years and (
+            index == 0 or current_date.year != previous_year
+        )
+        date_short = format_date(current_date, "M j")
+        if include_year:
+            date_short = f"{date_short}, {current_date.year}"
+        if index == 0:
+            gap_days = None
+            gap_short = ""
+            gap_text = "First in window" if is_capped else "First recorded"
+            connector_kind = ""
+            target_comparison = ""
+        else:
+            gap_days = (current_date - previous_recorded_date).days
+            gap_short = f"{gap_days}d"
+            gap_text = format_gap_days(gap_days)
+            connector_kind = "recorded"
+            target_comparison = (
+                format_target_comparison(gap_days, target_interval_days)
+                if has_target
+                else ""
+            )
+        nodes.append(
+            {
+                "kind": "recorded",
+                "date": current_date,
+                "iso_date": current_date.isoformat(),
+                "date_short": date_short,
+                "date_full": format_date(current_date, "M j, Y"),
+                "status_label": "Recorded",
+                "sr_prefix": "Recorded completion on ",
+                "sub_label": "",
+                "gap_days": gap_days,
+                "gap_short": gap_short,
+                "gap_text": gap_text,
+                "connector_kind": connector_kind,
+                "target_comparison": target_comparison,
+            }
+        )
+        previous_recorded_date = current_date
+        previous_year = current_date.year
+
+    has_suggested_node = (
+        include_upcoming and task.upcoming_date_kind == "suggested"
+    )
+    has_scheduled_node = (
+        include_upcoming and task.upcoming_date_kind == "scheduled"
+    )
+    if include_upcoming:
+        upcoming_date = task.upcoming_date
+        index = len(nodes)
+        include_year = spans_multiple_years and (
+            index == 0 or upcoming_date.year != previous_year
+        )
+        date_short = format_date(upcoming_date, "M j")
+        if include_year:
+            date_short = f"{date_short}, {upcoming_date.year}"
+        gap_days = (upcoming_date - previous_recorded_date).days
+        if has_scheduled_node:
+            kind = "scheduled"
+            status_label = "Scheduled next date"
+            sr_prefix = "Scheduled next date on "
+            sub_label = "Next date"
+            connector_kind = "scheduled"
+        else:
+            kind = "suggested"
+            status_label = "Suggested (estimate)"
+            sr_prefix = "Suggested next date (estimate) on "
+            sub_label = "Suggested"
+            connector_kind = "suggested"
+        nodes.append(
+            {
+                "kind": kind,
+                "date": upcoming_date,
+                "iso_date": upcoming_date.isoformat(),
+                "date_short": date_short,
+                "date_full": format_date(upcoming_date, "M j, Y"),
+                "status_label": status_label,
+                "sr_prefix": sr_prefix,
+                "sub_label": sub_label,
+                "gap_days": gap_days,
+                "gap_short": f"{gap_days}d",
+                "gap_text": format_gap_days(gap_days),
+                "connector_kind": connector_kind,
+                "target_comparison": (
+                    format_target_comparison(gap_days, target_interval_days)
+                    if has_target
+                    else ""
+                ),
+            }
+        )
+
+    first_full = format_date(window[0].completed_on, "M j, Y")
+    last_full = format_date(window[-1].completed_on, "M j, Y")
+    if is_capped:
+        accessible_summary = (
+            f"Showing the {window_count} most recent of {total_count} "
+            f"recorded completions ({first_full} to {last_full})."
+        )
+    else:
+        accessible_summary = (
+            f"{total_count} recorded completions from {first_full} to "
+            f"{last_full}."
+        )
+    window_gaps = [
+        (later.completed_on - earlier.completed_on).days
+        for earlier, later in zip(window, window[1:])
+    ]
+    gap_heading = "Recent gaps" if is_capped else "Gaps between completions"
+    if has_target:
+        target_clause = (
+            f"; target every {target_interval_days} "
+            f"day{'s' if target_interval_days != 1 else ''}"
+        )
+    else:
+        target_clause = ""
+    accessible_summary += (
+        f" {gap_heading}: {format_day_list(window_gaps)} "
+        f"(median {median_display}{target_clause})."
+    )
+    if include_upcoming:
+        next_full = format_date(task.upcoming_date, "M j, Y")
+        if has_scheduled_node:
+            accessible_summary += f" Scheduled next date: {next_full}."
+        elif has_suggested_node:
+            accessible_summary += (
+                f" Suggested next date: {next_full} (estimate)."
+            )
+
+    for index, node in enumerate(nodes):
+        node["outgoing_connector_kind"] = (
+            nodes[index + 1]["connector_kind"]
+            if index + 1 < len(nodes)
+            else ""
+        )
+
+    return {
+        "total_count": total_count,
+        "window_count": window_count,
+        "is_capped": is_capped,
+        "has_target": has_target,
+        "target_interval_days": target_interval_days,
+        "median_display": median_display,
+        "nodes": nodes,
+        "has_suggested_node": has_suggested_node,
+        "has_scheduled_node": has_scheduled_node,
+        "accessible_summary": accessible_summary,
+    }
 
 
 def invitation_is_usable(invitation, now=None):
@@ -624,7 +850,7 @@ def calendar_context(request, household, selected_month, today):
                 "archived": completion.task.archived_at is not None,
                 "has_note": bool(completion.note),
                 "meta": (
-                    f"Completed by {completion.attributed_to.username}"
+                    f"Recorded by {completion.attributed_to.username}"
                     if completion.attributed_to_id
                     else ""
                 ),
@@ -931,8 +1157,10 @@ def task_detail(request, task_id):
             "revisions__new_attributed_to",
         )
     )
-    add_task_summary(task, completions)
-    for completion in completions:
+    today = timezone.localdate()
+    add_task_summary(task, completions, today=today)
+    total_completions = len(completions)
+    for index, completion in enumerate(completions):
         revisions = list(completion.revisions.all())
         completion.visible_revisions = revisions
         completion.has_revisions = bool(revisions)
@@ -940,13 +1168,30 @@ def task_detail(request, task_id):
             (revision for revision in revisions if revision.undone_at is None),
             None,
         )
+        completion.relative_label = format_relative_days(
+            (today - completion.completed_on).days
+        )
+        if index + 1 < total_completions:
+            gap_days = (
+                completion.completed_on - completions[index + 1].completed_on
+            ).days
+            completion.gap_label = (
+                "1 day after previous"
+                if gap_days == 1
+                else f"{gap_days} days after previous"
+            )
+        elif total_completions > 1:
+            completion.gap_label = "First recorded"
+        else:
+            completion.gap_label = ""
+    rhythm_strip = build_rhythm_strip(task, completions)
     next_url = safe_next_url(request)
     if task.archived_at:
         default_back_url = reverse("archived_tasks")
         default_back_label = "Back to archived tasks"
     else:
         default_back_url = reverse("schedule")
-        default_back_label = "Back to tasks"
+        default_back_label = "Back to care tasks"
     if next_url:
         back_url = next_url
         if urlsplit(next_url).path.startswith(reverse("calendar")):
@@ -965,6 +1210,7 @@ def task_detail(request, task_id):
             "next": next_url or "",
             "back_url": back_url,
             "back_label": back_label,
+            "rhythm_strip": rhythm_strip,
         },
     )
 

@@ -483,9 +483,13 @@ class FormAndTemplateImprovementTests(TestCase):
         )
         detail = self.client.get(reverse("task_detail", args=[self.task.pk]))
         detail_html = detail.content.decode()
-        self.assertIn("data-confirm=", detail_html)
+        self.assertIn('<section class="task-lifecycle"', detail_html)
+        self.assertIn('<details class="archive-confirm">', detail_html)
+        self.assertNotIn("data-confirm=", detail_html)
         self.assertIn("button-danger", detail_html)
         self.assertContains(detail, "Archive task")
+        self.assertContains(detail, "Confirm archive")
+        self.assertContains(detail, "data-close-details")
         self.assertNotIn("+ Add task", detail_html)
 
     def test_calendar_filters_are_before_calendar_and_heading_hierarchy(self):
@@ -1036,7 +1040,10 @@ class ScheduleAndDetailContextTests(TestCase):
         self.task.delete()
         response = self.client.get(reverse("schedule"))
         html = response.content.decode()
-        self.assertIn('<h1 id="home-title">Tasks</h1>', html)
+        self.assertIn("<title>Care tasks · HomeCycle</title>", html)
+        self.assertIn('<h1 id="home-title">Care tasks</h1>', html)
+        self.assertIn("No care tasks yet", html)
+        self.assertIn('<a href="/" aria-current="page">Care tasks</a>', html)
         self.assertNotIn("Your household", html)
         empty_index = html.index('class="empty-state"')
         add_index = html.index("Add your first task")
@@ -1082,10 +1089,11 @@ class ScheduleAndDetailContextTests(TestCase):
         Completion.objects.create(task=self.task, completed_on=self.today)
         detail = self.client.get(reverse("task_detail", args=[self.task.pk]))
         detail_html = detail.content.decode()
-        self.assertIn('class="task-interval"', detail_html)
-        self.assertIn('class="task-suggestion"', detail_html)
+        self.assertIn('class="stat-value task-interval"', detail_html)
+        self.assertIn('class="stat-value task-suggestion"', detail_html)
         self.assertIn(f'action="{reverse("task_archive", args=[self.task.pk])}"', detail_html)
-        self.assertIn("data-confirm=", detail_html)
+        self.assertIn('<details class="archive-confirm">', detail_html)
+        self.assertIn("Confirm archive", detail_html)
         self.assertIn("button-quiet button-danger", detail_html)
 
     def test_completion_history_uses_visible_heading_aria_labelledby(self):
@@ -1102,10 +1110,12 @@ class ScheduleAndDetailContextTests(TestCase):
         )
         self.assertNotIn('aria-label="Completion ', html)
         self.assertIn(
-            f'<h3 id="completion-title-{completion.pk}">Completion <time',
+            f'<h3 id="completion-title-{completion.pk}" class="history-row-title">',
             html,
         )
-        self.assertIn("Completed by schedule-action-user", html)
+        self.assertIn(f'<time datetime="{self.today.isoformat()}">', html)
+        self.assertNotIn("Completion <time", html)
+        self.assertIn("Recorded by schedule-action-user", html)
 
     def test_undone_badge_uses_flex_change_wrapper(self):
         completion = Completion.objects.create(
@@ -1260,7 +1270,8 @@ class MembersAndInvitationContextTests(TestCase):
         self.assertEqual(response.status_code, 410)
         html = response.content.decode()
         self.assertEqual(html.count(f'action="{reverse("logout")}"'), 1)
-        self.assertIn("Back to tasks", html)
+        self.assertIn("Back to care tasks", html)
+        self.assertNotIn("Back to tasks", html)
         self.assertNotIn("+ Add task", html)
         self.assertIn("status-state", html)
 
@@ -1303,7 +1314,8 @@ class FormPolishAndStatusPageTests(TestCase):
             reverse("completion_create", args=[self.task.pk])
         )
         self.assertContains(completion_form, 'class="required-mark">Required</span>')
-        self.assertContains(completion_form, "Completed by")
+        self.assertContains(completion_form, "Recorded by")
+        self.assertContains(completion_form, "No member attributed")
 
     def test_form_error_summary_and_invalid_focus_css(self):
         self.client.logout()
@@ -1401,7 +1413,7 @@ class TokenContrastAndCssGuardTests(TestCase):
         css = self._css()
         self.assertIn(".invite-link .invite-warning", css)
         self.assertIn(".message-info { border: 1px solid var(--line);", css)
-        self.assertIn(".button-quiet { min-height: 44px; padding: 0.4rem 0.65rem; border-color: var(--line-strong);", css)
+        self.assertIn(".button-quiet { min-height: 44px; padding: 0.55rem 0.85rem; border-color: var(--line-strong);", css)
         self.assertIn(".auth-switch a { min-height: 24px;", css)
         self.assertIn("overflow: hidden;", css)
         self.assertIn("-webkit-line-clamp: 2;", css)
@@ -1766,3 +1778,761 @@ class SchedulingFormMarkupTests(TestCase):
             html.index('id="id_scheduling_mode_helptext"'),
         )
         self.assertNotIn("style=", html)
+
+
+class TaskDetailDesignOverhaulTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(
+            username="overhaul-member",
+            password="Overhaul-pass-42!",
+        )
+        self.household = Household.objects.create()
+        Membership.objects.create(user=self.user, household=self.household)
+        self.client.force_login(self.user)
+        self.today = timezone.localdate()
+
+    def _task(self, name="Maki bath", **overrides):
+        values = {"household": self.household, "name": name}
+        values.update(overrides)
+        return Task.objects.create(**values)
+
+    def _templates(self):
+        return Path(__file__).resolve().parents[1] / "templates" / "households"
+
+    def _css(self):
+        return (
+            Path(__file__).resolve().parents[2]
+            / "static"
+            / "households"
+            / "app.css"
+        ).read_text(encoding="utf-8")
+
+    def test_care_tasks_naming_and_preserved_filter_labels(self):
+        empty_schedule = self.client.get(reverse("schedule"))
+        empty_html = empty_schedule.content.decode()
+        self.assertIn("<title>Care tasks · HomeCycle</title>", empty_html)
+        self.assertIn('<h1 id="home-title">Care tasks</h1>', empty_html)
+        self.assertIn(
+            "See how long it has been since each care task was last done.",
+            empty_html,
+        )
+        self.assertIn("No care tasks yet", empty_html)
+        self.assertIn(
+            "Add a care task to start a shared last-done record.", empty_html
+        )
+        self.assertIn('<a href="/" aria-current="page">Care tasks</a>', empty_html)
+        self.assertNotIn("Archived tasks", empty_html)
+        self.assertNotIn("Shared care task", empty_html)
+        self.assertNotIn("No tasks yet", empty_html)
+
+        task = self._task()
+        Completion.objects.create(task=task, completed_on=self.today)
+        archived = self._task(name="Retired care", archived_at=timezone.now())
+        schedule_html = self.client.get(reverse("schedule")).content.decode()
+        self.assertIn('<section class="task-list" aria-label="Active care tasks">', schedule_html)
+        self.assertIn('<a href="/" aria-current="page">Care tasks</a>', schedule_html)
+        self.assertIn("Archived tasks", schedule_html)
+
+        detail_html = self.client.get(
+            reverse("task_detail", args=[task.pk])
+        ).content.decode()
+        self.assertIn("Back to care tasks", detail_html)
+        self.assertIn('<a href="/" aria-current="page">Care tasks</a>', detail_html)
+
+        archived_list = self.client.get(reverse("archived_tasks")).content.decode()
+        self.assertIn("Back to care tasks", archived_list)
+        self.assertIn('<a href="/" aria-current="page">Care tasks</a>', archived_list)
+        self.assertIn('<h1 id="archive-title">Archived tasks</h1>', archived_list)
+
+        invitation_html = self.client.get(
+            reverse("invitation_accept", kwargs={"token": "missing-token"})
+        ).content.decode()
+        self.assertIn("Back to care tasks", invitation_html)
+        for name, kwargs in (
+            ("task_create", {}),
+            ("task_edit", {"task_id": task.pk}),
+            ("completion_create", {"task_id": task.pk}),
+            ("archived_tasks", {}),
+        ):
+            with self.subTest(route=name):
+                html = self.client.get(reverse(name, kwargs=kwargs)).content.decode()
+                self.assertIn('<a href="/" aria-current="page">Care tasks</a>', html)
+
+        self.assertTrue(archived.archived_at)
+        calendar_html = self.client.get(reverse("calendar")).content.decode()
+        self.assertIn("Filter tasks", calendar_html)
+        self.assertIn('<h2 id="task-filter-title">Tasks</h2>', calendar_html)
+        self.assertIn('<h2 id="undated-title">Undated tasks</h2>', calendar_html)
+
+    def test_detail_eyebrow_category_path_and_no_duplicate_summary_category(self):
+        task = self._task()
+        uncategorized = self.client.get(
+            reverse("task_detail", args=[task.pk])
+        ).content.decode()
+        self.assertNotIn("detail-meta-row", uncategorized)
+        self.assertNotIn("Shared care task", uncategorized)
+        summary = uncategorized.split('class="task-summary', 1)[1].split("</section>", 1)[0]
+        self.assertNotIn("task-kind", summary)
+
+        category = TaskCategory.resolve(self.household, "Pets", "")
+        task.category = category
+        task.save()
+        category_only = self.client.get(
+            reverse("task_detail", args=[task.pk])
+        ).content.decode()
+        self.assertIn('<span class="detail-category">Pets</span>', category_only)
+        self.assertIn('class="detail-meta-row"', category_only)
+        self.assertNotIn("Shared care task", category_only)
+
+        subcategory = TaskCategory.resolve(self.household, "Home", "Cleaning")
+        task.category = subcategory
+        task.save()
+        parent_path = self.client.get(
+            reverse("task_detail", args=[task.pk])
+        ).content.decode()
+        self.assertIn(
+            '<span class="detail-category">Home '
+            '<span class="detail-category-sep" aria-hidden="true">/</span> '
+            'Cleaning</span>',
+            parent_path,
+        )
+        self.assertNotIn("Shared care task", parent_path)
+
+        task.archived_at = timezone.now()
+        task.save(update_fields=("archived_at",))
+        archived_html = self.client.get(
+            reverse("task_detail", args=[task.pk])
+        ).content.decode()
+        self.assertIn('<span class="tag tag-archived">', archived_html)
+        self.assertIn("Archived task", archived_html)
+        self.assertIn("Home ", archived_html.split("detail-category", 1)[1])
+        self.assertIn("Cleaning", archived_html)
+        self.assertNotIn("Shared care task", archived_html)
+        archived_summary = archived_html.split('class="task-summary', 1)[1].split("</section>", 1)[0]
+        self.assertNotIn("task-kind", archived_summary)
+
+        uncategorized_archived = self._task(
+            name="Uncategorized retired", archived_at=timezone.now()
+        )
+        no_category_html = self.client.get(
+            reverse("task_detail", args=[uncategorized_archived.pk])
+        ).content.decode()
+        self.assertIn("Archived task", no_category_html)
+        self.assertNotIn("detail-category", no_category_html)
+
+    def test_detail_action_hierarchy_and_inline_archive_confirm(self):
+        task = self._task()
+        next_path = "/calendar/?month=2026-01"
+        html = self.client.get(
+            reverse("task_detail", args=[task.pk]), {"next": next_path}
+        ).content.decode()
+        self.assertLess(html.index("detail-back-nav"), html.index("page-heading"))
+        self.assertIn('class="back-link"', html)
+        self.assertIn("Back to calendar", html)
+        heading = html.split('<section class="page-heading task-detail-heading"', 1)[1].split("</section>", 1)[0]
+        self.assertIn("Log completion", heading)
+        self.assertIn("button-primary", heading)
+        self.assertIn("Edit task", heading)
+        self.assertIn("button-quiet", heading)
+        self.assertNotIn("Archive task", heading)
+        self.assertNotIn("Back to", heading)
+        self.assertNotIn("Restore task", heading)
+        self.assertIn(reverse("completion_create", args=[task.pk]), heading)
+        self.assertIn(reverse("task_edit", args=[task.pk]), heading)
+        self.assertIn("?next=/calendar/%3Fmonth%3D2026-01", heading)
+        lifecycle = html.split('<section class="task-lifecycle"', 1)[1]
+        self.assertIn('<details class="archive-confirm">', lifecycle)
+        self.assertIn(
+            '<summary class="button button-quiet button-danger">Archive task</summary>',
+            lifecycle,
+        )
+        self.assertIn("Confirm archive", lifecycle)
+        self.assertIn("data-close-details", lifecycle)
+        self.assertIn("Cancel", lifecycle)
+        self.assertIn("csrfmiddlewaretoken", lifecycle)
+        self.assertIn(f'action="{reverse("task_archive", args=[task.pk])}"', lifecycle)
+        self.assertNotIn("data-confirm=", html)
+
+        task.archived_at = timezone.now()
+        task.save(update_fields=("archived_at",))
+        archived_html = self.client.get(
+            reverse("task_detail", args=[task.pk])
+        ).content.decode()
+        archived_heading = archived_html.split(
+            '<section class="page-heading task-detail-heading"', 1
+        )[1].split("</section>", 1)[0]
+        self.assertIn("Restore task", archived_heading)
+        self.assertIn("button-primary", archived_heading)
+        self.assertNotIn("Log completion", archived_heading)
+        self.assertNotIn("Edit task", archived_heading)
+        self.assertNotIn("task-lifecycle", archived_html)
+        self.assertNotIn("archive-confirm", archived_html)
+
+    def test_summary_card_four_stats_and_next_date_precedence(self):
+        interval_task = self._task(name="Interval care", target_interval_days=7)
+        Completion.objects.create(
+            task=interval_task, completed_on=self.today - timedelta(days=3)
+        )
+        html = self.client.get(
+            reverse("task_detail", args=[interval_task.pk])
+        ).content.decode()
+        summary = html.split('class="task-summary', 1)[1].split("</section>", 1)[0]
+        self.assertEqual(summary.count('class="summary-stat"'), 4)
+        for label in ("Last done", "Rhythm", "Target", "Next"):
+            self.assertIn(f'<dt class="stat-label">{label}</dt>', summary)
+        self.assertIn("3 days ago", summary)
+        self.assertIn("Not enough history", summary)
+        self.assertIn("1 recorded completion (needs 3)", summary)
+        self.assertIn("Every 7 days", summary)
+        self.assertIn("Suggested next date", summary)
+        self.assertIn("class=\"tag tag-suggested\"", summary)
+        self.assertEqual(summary.count('class="summary-footnote"'), 1)
+        self.assertIn("summary-footnote", summary)
+
+        no_target_task = self._task(name="No target care")
+        Completion.objects.create(task=no_target_task, completed_on=self.today)
+        no_target_html = self.client.get(
+            reverse("task_detail", args=[no_target_task.pk])
+        ).content.decode()
+        no_target_summary = no_target_html.split(
+            'class="task-summary', 1
+        )[1].split("</section>", 1)[0]
+        self.assertIn("No target set", no_target_summary)
+        self.assertIn("No next date set", no_target_summary)
+        self.assertNotIn("summary-footnote", no_target_summary)
+
+        scheduled = self._task(
+            name="Scheduled care",
+            scheduling_mode=Task.SchedulingMode.NEXT_DATE,
+        )
+        next_date = self.today + timedelta(days=5)
+        completion = Completion.objects.create(
+            task=scheduled,
+            completed_on=self.today,
+            next_date=next_date,
+        )
+        scheduled_html = self.client.get(
+            reverse("task_detail", args=[scheduled.pk]),
+            {"next": "/calendar/"},
+        ).content.decode()
+        scheduled_summary = scheduled_html.split(
+            'class="task-summary', 1
+        )[1].split("</section>", 1)[0]
+        self.assertIn('<dt class="stat-label">Schedule</dt>', scheduled_summary)
+        self.assertIn("Next date set after each completion", scheduled_summary)
+        self.assertIn('<span class="visually-hidden">Next date: </span>', scheduled_summary)
+        self.assertIn(f'<time datetime="{next_date.isoformat()}">', scheduled_summary)
+        self.assertIn("tag-scheduled", scheduled_summary)
+        self.assertIn("Scheduled", scheduled_summary)
+        self.assertIn("Update next date", scheduled_summary)
+        self.assertIn(
+            f'{reverse("completion_edit", args=[scheduled.pk, completion.pk])}?next=/calendar/',
+            scheduled_summary,
+        )
+        self.assertNotIn("summary-footnote", scheduled_summary)
+        self.assertNotIn("Suggested next date", scheduled_summary)
+
+        blank_scheduled = self._task(
+            name="Blank scheduled",
+            scheduling_mode=Task.SchedulingMode.NEXT_DATE,
+        )
+        blank_html = self.client.get(
+            reverse("task_detail", args=[blank_scheduled.pk])
+        ).content.decode()
+        blank_summary = blank_html.split('class="task-summary', 1)[1].split("</section>", 1)[0]
+        self.assertIn("No next date set", blank_summary)
+        self.assertIn("Set after logging a completion", blank_summary)
+        self.assertNotIn("Set next date", blank_summary)
+        self.assertNotIn("Update next date", blank_summary)
+
+        blank_with_completion = self._task(
+            name="Blank scheduled with completion",
+            scheduling_mode=Task.SchedulingMode.NEXT_DATE,
+        )
+        blank_completion = Completion.objects.create(
+            task=blank_with_completion, completed_on=self.today
+        )
+        with_completion_html = self.client.get(
+            reverse("task_detail", args=[blank_with_completion.pk])
+        ).content.decode()
+        self.assertIn("No next date set", with_completion_html)
+        self.assertIn("Set next date", with_completion_html)
+        self.assertNotIn("Set after logging a completion", with_completion_html)
+        self.assertIn(
+            reverse(
+                "completion_edit",
+                args=[blank_with_completion.pk, blank_completion.pk],
+            ),
+            with_completion_html,
+        )
+
+        interval_task.archived_at = timezone.now()
+        interval_task.save(update_fields=("archived_at",))
+        archived_html = self.client.get(
+            reverse("task_detail", args=[interval_task.pk])
+        ).content.decode()
+        archived_summary = archived_html.split(
+            'class="task-summary', 1
+        )[1].split("</section>", 1)[0]
+        self.assertEqual(archived_summary.count('class="summary-stat"'), 4)
+        self.assertIn('<dt class="stat-label">Status</dt>', archived_summary)
+        self.assertIn("Archived", archived_summary)
+        self.assertIn("No upcoming dates", archived_summary)
+        self.assertNotIn("Suggested next date", archived_summary)
+        self.assertNotIn("task-suggestion", archived_summary)
+        self.assertNotIn("task-next-date-action", archived_summary)
+        self.assertNotIn("summary-footnote", archived_summary)
+        self.assertNotIn('<dt class="stat-label">Next</dt>', archived_summary)
+
+        scheduled.archived_at = timezone.now()
+        scheduled.save(update_fields=("archived_at",))
+        archived_scheduled_html = self.client.get(
+            reverse("task_detail", args=[scheduled.pk])
+        ).content.decode()
+        self.assertNotIn("Next date:", archived_scheduled_html)
+        self.assertNotIn("Update next date", archived_scheduled_html)
+        self.assertNotIn("Set next date", archived_scheduled_html)
+        self.assertNotIn("Suggested next date", archived_scheduled_html)
+
+    def test_rhythm_strip_threshold_cap_modes_and_accessibility(self):
+        sparse = self._task(name="Sparse care", target_interval_days=7)
+        for index, offset in enumerate((0, 5)):
+            if index == 0:
+                Completion.objects.create(task=sparse, completed_on=self.today)
+            else:
+                Completion.objects.create(
+                    task=sparse, completed_on=self.today - timedelta(days=offset)
+                )
+            response = self.client.get(reverse("task_detail", args=[sparse.pk]))
+            self.assertIsNone(response.context["rhythm_strip"])
+            self.assertNotIn("rhythm-section", response.content.decode())
+        sparse2 = self._task(name="Sparse threshold care", target_interval_days=7)
+        for offset in (20, 14, 9):
+            Completion.objects.create(
+                task=sparse2,
+                completed_on=self.today - timedelta(days=offset),
+            )
+        threshold = self.client.get(reverse("task_detail", args=[sparse2.pk]))
+        strip = threshold.context["rhythm_strip"]
+        self.assertIsNotNone(strip)
+        self.assertEqual(strip["total_count"], 3)
+        self.assertEqual(strip["window_count"], 3)
+        self.assertFalse(strip["is_capped"])
+        self.assertTrue(strip["has_target"])
+        self.assertEqual(strip["target_interval_days"], 7)
+        self.assertEqual(strip["median_display"], "5.5 days")
+        self.assertEqual(
+            [node["kind"] for node in strip["nodes"]],
+            ["recorded", "recorded", "recorded", "suggested"],
+        )
+        self.assertEqual(strip["nodes"][0]["gap_text"], "First recorded")
+        self.assertIsNone(strip["nodes"][0]["gap_days"])
+        self.assertEqual(strip["nodes"][1]["gap_text"], "6 days")
+        self.assertEqual(strip["nodes"][1]["gap_short"], "6d")
+        self.assertEqual(strip["nodes"][1]["target_comparison"], "1 day shorter than target")
+        self.assertEqual(strip["nodes"][2]["gap_text"], "5 days")
+        self.assertEqual(strip["nodes"][2]["target_comparison"], "2 days shorter than target")
+        suggested_node = strip["nodes"][3]
+        self.assertEqual(suggested_node["kind"], "suggested")
+        self.assertEqual(suggested_node["gap_days"], 7)
+        self.assertEqual(suggested_node["gap_short"], "7d")
+        self.assertEqual(suggested_node["target_comparison"], "Matches target")
+        self.assertEqual(suggested_node["sub_label"], "Suggested")
+        self.assertTrue(strip["has_suggested_node"])
+        self.assertFalse(strip["has_scheduled_node"])
+        self.assertIn("3 recorded completions from", strip["accessible_summary"])
+        self.assertIn(
+            "Gaps between completions: 6 and 5 days (median 5.5 days; target every 7 days).",
+            strip["accessible_summary"],
+        )
+        self.assertIn("Suggested next date:", strip["accessible_summary"])
+        html = threshold.content.decode()
+        self.assertIn('class="rhythm-section"', html)
+        self.assertIn("Completion rhythm", html)
+        self.assertIn('id="rhythm-summary"', html)
+        self.assertIn("6d", html)
+        self.assertIn("7d target", html)
+        self.assertIn("Recorded", html)
+        self.assertIn("Suggested (estimate)", html)
+        self.assertIn("View cadence table", html)
+        self.assertIn("Compared to target", html)
+        self.assertIn("1 day shorter than target", html)
+        self.assertIn("Matches target", html)
+        self.assertEqual(html.count('class="rhythm-item'), 4)
+        self.assertNotIn("style=", html)
+
+        capped = self._task(name="Capped care")
+        for offset in range(1, 11):
+            Completion.objects.create(
+                task=capped,
+                completed_on=self.today - timedelta(days=offset * 3),
+            )
+        capped_response = self.client.get(reverse("task_detail", args=[capped.pk]))
+        capped_strip = capped_response.context["rhythm_strip"]
+        self.assertTrue(capped_strip["is_capped"])
+        self.assertEqual(capped_strip["total_count"], 10)
+        self.assertEqual(capped_strip["window_count"], 8)
+        self.assertEqual(len(capped_strip["nodes"]), 8)
+        self.assertEqual(capped_strip["nodes"][0]["gap_text"], "First in window")
+        self.assertIn(
+            "Showing the 8 most recent of 10 recorded completions",
+            capped_strip["accessible_summary"],
+        )
+        self.assertIn("Recent gaps:", capped_strip["accessible_summary"])
+        capped_html = capped_response.content.decode()
+        self.assertEqual(capped_html.count('class="rhythm-item'), 8)
+        self.assertEqual(capped_html.count('class="history-card"'), 10)
+        self.assertIn("First in window", capped_html)
+
+        scheduled = self._task(
+            name="Scheduled rhythm",
+            scheduling_mode=Task.SchedulingMode.NEXT_DATE,
+        )
+        for offset in (10, 5, 0):
+            completion = Completion.objects.create(
+                task=scheduled,
+                completed_on=self.today - timedelta(days=offset),
+                next_date=None if offset else self.today,
+            )
+        scheduled_response = self.client.get(
+            reverse("task_detail", args=[scheduled.pk])
+        )
+        scheduled_strip = scheduled_response.context["rhythm_strip"]
+        self.assertTrue(scheduled_strip["has_scheduled_node"])
+        self.assertFalse(scheduled_strip["has_suggested_node"])
+        scheduled_node = scheduled_strip["nodes"][-1]
+        self.assertEqual(scheduled_node["kind"], "scheduled")
+        self.assertEqual(scheduled_node["gap_days"], 0)
+        self.assertEqual(scheduled_node["gap_short"], "0d")
+        self.assertEqual(scheduled_node["gap_text"], "Same day")
+        self.assertEqual(scheduled_node["status_label"], "Scheduled next date")
+        self.assertEqual(scheduled_node["sub_label"], "Next date")
+        self.assertIn("Scheduled next date:", scheduled_strip["accessible_summary"])
+        scheduled_html = scheduled_response.content.decode()
+        self.assertIn("Next date (scheduled)", scheduled_html)
+        self.assertIn("is-scheduled", scheduled_html)
+        self.assertIn("0d", scheduled_html)
+        self.assertNotIn("Compared to target", scheduled_html)
+        self.assertNotIn("summary-footnote", scheduled_html)
+
+        max_task = self._task(
+            name="Max date rhythm",
+            scheduling_mode=Task.SchedulingMode.NEXT_DATE,
+        )
+        Completion.objects.create(
+            task=max_task,
+            completed_on=self.today - timedelta(days=10),
+        )
+        Completion.objects.create(
+            task=max_task,
+            completed_on=self.today - timedelta(days=5),
+        )
+        Completion.objects.create(
+            task=max_task,
+            completed_on=self.today,
+            next_date=date.max,
+        )
+        max_response = self.client.get(reverse("task_detail", args=[max_task.pk]))
+        self.assertEqual(max_response.status_code, 200)
+        max_strip = max_response.context["rhythm_strip"]
+        max_node = max_strip["nodes"][-1]
+        self.assertEqual(max_node["kind"], "scheduled")
+        self.assertEqual(max_node["date"], date.max)
+        self.assertEqual(max_node["gap_days"], (date.max - self.today).days)
+        self.assertIn('datetime="9999-12-31"', max_response.content.decode())
+
+        cross_year_task = self._task(name="Cross year care")
+        for completed in (
+            date(2025, 12, 30),
+            date(2026, 1, 1),
+            date(2026, 1, 3),
+        ):
+            Completion.objects.create(task=cross_year_task, completed_on=completed)
+        cross_year_response = self.client.get(
+            reverse("task_detail", args=[cross_year_task.pk])
+        )
+        cross_nodes = cross_year_response.context["rhythm_strip"]["nodes"]
+        self.assertEqual(cross_nodes[0]["date_short"], "Dec 30, 2025")
+        self.assertEqual(cross_nodes[1]["date_short"], "Jan 1, 2026")
+        self.assertEqual(cross_nodes[2]["date_short"], "Jan 3")
+        cross_html = cross_year_response.content.decode()
+        self.assertIn('<span class="rhythm-date-short">Dec 30, 2025</span>', cross_html)
+        self.assertIn('<span class="rhythm-date-short">Jan 1, 2026</span>', cross_html)
+
+        archived_task = self._task(name="Archived rhythm", target_interval_days=6)
+        for offset in (30, 24, 18, 12):
+            Completion.objects.create(
+                task=archived_task,
+                completed_on=self.today - timedelta(days=offset),
+                attributed_to=self.user,
+            )
+        archived_task.archived_at = timezone.now()
+        archived_task.save(update_fields=("archived_at",))
+        archived_response = self.client.get(
+            reverse("task_detail", args=[archived_task.pk])
+        )
+        archived_strip = archived_response.context["rhythm_strip"]
+        self.assertIsNotNone(archived_strip)
+        self.assertEqual(len(archived_strip["nodes"]), 4)
+        self.assertTrue(all(node["kind"] == "recorded" for node in archived_strip["nodes"]))
+        self.assertFalse(archived_strip["has_suggested_node"])
+        self.assertFalse(archived_strip["has_scheduled_node"])
+        self.assertNotIn("Suggested next date", archived_strip["accessible_summary"])
+        self.assertNotIn("Scheduled next date", archived_strip["accessible_summary"])
+        archived_html = archived_response.content.decode()
+        self.assertIn('class="rhythm-section"', archived_html)
+        self.assertEqual(archived_html.count('class="rhythm-item'), 4)
+        self.assertNotIn("Suggested (estimate)", archived_html)
+
+    def test_history_rows_relative_gaps_attribution_and_unique_action_labels(self):
+        task = self._task(name="History care", target_interval_days=4)
+        oldest_date = self.today - timedelta(days=5)
+        middle_date = self.today - timedelta(days=1)
+        newest = Completion.objects.create(
+            task=task,
+            completed_on=self.today,
+            attributed_to=self.user,
+            note="Initial short note",
+        )
+        Completion.objects.create(
+            task=task,
+            completed_on=middle_date,
+            attributed_to=None,
+        )
+        Completion.objects.create(
+            task=task,
+            completed_on=oldest_date,
+            attributed_to=self.user,
+            next_date=self.today - timedelta(days=4),
+        )
+        edit_response = self.client.post(
+            reverse("completion_edit", args=[task.pk, newest.pk]),
+            {
+                "completed_on": self.today.isoformat(),
+                "attributed_to": str(self.user.pk),
+                "note": "Updated <script>window.__history_xss = true</script> note",
+            },
+        )
+        self.assertEqual(edit_response.status_code, 302)
+        detail = self.client.get(reverse("task_detail", args=[task.pk]))
+        html = detail.content.decode()
+        self.assertNotIn("Completion <time", html)
+        self.assertGreaterEqual(html.count('class="history-row-title"'), 3)
+        self.assertIn('<span class="history-relative">Today</span>', html)
+        self.assertIn('<span class="history-relative">1 day ago</span>', html)
+        self.assertIn('<span class="history-relative">5 days ago</span>', html)
+        self.assertIn('<span class="history-gap">1 day after previous</span>', html)
+        self.assertIn('<span class="history-gap">4 days after previous</span>', html)
+        self.assertIn('<span class="history-gap">First recorded</span>', html)
+        self.assertIn("Recorded by overhaul-member", html)
+        self.assertIn("No member attributed", html)
+        self.assertIn(
+            f'Recorded next date: <time datetime="{(self.today - timedelta(days=4)).isoformat()}">',
+            html,
+        )
+        self.assertIn("Edited", html)
+        self.assertIn("Correction history (1)", html)
+        self.assertIn(
+            "Updated &lt;script&gt;window.__history_xss = true&lt;/script&gt; note",
+            html,
+        )
+        self.assertNotIn("<script>window.__history_xss", html)
+        self.assertIn(
+            f'aria-label="Correct completion on {self.today.strftime("%b %-d, %Y")}"',
+            html,
+        )
+        self.assertIn(
+            f'aria-label="Correct completion on {middle_date.strftime("%b %-d, %Y")}"',
+            html,
+        )
+        self.assertIn(
+            f'aria-label="Correct completion on {oldest_date.strftime("%b %-d, %Y")}"',
+            html,
+        )
+        self.assertEqual(html.count('aria-label="Correct completion on '), 3)
+        self.assertIn(
+            f'aria-label="Undo correction on {self.today.strftime("%b %-d, %Y")}"',
+            html,
+        )
+        self.assertEqual(html.count('aria-label="Undo correction on '), 1)
+        self.assertIn('class="history-row-actions"', html)
+
+        form_html = self.client.get(
+            reverse("completion_create", args=[task.pk])
+        ).content.decode()
+        self.assertIn('<label for="id_attributed_to">Recorded by</label>', form_html)
+        self.assertIn("No member attributed", form_html)
+
+        calendar = self.client.get(
+            reverse("calendar"),
+            {"month": self.today.strftime("%Y-%m")},
+        )
+        entries = [
+            entry
+            for day in calendar.context["days"]
+            for entry in day["entries"]
+            if entry["kind"] == "completed"
+        ]
+        metas = [entry["meta"] for entry in entries]
+        self.assertIn("Recorded by overhaul-member", metas)
+        self.assertNotIn("Completed by overhaul-member", metas)
+
+        single = self._task(name="Single history care")
+        Completion.objects.create(
+            task=single,
+            completed_on=self.today,
+            attributed_to=None,
+        )
+        single_html = self.client.get(
+            reverse("task_detail", args=[single.pk])
+        ).content.decode()
+        self.assertNotIn("history-gap", single_html)
+        self.assertNotIn("First recorded", single_html)
+        self.assertIn("No member attributed", single_html)
+
+    def test_overhaul_csp_css_and_js_guardrails(self):
+        templates_dir = self._templates()
+        for name in (
+            "task_detail.html",
+            "schedule.html",
+            "archived_tasks.html",
+            "invitation_unavailable.html",
+            "_icon.html",
+            "_nav_links.html",
+        ):
+            markup = (templates_dir / name).read_text(encoding="utf-8")
+            with self.subTest(template=name):
+                self.assertNotIn("style=", markup)
+                self.assertNotIn("<script", markup)
+                self.assertIsNone(re.search(r"\son[a-z]+\s*=", markup), name)
+        task_detail = (templates_dir / "task_detail.html").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("{{ completion.note }}", task_detail)
+        self.assertNotIn("{{ completion.note|", task_detail)
+        self.assertNotIn("{{ revision.previous_note|safe", task_detail)
+        self.assertNotIn("{{ revision.new_note|safe", task_detail)
+        self.assertNotIn("data-confirm", task_detail)
+        self.assertIn("data-close-details", task_detail)
+
+        css = self._css()
+        self.assertIn("--prose-measure: 65ch;", css)
+        note_rule = re.search(r"\.history-note\s*\{([^}]*)\}", css, re.S)
+        self.assertIsNotNone(note_rule)
+        self.assertIn("max-width: var(--prose-measure);", note_rule.group(1))
+        self.assertIn("background: var(--canvas);", note_rule.group(1))
+        empty_rule = re.search(r"\.history-empty\s*\{([^}]*)\}", css, re.S)
+        self.assertIsNotNone(empty_rule)
+        self.assertIn("margin: 0.5rem auto 0;", empty_rule.group(1))
+        self.assertIn("@container (max-width: 48rem)", css)
+        vertical_block = css.split("@container (max-width: 48rem)", 1)[1].split(
+            "@container (max-width: 42.5rem)", 1
+        )[0]
+        self.assertIn(".rhythm-strip { display: grid;", vertical_block)
+        self.assertIn(".rhythm-connector { display: none; }", vertical_block)
+        self.assertIn(".rhythm-date-full { display: inline; }", vertical_block)
+        self.assertIn(".rhythm-item.is-outgoing-suggested::before", vertical_block)
+        self.assertIn("@container (max-width: 52rem)", css)
+        two_col = css.split("@container (max-width: 52rem)", 1)[1].split(
+            "@container (max-width: 48rem)", 1
+        )[0]
+        self.assertIn(
+            ".summary-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }",
+            two_col,
+        )
+        self.assertIn("@container (max-width: 30rem)", css)
+        one_col = css.split("@container (max-width: 30rem)", 1)[1].split(
+            "@container (max-width: 26.25rem)", 1
+        )[0]
+        self.assertIn(
+            ".summary-stats { grid-template-columns: minmax(0, 1fr);",
+            one_col,
+        )
+        for snippet in (
+            ".rhythm-connector.is-suggested .rhythm-connector-line { border-top: 2px dashed var(--green); }",
+            ".rhythm-connector.is-scheduled .rhythm-connector-line { border-top: 2px solid var(--scheduled-border); }",
+            ".rhythm-dot.is-recorded { background: var(--green); }",
+            ".rhythm-dot.is-suggested { width: 14px; height: 14px; border: 2px dashed var(--green); background: var(--paper); }",
+            ".rhythm-dot.is-scheduled { width: 14px; height: 14px; border: 2px solid var(--scheduled-border); background: var(--scheduled-wash);",
+            ".rhythm-gap-pill {",
+            ".stat-label { color: var(--ink-muted); font-size: 0.8rem; font-weight: 650; }",
+            ".archive-confirm-panel {",
+            "border-left: 4px solid var(--danger);",
+            "background: var(--danger-wash);",
+            ".row-action {",
+            "min-height: 36px;",
+        ):
+            with self.subTest(snippet=snippet):
+                self.assertIn(snippet, css)
+        stat_label_rule = re.search(r"\.stat-label\s*\{([^}]*)\}", css, re.S)
+        self.assertIsNotNone(stat_label_rule)
+        self.assertNotIn("text-transform: uppercase", stat_label_rule.group(1))
+        stat_value_rule = re.search(r"\.stat-value\s*\{([^}]*)\}", css, re.S)
+        self.assertIsNotNone(stat_value_rule)
+        self.assertIn("font-variant-numeric: tabular-nums;", stat_value_rule.group(1))
+        coarse = css.split("@media (any-pointer: coarse)", 1)[1].split(
+            "@media (max-width: 60em)", 1
+        )[0]
+        normalized_coarse = re.sub(r"\s+", " ", coarse)
+        self.assertIn(".back-link, .row-action { min-height: 44px; min-width: 44px; }", normalized_coarse)
+        self.assertIn(".archive-confirm > summary, .rhythm-table-disclosure > summary { min-height: 44px; }", normalized_coarse)
+        self.assertIn(".revision-note-full > summary { min-height: 44px; }", normalized_coarse)
+        self.assertIn(".history-row-actions {", css)
+
+        app_js = (
+            Path(__file__).resolve().parents[2]
+            / "static"
+            / "households"
+            / "app.js"
+        ).read_text(encoding="utf-8")
+        for hook in (
+            'form[data-confirm]',
+            "[data-close-details]",
+            'event.key !== "Escape"',
+            'details.archive-confirm[open]',
+            "details.open = false",
+            "summary.focus()",
+        ):
+            with self.subTest(hook=hook):
+                self.assertIn(hook, app_js)
+
+        tokens = {
+            name: re.search(
+                rf"{re.escape(name)}:\s*(#[0-9a-fA-F]{{6}});", css
+            ).group(1)
+            for name in (
+                "--color-paper",
+                "--color-canvas",
+                "--color-green-700",
+                "--color-green-800",
+                "--color-ink-900",
+                "--color-ink-600",
+                "--color-line-strong",
+                "--color-amber-800",
+                "--color-amber-700",
+            )
+        }
+        self.assertGreaterEqual(
+            _contrast_ratio(tokens["--color-ink-600"], tokens["--color-paper"]),
+            4.5,
+        )
+        self.assertGreaterEqual(
+            _contrast_ratio(tokens["--color-ink-900"], tokens["--color-canvas"]),
+            4.5,
+        )
+        self.assertGreaterEqual(
+            _contrast_ratio(tokens["--color-green-700"], tokens["--color-paper"]),
+            3.0,
+        )
+        self.assertGreaterEqual(
+            _contrast_ratio(tokens["--color-line-strong"], tokens["--color-paper"]),
+            3.0,
+        )
+        self.assertGreaterEqual(
+            _contrast_ratio(tokens["--color-amber-800"], tokens["--color-paper"]),
+            4.5,
+        )
+        self.assertGreaterEqual(
+            _contrast_ratio(tokens["--color-amber-700"], tokens["--color-paper"]),
+            4.5,
+        )

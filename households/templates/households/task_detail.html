@@ -1,73 +1,208 @@
 {% extends "households/base.html" %}
 {% block title %}{{ task.name }} · HomeCycle{% endblock %}
 {% block content %}
-<section class="page-heading" aria-labelledby="task-title">
+<nav class="detail-back-nav" aria-label="Back navigation">
+    <a class="back-link" href="{{ back_url }}">
+        {% include "households/_icon.html" with icon="arrow-left" %}
+        <span>{{ back_label }}</span>
+    </a>
+</nav>
+
+<section class="page-heading task-detail-heading" aria-labelledby="task-title">
     <div class="page-heading-copy">
-        <p class="eyebrow">{% if task.archived_at %}Archived task{% else %}Shared care task{% endif %}</p>
+        {% if task.archived_at or task.category %}
+            <p class="detail-meta-row">
+                {% if task.archived_at %}
+                    <span class="tag tag-archived">{% include "households/_icon.html" with icon="archive" %}<span>Archived task</span></span>
+                {% endif %}
+                {% if task.category %}
+                    <span class="detail-category">{% if task.category.parent %}{{ task.category.parent.label }} <span class="detail-category-sep" aria-hidden="true">/</span> {{ task.category.label }}{% else %}{{ task.category.label }}{% endif %}</span>
+                {% endif %}
+            </p>
+        {% endif %}
         <h1 id="task-title">{{ task.name }}</h1>
     </div>
     <div class="task-actions">
-        {% if not task.archived_at %}<a class="button button-primary" href="{% url 'completion_create' task.pk %}{% if next %}?next={{ next|urlencode }}{% endif %}">Log completion</a>{% endif %}
-        {% if not task.archived_at %}<a class="button button-quiet" href="{% url 'task_edit' task.pk %}{% if next %}?next={{ next|urlencode }}{% endif %}">Edit task</a>{% endif %}
         {% if not task.archived_at %}
-            <form method="post" action="{% url 'task_archive' task.pk %}" data-confirm="Archive {{ task.name }}? You can restore it later.">
-                {% csrf_token %}
-                <button class="button button-quiet button-danger" type="submit">Archive task</button>
-            </form>
-        {% endif %}
-        {% if task.archived_at %}
+            <a class="button button-primary" href="{% url 'completion_create' task.pk %}{% if next %}?next={{ next|urlencode }}{% endif %}">Log completion</a>
+            <a class="button button-quiet" href="{% url 'task_edit' task.pk %}{% if next %}?next={{ next|urlencode }}{% endif %}">Edit task</a>
+        {% else %}
             <form method="post" action="{% url 'task_restore' task.pk %}">
                 {% csrf_token %}
                 <button class="button button-primary" type="submit">Restore task</button>
             </form>
         {% endif %}
-        <a class="button button-quiet" href="{{ back_url }}">{{ back_label }}</a>
     </div>
 </section>
 
 <section class="task-summary{% if task.archived_at %} is-archived{% endif %}" aria-label="Task summary">
-    {% if task.category or task.archived_at %}<p class="task-kind">{% if task.category %}{{ task.category.display_label }}{% endif %}{% if task.category and task.archived_at %} · {% endif %}{% if task.archived_at %}<span class="tag tag-archived">Archived</span>{% endif %}</p>{% endif %}
-    {% if task.last_completed_on %}
-        <p class="task-status">
-            {% if task.days_since_last_completed == 0 %}Done today
-            {% elif task.days_since_last_completed == 1 %}Done 1 day ago
-            {% else %}Done {{ task.days_since_last_completed }} days ago
-            {% endif %}
-        </p>
-        <p class="task-date">Last done <time datetime="{{ task.last_completed_on|date:'Y-m-d' }}">{{ task.last_completed_on|date:"M j, Y" }}</time></p>
-    {% else %}
-        <p class="task-status">Not logged yet</p>
-    {% endif %}
-    {% if task.uses_next_date_scheduling %}
-        <p class="task-interval">Next date set after each completion</p>
-    {% elif task.target_interval_days %}
-        <p class="task-interval">Target: every {{ task.target_interval_days }} day{{ task.target_interval_days|pluralize }}</p>
-    {% else %}
-        <p class="task-interval">No target interval</p>
-    {% endif %}
-    {% if task.observed_median_days != None %}
-        <p class="task-cadence">Usually done every {{ task.observed_median_days|floatformat:"-1" }} days</p>
-        <p class="task-cadence-note">Based on {{ task.completion_date_count }} recorded completions</p>
-    {% elif task.completion_date_count %}
-        <p class="task-cadence">Not enough history ({{ task.completion_date_count }} date{{ task.completion_date_count|pluralize }})</p>
-    {% else %}
-        <p class="task-cadence">Not enough history</p>
-    {% endif %}
-    {% if not task.archived_at %}
-        {% if task.uses_next_date_scheduling %}
-            {% if task.scheduled_next_date %}
-                <p class="task-next-date">Next date: <time datetime="{{ task.scheduled_next_date|date:'Y-m-d' }}">{{ task.scheduled_next_date|date:"M j, Y" }}</time></p>
+    <dl class="summary-stats">
+        <div class="summary-stat">
+            <dt class="stat-label">Last done</dt>
+            <dd class="stat-body">
+                {% if task.last_completed_on %}
+                    <p class="stat-value task-status">
+                        {% if task.days_since_last_completed == 0 %}Today
+                        {% elif task.days_since_last_completed == 1 %}1 day ago
+                        {% else %}{{ task.days_since_last_completed }} days ago
+                        {% endif %}
+                    </p>
+                    <p class="stat-meta task-date"><time datetime="{{ task.last_completed_on|date:'Y-m-d' }}">{{ task.last_completed_on|date:"M j, Y" }}</time></p>
+                {% else %}
+                    <p class="stat-value task-status">Not logged yet</p>
+                {% endif %}
+            </dd>
+        </div>
+
+        <div class="summary-stat">
+            <dt class="stat-label">Rhythm</dt>
+            <dd class="stat-body">
+                {% if task.observed_median_days != None %}
+                    <p class="stat-value task-cadence">Every {{ task.observed_median_days|floatformat:"-1" }} day{% if task.observed_median_days != 1 %}s{% endif %}</p>
+                    <p class="stat-meta task-cadence-note">Based on {{ task.completion_date_count }} recorded completions</p>
+                {% elif task.completion_date_count %}
+                    <p class="stat-value task-cadence is-unset">Not enough history</p>
+                    <p class="stat-meta task-cadence-note">{{ task.completion_date_count }} recorded completion{{ task.completion_date_count|pluralize }} (needs 3)</p>
+                {% else %}
+                    <p class="stat-value task-cadence is-unset">Not enough history</p>
+                    <p class="stat-meta task-cadence-note">Needs 3 recorded completions</p>
+                {% endif %}
+            </dd>
+        </div>
+
+        <div class="summary-stat">
+            <dt class="stat-label">{% if task.uses_next_date_scheduling %}Schedule{% else %}Target{% endif %}</dt>
+            <dd class="stat-body">
+                {% if task.uses_next_date_scheduling %}
+                    <p class="stat-value task-interval is-mode">Next date set after each completion</p>
+                {% elif task.target_interval_days %}
+                    <p class="stat-value task-interval">Every {{ task.target_interval_days }} day{{ task.target_interval_days|pluralize }}</p>
+                {% else %}
+                    <p class="stat-value task-interval is-unset">No target set</p>
+                {% endif %}
+            </dd>
+        </div>
+
+        <div class="summary-stat">
+            {% if task.archived_at %}
+                <dt class="stat-label">Status</dt>
+                <dd class="stat-body">
+                    <p class="stat-value is-unset">Archived</p>
+                    <p class="stat-meta">No upcoming dates</p>
+                </dd>
             {% else %}
-                <p class="task-next-date is-unset">No next date set</p>
+                <dt class="stat-label">Next</dt>
+                <dd class="stat-body">
+                    {% if task.uses_next_date_scheduling %}
+                        {% if task.scheduled_next_date %}
+                            <p class="stat-value task-next-date"><span class="visually-hidden">Next date: </span><time datetime="{{ task.scheduled_next_date|date:'Y-m-d' }}">{{ task.scheduled_next_date|date:"M j, Y" }}</time></p>
+                            <p class="stat-meta"><span class="tag tag-scheduled">{% include "households/_icon.html" with icon="calendar" %}<span>Scheduled</span></span></p>
+                        {% else %}
+                            <p class="stat-value task-next-date is-unset">No next date set</p>
+                            {% if not task.latest_completion %}<p class="stat-meta">Set after logging a completion</p>{% endif %}
+                        {% endif %}
+                        {% if task.latest_completion %}
+                            <p class="stat-action task-next-date-action"><a href="{% url 'completion_edit' task.pk task.latest_completion.pk %}{% if next %}?next={{ next|urlencode }}{% endif %}">{% if task.scheduled_next_date %}Update next date{% else %}Set next date{% endif %}</a></p>
+                        {% endif %}
+                    {% elif task.suggested_date %}
+                        <p class="stat-value task-suggestion"><span class="visually-hidden">Suggested next date: </span><time datetime="{{ task.suggested_date|date:'Y-m-d' }}">{{ task.suggested_date|date:"M j, Y" }}</time></p>
+                        <p class="stat-meta"><span class="tag tag-suggested">{% include "households/_icon.html" with icon="clock" %}<span>Suggested next date</span></span></p>
+                    {% else %}
+                        <p class="stat-value is-unset">No next date set</p>
+                        {% if task.target_interval_days and not task.last_completed_on %}<p class="stat-meta">Appears after first completion</p>{% endif %}
+                    {% endif %}
+                </dd>
             {% endif %}
-            {% if task.latest_completion %}
-                <p class="task-next-date-action"><a href="{% url 'completion_edit' task.pk task.latest_completion.pk %}{% if next %}?next={{ next|urlencode }}{% endif %}">{% if task.scheduled_next_date %}Update next date{% else %}Set next date{% endif %}</a></p>
-            {% endif %}
-        {% elif task.suggested_date %}
-            <p class="task-suggestion">Suggested next date: <time datetime="{{ task.suggested_date|date:'Y-m-d' }}">{{ task.suggested_date|date:"M j, Y" }}</time> (estimate, not a deadline)</p>
-        {% endif %}
+        </div>
+    </dl>
+    {% if not task.archived_at and not task.uses_next_date_scheduling and task.suggested_date %}
+        <p class="summary-footnote">Suggested dates are estimates based on your last completion and target interval, not deadlines.</p>
     {% endif %}
 </section>
+
+{% if rhythm_strip %}
+<section class="rhythm-section" aria-labelledby="rhythm-title">
+    <div class="rhythm-header">
+        <h2 id="rhythm-title">Completion rhythm</h2>
+        <p class="rhythm-header-meta">
+            <span>Median: {{ rhythm_strip.median_display }}</span>
+            {% if rhythm_strip.has_target %}
+                <span aria-hidden="true">·</span>
+                <span>Target: every {{ rhythm_strip.target_interval_days }} day{{ rhythm_strip.target_interval_days|pluralize }}</span>
+            {% endif %}
+        </p>
+    </div>
+    <p id="rhythm-summary" class="rhythm-summary-text">{{ rhythm_strip.accessible_summary }}</p>
+    <ol class="rhythm-strip" aria-describedby="rhythm-summary">
+        {% for node in rhythm_strip.nodes %}
+            <li class="rhythm-item is-{{ node.kind }}{% if forloop.first %} is-first{% endif %}{% if node.outgoing_connector_kind %} is-outgoing-{{ node.outgoing_connector_kind }}{% endif %}">
+                {% if not forloop.first %}
+                    <div class="rhythm-connector is-{{ node.connector_kind }}" aria-hidden="true">
+                        <span class="rhythm-connector-line"></span>
+                        <span class="rhythm-gap-pill">{{ node.gap_short }}{% if node.kind == "suggested" %} target{% endif %}</span>
+                        <span class="rhythm-connector-line"></span>
+                    </div>
+                {% endif %}
+                <div class="rhythm-node-wrap">
+                    <span class="rhythm-dot is-{{ node.kind }}" aria-hidden="true"></span>
+                    <div class="rhythm-node-labels">
+                        <span class="rhythm-date">
+                            <span class="visually-hidden">{{ node.sr_prefix }}</span>
+                            <time datetime="{{ node.iso_date }}">
+                                <span class="rhythm-date-short">{{ node.date_short }}</span>
+                                <span class="rhythm-date-full">{{ node.date_full }}</span>
+                            </time>
+                        </span>
+                        {% if not forloop.first %}
+                            <span class="rhythm-mobile-gap">{{ node.gap_text }}{% if node.kind == "recorded" %} after previous{% elif node.kind == "suggested" %} (target){% endif %}</span>
+                        {% endif %}
+                        {% if node.sub_label %}
+                            <span class="rhythm-sub-label is-{{ node.kind }}">{{ node.sub_label }}</span>
+                        {% endif %}
+                    </div>
+                </div>
+            </li>
+        {% endfor %}
+    </ol>
+    <div class="rhythm-footer">
+        <ul class="rhythm-legend" aria-label="Completion rhythm key">
+            <li class="rhythm-legend-item"><span class="rhythm-dot is-recorded" aria-hidden="true"></span><span>Recorded</span></li>
+            {% if rhythm_strip.has_scheduled_node %}
+                <li class="rhythm-legend-item"><span class="rhythm-dot is-scheduled" aria-hidden="true"></span><span>Next date (scheduled)</span></li>
+            {% endif %}
+            {% if rhythm_strip.has_suggested_node %}
+                <li class="rhythm-legend-item"><span class="rhythm-dot is-suggested" aria-hidden="true"></span><span>Suggested (estimate)</span></li>
+            {% endif %}
+        </ul>
+        <details class="rhythm-table-disclosure">
+            <summary><span>View cadence table</span>{% include "households/_icon.html" with icon="chevron-down" %}</summary>
+            <div class="rhythm-table-wrap">
+                <table class="rhythm-table">
+                    <caption class="visually-hidden">Completion dates and gaps between recorded completions</caption>
+                    <thead>
+                        <tr>
+                            <th scope="col">Date</th>
+                            <th scope="col">Status</th>
+                            <th scope="col">Gap from previous</th>
+                            {% if rhythm_strip.has_target %}<th scope="col">Compared to target</th>{% endif %}
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for node in rhythm_strip.nodes %}
+                            <tr>
+                                <td><time datetime="{{ node.iso_date }}">{{ node.date_full }}</time></td>
+                                <td>{{ node.status_label }}</td>
+                                <td>{{ node.gap_text }}</td>
+                                {% if rhythm_strip.has_target %}<td>{{ node.target_comparison|default:"—" }}</td>{% endif %}
+                            </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </details>
+    </div>
+</section>
+{% endif %}
 
 <section class="history-section" aria-labelledby="history-title">
     <h2 id="history-title">Completion history</h2>
@@ -76,8 +211,20 @@
             {% for completion in completions %}
                 <article class="history-card" aria-labelledby="completion-title-{{ completion.pk }}">
                     <div class="history-card-main">
-                        <h3 id="completion-title-{{ completion.pk }}">Completion <time datetime="{{ completion.completed_on|date:'Y-m-d' }}">{{ completion.completed_on|date:"M j, Y" }}</time> {% if completion.has_revisions %}<span class="badge badge-edited">Edited</span>{% endif %}</h3>
-                        <p>Completed by {{ completion.attributed_to.username|default:"Unattributed" }}</p>
+                        <div class="history-row-header">
+                            <h3 id="completion-title-{{ completion.pk }}" class="history-row-title">
+                                <time datetime="{{ completion.completed_on|date:'Y-m-d' }}">{{ completion.completed_on|date:"M j, Y" }}</time>
+                            </h3>
+                            {% if completion.relative_label %}<span class="history-relative">{{ completion.relative_label }}</span>{% endif %}
+                            {% if completion.has_revisions %}<span class="badge badge-edited">Edited</span>{% endif %}
+                        </div>
+                        <p class="history-meta">
+                            <span class="history-attribution">{% if completion.attributed_to %}Recorded by {{ completion.attributed_to.username }}{% else %}No member attributed{% endif %}</span>
+                            {% if completion.gap_label %}
+                                <span class="history-meta-sep" aria-hidden="true">·</span>
+                                <span class="history-gap">{{ completion.gap_label }}</span>
+                            {% endif %}
+                        </p>
                         {% if completion.next_date %}
                             <p class="history-next-date">Recorded next date: <time datetime="{{ completion.next_date|date:'Y-m-d' }}">{{ completion.next_date|date:"M j, Y" }}</time></p>
                         {% endif %}
@@ -89,15 +236,15 @@
                         {% endif %}
                         {% if completion.has_revisions %}
                             <details class="revision-history">
-                                <summary>Correction history ({{ completion.visible_revisions|length }})</summary>
+                                <summary><span>Correction history ({{ completion.visible_revisions|length }})</span>{% include "households/_icon.html" with icon="chevron-down" %}</summary>
                                 <ol class="revision-list">
                                     {% for revision in completion.visible_revisions %}
                                         <li>
                                             <p class="revision-change">
                                                 <span class="revision-change-text">
-                                                    {{ revision.previous_completed_on|date:"M j, Y" }} ({{ revision.previous_attributed_to.username|default:"Unattributed" }})
+                                                    {{ revision.previous_completed_on|date:"M j, Y" }} ({{ revision.previous_attributed_to.username|default:"No member attributed" }})
                                                     &rarr;
-                                                    {{ revision.new_completed_on|date:"M j, Y" }} ({{ revision.new_attributed_to.username|default:"Unattributed" }})
+                                                    {{ revision.new_completed_on|date:"M j, Y" }} ({{ revision.new_attributed_to.username|default:"No member attributed" }})
                                                 </span>
                                                 {% if revision.undone_at %}<span class="badge revision-undone">Undone</span>{% endif %}
                                             </p>
@@ -118,7 +265,7 @@
                                                 </p>
                                                 {% if revision.has_long_note_change %}
                                                     <details class="revision-note-full">
-                                                        <summary>Show full note change</summary>
+                                                        <summary><span>Show full note change</span>{% include "households/_icon.html" with icon="chevron-down" %}</summary>
                                                         <div class="revision-note-full-block">
                                                             <p class="revision-note-full-label">Previous note</p>
                                                             {% if revision.previous_note %}<p class="revision-note-full-text">{{ revision.previous_note }}</p>{% else %}<p class="revision-note-full-empty">No note</p>{% endif %}
@@ -137,13 +284,16 @@
                             </details>
                         {% endif %}
                     </div>
-                    <div class="task-actions">
-                        <a class="button button-quiet" href="{% url 'completion_edit' task.pk completion.pk %}{% if next %}?next={{ next|urlencode }}{% endif %}">Correct completion</a>
+                    <div class="history-row-actions">
+                        <a class="row-action"
+                           href="{% url 'completion_edit' task.pk completion.pk %}{% if next %}?next={{ next|urlencode }}{% endif %}"
+                           aria-label="Correct completion on {{ completion.completed_on|date:'M j, Y' }}">Correct</a>
                         {% if completion.latest_undoable_revision %}
                             <form method="post" action="{% url 'completion_undo' task.pk completion.pk completion.latest_undoable_revision.pk %}">
                                 {% csrf_token %}
                                 {% if next %}<input type="hidden" name="next" value="{{ next }}">{% endif %}
-                                <button class="button button-quiet" type="submit">Undo correction</button>
+                                <button class="row-action row-action-undo" type="submit"
+                                        aria-label="Undo correction on {{ completion.completed_on|date:'M j, Y' }}">Undo</button>
                             </form>
                         {% endif %}
                     </div>
@@ -158,4 +308,28 @@
         </div>
     {% endif %}
 </section>
+
+{% if not task.archived_at %}
+<section class="task-lifecycle" aria-labelledby="task-lifecycle-title">
+    <div class="task-lifecycle-header">
+        <div class="task-lifecycle-copy">
+            <h2 id="task-lifecycle-title">Archive this task</h2>
+            <p class="task-lifecycle-note">Archiving removes this task from active care tasks without losing its completion history. You can restore it anytime.</p>
+        </div>
+    </div>
+    <details class="archive-confirm">
+        <summary class="button button-quiet button-danger">Archive task</summary>
+        <div class="archive-confirm-panel" role="group" aria-labelledby="archive-confirm-heading">
+            <p id="archive-confirm-heading" class="archive-confirm-prompt">Archive {{ task.name }}? Its completion history stays visible in Archived tasks and on the Calendar, and you can restore it later.</p>
+            <div class="task-actions">
+                <form method="post" action="{% url 'task_archive' task.pk %}">
+                    {% csrf_token %}
+                    <button class="button button-danger" type="submit">Confirm archive</button>
+                </form>
+                <button class="button button-quiet" type="button" data-close-details>Cancel</button>
+            </div>
+        </div>
+    </details>
+</section>
+{% endif %}
 {% endblock %}

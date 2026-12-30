@@ -308,8 +308,8 @@ class CompletionForm(
     attributed_to = forms.ModelChoiceField(
         queryset=User.objects.none(),
         required=False,
-        label="Completed by",
-        empty_label="Unattributed",
+        label="Recorded by",
+        empty_label="No member attributed",
     )
     next_date = forms.DateField(
         label="Next date (optional)",

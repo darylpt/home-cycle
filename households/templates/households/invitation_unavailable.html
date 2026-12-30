@@ -8,12 +8,12 @@
         <p>You already belong to a household, so this invitation cannot be used with your current account.</p>
         <p>If you meant to join a different household, sign out and open the invitation link with the other account.</p>
         <div class="task-actions">
-            <a class="button button-primary" href="{% url 'schedule' %}">Back to tasks</a>
+            <a class="button button-primary" href="{% url 'schedule' %}">Back to care tasks</a>
         </div>
     {% else %}
         <p>This link has expired, was revoked, or has already been used.</p>
         {% if request.user.is_authenticated and request.has_household %}
-            <a class="button button-primary" href="{% url 'schedule' %}">Back to tasks</a>
+            <a class="button button-primary" href="{% url 'schedule' %}">Back to care tasks</a>
         {% elif request.user.is_authenticated %}
             <form method="post" action="{% url 'logout' %}">
                 {% csrf_token %}

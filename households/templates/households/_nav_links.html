@@ -1,3 +1,3 @@
-<a href="{% url 'schedule' %}"{% if current == 'schedule' or current == 'task_detail' or current == 'task_create' or current == 'task_edit' or current == 'archived_tasks' or current == 'completion_create' or current == 'completion_edit' %} aria-current="page"{% endif %}>Tasks</a>
+<a href="{% url 'schedule' %}"{% if current == 'schedule' or current == 'task_detail' or current == 'task_create' or current == 'task_edit' or current == 'archived_tasks' or current == 'completion_create' or current == 'completion_edit' %} aria-current="page"{% endif %}>Care tasks</a>
 <a href="{% url 'calendar' %}"{% if current == 'calendar' %} aria-current="page"{% endif %}>Calendar</a>
 <a href="{% url 'household_members' %}" aria-label="Household members"{% if current == 'household_members' %} aria-current="page"{% endif %}>Members</a>

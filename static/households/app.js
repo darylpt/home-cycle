@@ -178,4 +178,38 @@
             selectAndCopy();
         }
     });
+
+    document.addEventListener("click", (event) => {
+        const closeButton = event.target.closest("[data-close-details]");
+        if (!closeButton) {
+            return;
+        }
+        const details = closeButton.closest("details");
+        if (!details) {
+            return;
+        }
+        details.open = false;
+        const summary = details.querySelector("summary");
+        if (summary) {
+            summary.focus();
+        }
+    });
+
+    document.addEventListener("keydown", (event) => {
+        if (event.key !== "Escape") {
+            return;
+        }
+        const active = document.activeElement;
+        const details =
+            active && active.closest && active.closest("details.archive-confirm[open]");
+        if (!details) {
+            return;
+        }
+        event.preventDefault();
+        details.open = false;
+        const summary = details.querySelector("summary");
+        if (summary) {
+            summary.focus();
+        }
+    });
 })();

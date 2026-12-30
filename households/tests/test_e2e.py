@@ -41,9 +41,9 @@ async def sign_up_and_open_household(base_url):
             await page.get_by_role("button", name="Create account").click()
 
             await expect(page).to_have_url(f"{base_url}/")
-            await expect(page.get_by_role("heading", name="Tasks", exact=True)).to_be_visible()
+            await expect(page.get_by_role("heading", name="Care tasks", exact=True)).to_be_visible()
             await expect(
-                page.get_by_role("link", name="Tasks", exact=True)
+                page.get_by_role("link", name="Care tasks", exact=True)
             ).to_have_attribute("aria-current", "page")
             await expect(page.get_by_role("link", name="Calendar")).to_be_visible()
             await expect(
@@ -54,18 +54,18 @@ async def sign_up_and_open_household(base_url):
                 page.get_by_role("link", name="Add your first task")
             ).to_be_visible()
             await expect(page.get_by_text("Your household", exact=True)).to_have_count(0)
-            await expect(page.get_by_text("No tasks yet")).to_be_visible()
+            await expect(page.get_by_text("No care tasks yet")).to_be_visible()
             await expect(
                 page.get_by_role("link", name="Invite a household member")
             ).to_be_visible()
 
             await expect(page.locator(".primary-nav")).to_be_visible()
             await expect(page.locator(".mobile-nav")).to_be_hidden()
-            await expect(page.get_by_role("link", name="Tasks", exact=True)).to_have_count(1)
+            await expect(page.get_by_role("link", name="Care tasks", exact=True)).to_have_count(1)
             await page.set_viewport_size({"width": 390, "height": 844})
             await expect(page.locator(".primary-nav")).to_be_hidden()
             await expect(page.locator(".mobile-nav")).to_be_visible()
-            await expect(page.get_by_role("link", name="Tasks", exact=True)).to_have_count(1)
+            await expect(page.get_by_role("link", name="Care tasks", exact=True)).to_have_count(1)
             await expect(page.get_by_role("link", name="Calendar")).to_have_count(1)
             await expect(
                 page.get_by_role("link", name="Household members", exact=True)
@@ -78,7 +78,7 @@ async def sign_up_and_open_household(base_url):
             assert focusable_header == [
                 "HomeCycle home",
                 "Sign out",
-                "Tasks",
+                "Care tasks",
                 "Calendar",
                 "Household members",
             ]
@@ -204,7 +204,6 @@ async def create_task_archive_and_restore(base_url):
         browser = await playwright.chromium.launch(headless=True)
         try:
             page = await browser.new_page()
-            page.on("dialog", accept_confirmation)
             await page.goto(f"{base_url}/signup/")
             await page.get_by_label("Username").fill("task-manager")
             await page.get_by_label("Password", exact=True).fill("Sensible-care-pass-42!")
@@ -259,24 +258,34 @@ async def create_task_archive_and_restore(base_url):
             await expect(task).to_contain_text("Last done")
             await expect(task.get_by_role("link", name="View history")).to_be_visible()
             await expect(task.get_by_role("link", name="Log another date")).to_be_visible()
-            await expect(task.get_by_role("button", name="Archive task")).to_have_count(0)
+            await expect(page.get_by_text("Archive task")).to_have_count(0)
             await expect(task.get_by_role("link", name="Edit task")).to_have_count(0)
 
             await task.get_by_role("link", name="View history").click()
             await expect(
                 page.get_by_role("heading", name="Maki bath", exact=True)
             ).to_be_visible()
-            archive_button = page.get_by_role("button", name="Archive task")
-            await expect(archive_button).to_be_visible()
-            page.remove_listener("dialog", accept_confirmation)
-            page.once("dialog", dismiss_confirmation)
-            await archive_button.click()
+            await expect(
+                page.locator(".page-heading .task-actions")
+            ).not_to_contain_text("Archive task")
+            archive_details = page.locator(".task-lifecycle details.archive-confirm")
+            archive_summary = archive_details.locator("summary")
+            await expect(archive_summary).to_be_visible()
+            await expect(archive_summary).to_have_text("Archive task")
+            await archive_summary.click()
+            await expect(
+                page.get_by_role("button", name="Confirm archive")
+            ).to_be_visible()
+            await expect(archive_details).to_have_attribute("open", "")
+            await page.get_by_role("button", name="Cancel").click()
+            await expect(archive_details).not_to_have_attribute("open", "")
+            await expect(archive_summary).to_be_focused()
             await expect(
                 page.get_by_role("heading", name="Maki bath", exact=True)
             ).to_be_visible()
-            page.on("dialog", accept_confirmation)
-            await archive_button.click()
-            await expect(page.get_by_role("heading", name="No tasks yet")).to_be_visible()
+            await archive_summary.click()
+            await page.get_by_role("button", name="Confirm archive").click()
+            await expect(page.get_by_role("heading", name="No care tasks yet")).to_be_visible()
             await expect(page.locator(".messages")).to_be_focused()
             await expect(page.locator(".messages")).to_contain_text("Task archived.")
             await page.get_by_role("link", name="Archived tasks").click()
@@ -296,7 +305,7 @@ async def create_task_archive_and_restore(base_url):
             await restored.get_by_role("link", name="View history").click()
             await expect(
                 page.get_by_role(
-                    "article", name=f"Completion {today.strftime('%b %-d, %Y')}"
+                    "article", name=today.strftime('%b %-d, %Y')
                 )
             ).to_be_visible()
         finally:
@@ -330,7 +339,7 @@ async def log_correct_and_undo_completion(base_url):
             date_field = page.get_by_label("Completion date")
             await expect(date_field).to_have_value(today.isoformat())
             await expect(
-                page.get_by_label("Completed by").locator("option:checked")
+                page.get_by_label("Recorded by").locator("option:checked")
             ).to_have_text("history-caregiver")
             await page.get_by_role("button", name="Save completion").click()
             await expect(page).to_have_url(f"{base_url}/")
@@ -338,7 +347,7 @@ async def log_correct_and_undo_completion(base_url):
             await page.get_by_role("link", name="View history").click()
             await page.get_by_role("link", name="Log completion").click()
             await page.get_by_label("Completion date").fill(older)
-            await page.get_by_label("Completed by").select_option("")
+            await page.get_by_label("Recorded by").select_option("")
             await page.get_by_role("button", name="Save completion").click()
             await expect(page).to_have_url(f"{base_url}/")
             await page.get_by_role("link", name="View history").click()
@@ -347,30 +356,38 @@ async def log_correct_and_undo_completion(base_url):
             )
             assert dates == [today.isoformat(), older]
 
-            completion = page.get_by_role("article", name=f"Completion {today.strftime('%b %-d, %Y')}")
-            await completion.get_by_role("link", name="Correct completion").click()
+            today_label = today.strftime('%b %-d, %Y')
+            corrected_label = date.fromisoformat(corrected).strftime('%b %-d, %Y')
+            completion = page.get_by_role("article", name=today_label)
+            await completion.get_by_role(
+                "link", name=f"Correct completion on {today_label}", exact=True
+            ).click()
             await expect(page.get_by_role("link", name="+ Add task")).to_have_count(0)
             await page.get_by_role("button", name="Save correction").click()
             await expect(page.get_by_text("No changes to save.")).to_be_visible()
             await expect(page.locator(".message-info")).to_be_visible()
             await page.get_by_role("link", name="View history").click()
 
-            completion = page.get_by_role("article", name=f"Completion {today.strftime('%b %-d, %Y')}")
-            await completion.get_by_role("link", name="Correct completion").click()
+            completion = page.get_by_role("article", name=today_label)
+            await completion.get_by_role(
+                "link", name=f"Correct completion on {today_label}", exact=True
+            ).click()
             await page.get_by_label("Completion date").fill(corrected)
-            await page.get_by_label("Completed by").select_option("")
+            await page.get_by_label("Recorded by").select_option("")
             await page.get_by_role("button", name="Save correction").click()
             await expect(page).to_have_url(f"{base_url}/")
             await page.get_by_role("link", name="View history").click()
-            corrected_entry = page.get_by_role("article", name=f"Completion {date.fromisoformat(corrected).strftime('%b %-d, %Y')}")
-            await expect(corrected_entry).to_contain_text("Unattributed")
+            corrected_entry = page.get_by_role("article", name=corrected_label)
+            await expect(corrected_entry).to_contain_text("No member attributed")
             await expect(corrected_entry).to_contain_text("Edited")
             await corrected_entry.get_by_text("Correction history (1)").click()
             await expect(corrected_entry).to_contain_text("Changed by history-caregiver")
-            await corrected_entry.get_by_role("button", name="Undo correction").click()
+            await corrected_entry.get_by_role(
+                "button", name=f"Undo correction on {corrected_label}", exact=True
+            ).click()
             await expect(page).to_have_url(f"{base_url}/")
             await page.get_by_role("link", name="View history").click()
-            restored_entry = page.get_by_role("article", name=f"Completion {today.strftime('%b %-d, %Y')}")
+            restored_entry = page.get_by_role("article", name=today_label)
             await expect(restored_entry).to_contain_text("history-caregiver")
             await expect(restored_entry).to_contain_text("Edited")
             await restored_entry.get_by_text("Correction history (1)").click()
@@ -482,7 +499,7 @@ async def cadence_summaries_and_schedule_order(base_url):
             await expect(no_target).not_to_contain_text("Suggested next date")
 
             task_names = await page.locator(
-                'section[aria-label="Active tasks"] article h2'
+                'section[aria-label="Active care tasks"] article h2'
             ).all_text_contents()
             assert task_names == [
                 "Never routine",
@@ -494,9 +511,11 @@ async def cadence_summaries_and_schedule_order(base_url):
             await cadence.get_by_role("link", name="View history").click()
             latest = page.get_by_role(
                 "article",
-                name=f"Completion {today.strftime('%b %-d, %Y')}",
+                name=today.strftime('%b %-d, %Y'),
             )
-            await latest.get_by_role("link", name="Correct completion").click()
+            await latest.get_by_role(
+                "link", name=f"Correct completion on {today.strftime('%b %-d, %Y')}", exact=True
+            ).click()
             corrected_date = today - timedelta(days=18)
             await page.get_by_label("Completion date").fill(corrected_date.isoformat())
             await page.get_by_role("button", name="Save correction").click()
@@ -506,32 +525,39 @@ async def cadence_summaries_and_schedule_order(base_url):
             ).click()
             summary = page.get_by_role("region", name="Task summary")
             await expect(summary.locator(".task-cadence")).to_contain_text("4 days")
-            await expect(summary).to_contain_text("Done 6 days ago")
+            await expect(summary).to_contain_text("6 days ago")
+            await expect(summary).to_contain_text("Last done")
             await expect(summary).to_contain_text(
-                f"Last done {(today - timedelta(days=6)).strftime('%b %-d, %Y')}"
+                (today - timedelta(days=6)).strftime('%b %-d, %Y')
             )
-            await expect(summary).to_contain_text(
-                f"Suggested next date: {(today + timedelta(days=2)).strftime('%b %-d, %Y')}"
+            await expect(summary.locator(".task-suggestion")).to_contain_text(
+                (today + timedelta(days=2)).strftime('%b %-d, %Y')
             )
+            await expect(summary).to_contain_text("Suggested next date")
             corrected_entry = page.get_by_role(
                 "article",
-                name=f"Completion {corrected_date.strftime('%b %-d, %Y')}",
+                name=corrected_date.strftime('%b %-d, %Y'),
             )
-            await corrected_entry.get_by_role("button", name="Undo correction").click()
+            await corrected_entry.get_by_role(
+                "button",
+                name=f"Undo correction on {corrected_date.strftime('%b %-d, %Y')}",
+                exact=True,
+            ).click()
             await expect(page).to_have_url(f"{base_url}/")
             await page.get_by_role("article", name="Cadence routine").get_by_role(
                 "link", name="View history"
             ).click()
             summary = page.get_by_role("region", name="Task summary")
             await expect(summary.locator(".task-cadence")).to_contain_text("6 days")
-            await expect(summary).to_contain_text("Done today")
+            await expect(summary).to_contain_text("Today")
+            await expect(summary).to_contain_text("Last done")
             await expect(summary).to_contain_text(
-                f"Last done {today.strftime('%b %-d, %Y')}"
+                today.strftime('%b %-d, %Y')
             )
-            await expect(summary).to_contain_text(
-                f"Suggested next date: {(today + timedelta(days=8)).strftime('%b %-d, %Y')}"
+            await expect(summary.locator(".task-suggestion")).to_contain_text(
+                (today + timedelta(days=8)).strftime('%b %-d, %Y')
             )
-            await page.get_by_role("link", name="Back to tasks").click()
+            await page.get_by_role("link", name="Back to care tasks").click()
             cadence = page.get_by_role("article", name="Cadence routine")
             await expect(cadence.locator(".task-cadence")).to_contain_text("6 days")
         finally:
@@ -596,12 +622,12 @@ async def household_invitations_sharing_and_removal(base_url):
             await expect(shared_task).to_be_visible()
             await shared_task.get_by_role("link", name="View history").click()
             await expect(
-                invitee.get_by_role("article", name=f"Completion {today.strftime('%b %-d, %Y')}")
-            ).to_contain_text("Completed by member-inviter")
+                invitee.get_by_role("article", name=today.strftime('%b %-d, %Y'))
+            ).to_contain_text("Recorded by member-inviter")
             await invitee.get_by_role("link", name="Log completion").click()
             await invitee.get_by_label("Completion date").fill(earlier.isoformat())
             await expect(
-                invitee.get_by_label("Completed by").locator("option:checked")
+                invitee.get_by_label("Recorded by").locator("option:checked")
             ).to_have_text("member-invitee")
             await invitee.get_by_role("button", name="Save completion").click()
             await expect(invitee).to_have_url(f"{base_url}/")
@@ -609,8 +635,8 @@ async def household_invitations_sharing_and_removal(base_url):
                 "link", name="View history"
             ).click()
             await expect(
-                invitee.get_by_role("article", name=f"Completion {earlier.strftime('%b %-d, %Y')}")
-            ).to_contain_text("Completed by member-invitee")
+                invitee.get_by_role("article", name=earlier.strftime('%b %-d, %Y'))
+            ).to_contain_text("Recorded by member-invitee")
 
             await invitee.get_by_role("link", name="Household members").click()
             await invitee.get_by_role("button", name="Create invitation link").click()
@@ -657,11 +683,11 @@ async def household_invitations_sharing_and_removal(base_url):
 
             await owner.get_by_role("button", name="Remove member-invitee").click()
             await expect(owner.locator(".member-list")).not_to_contain_text("member-invitee")
-            await owner.get_by_role("link", name="Tasks", exact=True).click()
+            await owner.get_by_role("link", name="Care tasks", exact=True).click()
             await owner.get_by_role("link", name="View history").click()
             await expect(
-                owner.get_by_role("article", name=f"Completion {earlier.strftime('%b %-d, %Y')}")
-            ).to_contain_text("Completed by member-invitee")
+                owner.get_by_role("article", name=earlier.strftime('%b %-d, %Y'))
+            ).to_contain_text("Recorded by member-invitee")
             removed_response = await invitee.goto(f"{base_url}/")
             assert removed_response is not None and removed_response.status == 403
             await expect(
@@ -725,7 +751,8 @@ async def household_calendar_shows_logged_completions(base_url):
             await page.get_by_role("article", name="Bedding wash").get_by_role(
                 "link", name="Bedding wash", exact=True
             ).click()
-            await page.get_by_role("button", name="Archive task").click()
+            await page.locator(".archive-confirm > summary").click()
+            await page.get_by_role("button", name="Confirm archive").click()
             await expect(page).to_have_url(f"{base_url}/")
             await page.get_by_role("link", name="Calendar").click()
             await expect(page.get_by_role("heading", name="Calendar")).to_be_visible()
@@ -1263,7 +1290,7 @@ async def long_content_does_not_overflow_small_viewports(base_url):
             )
             await invitee.get_by_role("button", name="Create account and join").click()
             await expect(
-                invitee.get_by_role("heading", name="Tasks", exact=True)
+                invitee.get_by_role("heading", name="Care tasks", exact=True)
             ).to_be_visible()
             await invitee.close()
 
@@ -1468,9 +1495,13 @@ async def text_resize_200_percent_layout_stays_usable(base_url):
                 "link", name="View history"
             ).click()
             completion = page.get_by_role(
-                "article", name=f"Completion {today.strftime('%b %-d, %Y')}"
+                "article", name=today.strftime('%b %-d, %Y')
             )
-            await completion.get_by_role("link", name="Correct completion").click()
+            await completion.get_by_role(
+                "link",
+                name=f"Correct completion on {today.strftime('%b %-d, %Y')}",
+                exact=True,
+            ).click()
             await page.get_by_label("Completion date").fill(yesterday.isoformat())
             await page.get_by_role("button", name="Save correction").click()
             await expect(page).to_have_url(f"{base_url}/")
@@ -1638,7 +1669,7 @@ async def calendar_encoding_current_month_and_mobile_today(base_url):
             await expect(page.locator(".calendar-filters")).to_have_count(0)
             await expect(page.get_by_role("link", name="+ Add task")).to_have_count(0)
 
-            await page.get_by_role("link", name="Tasks", exact=True).click()
+            await page.get_by_role("link", name="Care tasks", exact=True).click()
             task_count = 0
 
             async def create_task(name, category="", subcategory="", interval=None):
@@ -1666,7 +1697,8 @@ async def calendar_encoding_current_month_and_mobile_today(base_url):
                     await page.get_by_role("article", name=task_name).get_by_role(
                         "link", name=task_name, exact=True
                     ).click()
-                    await page.get_by_role("button", name="Archive task").click()
+                    await page.locator(".archive-confirm > summary").click()
+                    await page.get_by_role("button", name="Confirm archive").click()
                     await expect(page).to_have_url(f"{base_url}/")
 
             await create_task("Plant care", "Dogs", "Bath", interval=2)
@@ -2270,7 +2302,7 @@ async def mobile_flex_basis_gap_regression(base_url):
             ).click()
             history_card = page.locator(".history-card").first
             main_box = await history_card.locator(".history-card-main").bounding_box()
-            actions_box = await history_card.locator(".task-actions").bounding_box()
+            actions_box = await history_card.locator(".history-row-actions").bounding_box()
             assert main_box is not None and actions_box is not None
             assert main_box["height"] < 180, main_box
             assert actions_box["y"] >= main_box["y"] + main_box["height"] - 1
@@ -2359,7 +2391,7 @@ async def text_resize_200_percent_all_major_pages(base_url):
                         });
                         const historyOverlaps = [...document.querySelectorAll(".history-card")].map((card) => {
                             const copy = rect(card.querySelector(".history-card-main"));
-                            const actions = rect(card.querySelector(".task-actions"));
+                            const actions = rect(card.querySelector(".history-row-actions"));
                             const overlap = copy && actions && !(actions.top >= copy.bottom - 1 || actions.left >= copy.right - 1 || copy.left >= actions.right - 1 || copy.top >= actions.bottom - 1);
                             return {overlap, overflow: card.scrollWidth - card.clientWidth};
                         });
@@ -2656,10 +2688,12 @@ async def completion_notes_create_edit_undo_and_calendar_indicator(base_url):
             assert all("\r" not in note for note in persisted_notes)
 
             multiline_entry = page.get_by_role(
-                "article", name=f"Completion {today.strftime('%b %-d, %Y')}"
+                "article", name=today.strftime('%b %-d, %Y')
             )
             await multiline_entry.get_by_role(
-                "link", name="Correct completion"
+                "link",
+                name=f"Correct completion on {today.strftime('%b %-d, %Y')}",
+                exact=True,
             ).click()
             await expect(
                 page.get_by_role("heading", name="Correct completion")
@@ -2682,7 +2716,7 @@ async def completion_notes_create_edit_undo_and_calendar_indicator(base_url):
                 page.get_by_role("heading", name="Maki bath", exact=True)
             ).to_be_visible()
             multiline_entry = page.get_by_role(
-                "article", name=f"Completion {today.strftime('%b %-d, %Y')}"
+                "article", name=today.strftime('%b %-d, %Y')
             )
             await expect(multiline_entry.locator(".badge-edited")).to_have_count(0)
             await expect(
@@ -2711,9 +2745,13 @@ async def completion_notes_create_edit_undo_and_calendar_indicator(base_url):
                 "region", name="Task summary"
             ).inner_text()
             older_entry = page.get_by_role(
-                "article", name=f"Completion {older.strftime('%b %-d, %Y')}"
+                "article", name=older.strftime('%b %-d, %Y')
             )
-            await older_entry.get_by_role("link", name="Correct completion").click()
+            await older_entry.get_by_role(
+                "link",
+                name=f"Correct completion on {older.strftime('%b %-d, %Y')}",
+                exact=True,
+            ).click()
             await expect(
                 page.get_by_role("heading", name="Correct completion")
             ).to_be_visible()
@@ -2734,7 +2772,7 @@ async def completion_notes_create_edit_undo_and_calendar_indicator(base_url):
                 page.get_by_role("heading", name="Maki bath", exact=True)
             ).to_be_visible()
             edited_entry = page.get_by_role(
-                "article", name=f"Completion {older.strftime('%b %-d, %Y')}"
+                "article", name=older.strftime('%b %-d, %Y')
             )
             await expect(edited_entry).to_contain_text("Edited")
             await expect(edited_entry).to_contain_text("Correction history (1)")
@@ -2758,7 +2796,9 @@ async def completion_notes_create_edit_undo_and_calendar_indicator(base_url):
             ).to_have_count(0)
 
             await edited_entry.get_by_role(
-                "button", name="Undo correction"
+                "button",
+                name=f"Undo correction on {older.strftime('%b %-d, %Y')}",
+                exact=True,
             ).click()
             await expect(page).to_have_url(f"{base_url}/")
             await expect(page.locator(".messages")).to_contain_text(
@@ -2771,10 +2811,10 @@ async def completion_notes_create_edit_undo_and_calendar_indicator(base_url):
                 page.get_by_role("heading", name="Maki bath", exact=True)
             ).to_be_visible()
             restored_entry = page.get_by_role(
-                "article", name=f"Completion {older.strftime('%b %-d, %Y')}"
+                "article", name=older.strftime('%b %-d, %Y')
             )
             await expect(restored_entry).to_contain_text("Edited")
-            await expect(restored_entry).to_contain_text("Completed by notes-caregiver")
+            await expect(restored_entry).to_contain_text("Recorded by notes-caregiver")
             assert (
                 await restored_entry.locator(".history-note-text").text_content()
                 == "First short note"
@@ -2784,7 +2824,7 @@ async def completion_notes_create_edit_undo_and_calendar_indicator(base_url):
             await expect(restored_entry).to_contain_text("Correction history (1)")
 
             today_entry = page.get_by_role(
-                "article", name=f"Completion {today.strftime('%b %-d, %Y')}"
+                "article", name=today.strftime('%b %-d, %Y')
             )
             assert (
                 await today_entry.locator(".history-note-text").text_content()
@@ -2811,7 +2851,7 @@ async def completion_notes_create_edit_undo_and_calendar_indicator(base_url):
                 )
             await page.set_viewport_size({"width": 1280, "height": 900})
 
-            await page.get_by_role("link", name="Tasks", exact=True).click()
+            await page.get_by_role("link", name="Care tasks", exact=True).click()
             await expect(page).to_have_url(f"{base_url}/")
             await page.get_by_role("article", name="Other task").get_by_role(
                 "button", name="Log done today"
@@ -3325,7 +3365,7 @@ async def next_date_scheduling_create_log_edit_undo_and_calendar(base_url):
             await expect(page.locator(".badge-edited")).to_be_visible()
             completion_card = page.get_by_role(
                 "article",
-                name=f"Completion {today.strftime('%b %-d, %Y')}",
+                name=today.strftime('%b %-d, %Y'),
             )
             await expect(completion_card).to_contain_text("Edited")
             await expect(completion_card).to_contain_text(
@@ -3348,7 +3388,9 @@ async def next_date_scheduling_create_log_edit_undo_and_calendar(base_url):
                 )
             ).to_have_text(" changed to ")
             await completion_card.get_by_role(
-                "button", name="Undo correction"
+                "button",
+                name=f"Undo correction on {today.strftime('%b %-d, %Y')}",
+                exact=True,
             ).click()
             await expect(page).to_have_url(f"{base_url}/")
             await expect(page.locator(".messages")).to_contain_text(
@@ -3381,16 +3423,20 @@ async def next_date_scheduling_create_log_edit_undo_and_calendar(base_url):
             ).to_have_attribute("datetime", next_month_first.isoformat())
             older_card = page.get_by_role(
                 "article",
-                name=f"Completion {(today - timedelta(days=3)).strftime('%b %-d, %Y')}",
+                name=(today - timedelta(days=3)).strftime('%b %-d, %Y'),
             )
             await expect(older_card).to_contain_text("Recorded next date:")
             await expect(older_card).to_contain_text(today.strftime("%b %-d, %Y"))
 
             today_card = page.get_by_role(
                 "article",
-                name=f"Completion {today.strftime('%b %-d, %Y')}",
+                name=today.strftime('%b %-d, %Y'),
             )
-            await today_card.get_by_role("link", name="Correct completion").click()
+            await today_card.get_by_role(
+                "link",
+                name=f"Correct completion on {today.strftime('%b %-d, %Y')}",
+                exact=True,
+            ).click()
             await expect(
                 page.get_by_label("Next date (optional)")
             ).to_have_value(next_month_first.isoformat())
@@ -3423,7 +3469,7 @@ async def next_date_scheduling_create_log_edit_undo_and_calendar(base_url):
                 )
             ).to_have_attribute("datetime", next_month_first.isoformat())
 
-            await page.get_by_role("link", name="Tasks", exact=True).click()
+            await page.get_by_role("link", name="Care tasks", exact=True).click()
             await expect(
                 page.get_by_role("article", name="Maki vet")
             ).to_contain_text(
@@ -3585,7 +3631,8 @@ async def next_date_scheduling_create_log_edit_undo_and_calendar(base_url):
             await expect(
                 page.get_by_role("heading", name="Maki vet", exact=True)
             ).to_be_visible()
-            await page.get_by_role("button", name="Archive task").click()
+            await page.locator(".archive-confirm > summary").click()
+            await page.get_by_role("button", name="Confirm archive").click()
             await expect(page).to_have_url(f"{base_url}/")
             await expect(
                 page.get_by_role("article", name="Maki vet")
@@ -3872,6 +3919,510 @@ async def next_date_scheduling_mobile_and_200_percent_resize(base_url):
             await browser.close()
 
 
+async def task_detail_design_overhaul_responsive_and_accessible(base_url):
+    today = timezone.localdate()
+    deep_name = "Deep clean bathroom grout"
+    deep_note = (
+        "Scrubbed shower corners with baking soda paste.\n"
+        "Checked silicone seal — still intact."
+    )
+
+    def date_label(value):
+        return value.strftime("%b %-d, %Y")
+
+    async with async_playwright() as playwright:
+        browser = await playwright.chromium.launch(headless=True)
+        try:
+            page = await browser.new_page(viewport={"width": 1280, "height": 800})
+            page.set_default_timeout(8000)
+            await page.goto(f"{base_url}/signup/")
+            await page.get_by_label("Username").fill("overhaul-caregiver")
+            await page.get_by_label("Password", exact=True).fill(
+                "Sensible-care-pass-42!"
+            )
+            await page.get_by_label("Confirm password").fill(
+                "Sensible-care-pass-42!"
+            )
+            await page.get_by_role("button", name="Create account").click()
+            await expect(page).to_have_url(f"{base_url}/")
+            await expect(page).to_have_title("Care tasks · HomeCycle")
+            await expect(
+                page.get_by_role("heading", name="Care tasks", exact=True)
+            ).to_be_visible()
+            await expect(
+                page.locator(".primary-nav").get_by_role(
+                    "link", name="Care tasks", exact=True
+                )
+            ).to_have_attribute("aria-current", "page")
+            await expect(page.get_by_text("No care tasks yet")).to_be_visible()
+            await expect(page.get_by_text("Shared care task")).to_have_count(0)
+
+            await page.get_by_role("link", name="Add your first task").click()
+            await expect(
+                page.get_by_role("heading", name="Add a recurring task")
+            ).to_be_visible()
+            await page.get_by_label("Task name").fill(deep_name)
+            await page.get_by_label("Category", exact=True).fill("Home")
+            await page.get_by_label("Subcategory", exact=True).fill("Cleaning")
+            await page.get_by_label("Target interval in days").fill("7")
+            await page.get_by_role("button", name="Save task").click()
+            await expect(page).to_have_url(f"{base_url}/")
+            deep_card = page.get_by_role("article", name=deep_name)
+            await expect(deep_card).to_contain_text("Home / Cleaning")
+
+            user = await sync_to_async(User.objects.get)(
+                username="overhaul-caregiver"
+            )
+            household = await sync_to_async(Household.objects.get)(
+                members__user=user
+            )
+            deep_task = await sync_to_async(Task.objects.get)(
+                household=household, name=deep_name
+            )
+            for offset in (35, 30, 24, 18, 13, 9, 5, 2, 0):
+                await sync_to_async(Completion.objects.create)(
+                    task=deep_task,
+                    completed_on=today - timedelta(days=offset),
+                    attributed_to=None if offset == 5 else user,
+                    note=deep_note if offset == 18 else "",
+                )
+            sparse_task = await sync_to_async(Task.objects.create)(
+                household=household,
+                name="Sparse care",
+                target_interval_days=7,
+            )
+            for offset in (10, 3):
+                await sync_to_async(Completion.objects.create)(
+                    task=sparse_task,
+                    completed_on=today - timedelta(days=offset),
+                    attributed_to=user,
+                )
+            scheduled_task = await sync_to_async(Task.objects.create)(
+                household=household,
+                name="Maki vet next",
+                scheduling_mode=Task.SchedulingMode.NEXT_DATE,
+            )
+            scheduled_next = today + timedelta(days=5)
+            for offset in (20, 10, 0):
+                await sync_to_async(Completion.objects.create)(
+                    task=scheduled_task,
+                    completed_on=today - timedelta(days=offset),
+                    attributed_to=user,
+                    next_date=scheduled_next if offset == 0 else None,
+                )
+
+            deep_path = f"/tasks/{deep_task.pk}/"
+            await page.goto(f"{base_url}{deep_path}")
+            revised_date = today - timedelta(days=2)
+            revised_card = page.get_by_role("article", name=date_label(revised_date))
+            await revised_card.get_by_role(
+                "link",
+                name=f"Correct completion on {date_label(revised_date)}",
+                exact=True,
+            ).click()
+            await expect(page.get_by_label("Note (optional)")).to_be_visible()
+            await page.get_by_label("Note (optional)").fill("Updated after review")
+            await page.get_by_role("button", name="Save correction").click()
+            await expect(
+                page.get_by_role("heading", name=deep_name, exact=True)
+            ).to_be_visible()
+            await expect(page.locator(".messages")).to_contain_text(
+                "Completion corrected."
+            )
+
+            await expect(
+                page.locator(".primary-nav").get_by_role(
+                    "link", name="Care tasks", exact=True
+                )
+            ).to_have_attribute("aria-current", "page")
+            back_link = page.locator(".detail-back-nav .back-link")
+            await expect(back_link).to_contain_text("Back to care tasks")
+            meta_row = page.locator(".detail-meta-row")
+            await expect(meta_row).to_contain_text("Home")
+            await expect(meta_row).to_contain_text("Cleaning")
+            await expect(meta_row).to_contain_text("/")
+
+            heading_actions = page.locator(".page-heading .task-actions")
+            action_labels = await heading_actions.locator("a, button").all_text_contents()
+            assert [label.strip() for label in action_labels] == [
+                "Log completion",
+                "Edit task",
+            ], action_labels
+            await expect(heading_actions.get_by_role("link", name="Log completion")).to_be_visible()
+            await expect(heading_actions.get_by_role("link", name="Edit task")).to_be_visible()
+            await expect(heading_actions.get_by_text("Archive task")).to_have_count(0)
+            await expect(page.locator(".page-heading .button-primary")).to_have_count(1)
+            await expect(page.locator(".page-heading .button-quiet")).to_have_count(1)
+
+            summary = page.get_by_role("region", name="Task summary")
+            await expect(summary.locator(".summary-stat")).to_have_count(4)
+            summary_labels = await summary.locator("dt.stat-label").all_text_contents()
+            assert [label.strip() for label in summary_labels] == [
+                "Last done",
+                "Rhythm",
+                "Target",
+                "Next",
+            ], summary_labels
+            await expect(summary).to_contain_text("Today")
+            await expect(summary.locator(".summary-footnote")).to_have_count(1)
+            await expect(summary.locator(".summary-footnote")).to_contain_text(
+                "Suggested dates are estimates based on your last completion and target interval, not deadlines."
+            )
+            stat_boxes = []
+            for index in range(4):
+                stat_boxes.append(
+                    await summary.locator(".summary-stat").nth(index).bounding_box()
+                )
+            assert all(box is not None for box in stat_boxes), stat_boxes
+            assert max(box["y"] for box in stat_boxes) - min(
+                box["y"] for box in stat_boxes
+            ) <= 2, stat_boxes
+            assert all(
+                stat_boxes[index]["x"] < stat_boxes[index + 1]["x"]
+                for index in range(3)
+            ), stat_boxes
+
+            rhythm_section = page.locator(".rhythm-section")
+            await expect(rhythm_section).to_be_visible()
+            await expect(rhythm_section.locator("#rhythm-title")).to_have_text(
+                "Completion rhythm"
+            )
+            await expect(rhythm_section.locator("#rhythm-summary")).to_contain_text(
+                "Showing the 8 most recent of 9 recorded completions"
+            )
+            await expect(rhythm_section.locator(".rhythm-item")).to_have_count(9)
+            await expect(
+                rhythm_section.locator(".rhythm-item.is-recorded")
+            ).to_have_count(8)
+            await expect(
+                rhythm_section.locator(".rhythm-item.is-suggested")
+            ).to_have_count(1)
+            strip_display = await rhythm_section.locator(".rhythm-strip").evaluate(
+                "(el) => getComputedStyle(el).display"
+            )
+            assert strip_display == "flex", strip_display
+            short_display = await rhythm_section.locator(
+                ".rhythm-date-short"
+            ).first.evaluate("(el) => getComputedStyle(el).display")
+            full_display = await rhythm_section.locator(
+                ".rhythm-date-full"
+            ).first.evaluate("(el) => getComputedStyle(el).display")
+            assert short_display != "none" and full_display == "none", (
+                short_display,
+                full_display,
+            )
+            await rhythm_section.locator(
+                ".rhythm-table-disclosure > summary"
+            ).click()
+            table = rhythm_section.locator(".rhythm-table")
+            await expect(table).to_be_visible()
+            headers = await table.locator("thead th").all_text_contents()
+            assert [header.strip() for header in headers] == [
+                "Date",
+                "Status",
+                "Gap from previous",
+                "Compared to target",
+            ], headers
+            await expect(table.locator("tbody tr")).to_have_count(9)
+
+            history_rows = page.locator(".history-card")
+            await expect(history_rows).to_have_count(9)
+            row_titles = await page.locator(".history-row-title").all_text_contents()
+            assert all(not title.startswith("Completion ") for title in row_titles)
+            await expect(
+                page.get_by_text("Recorded by overhaul-caregiver").first
+            ).to_be_visible()
+            await expect(
+                page.get_by_text("No member attributed").first
+            ).to_be_visible()
+            gaps = await page.locator(".history-gap").all_text_contents()
+            assert "First recorded" in gaps, gaps
+            assert any("after previous" in gap for gap in gaps), gaps
+            action_names = await page.locator(
+                ".history-row-actions a, .history-row-actions button"
+            ).evaluate_all(
+                "(els) => els.map((el) => el.getAttribute('aria-label'))"
+            )
+            assert len(action_names) == 10, action_names
+            assert len(set(action_names)) == 10, action_names
+            assert sum(
+                name.startswith("Correct completion on ") for name in action_names
+            ) == 9
+            assert sum(
+                name.startswith("Undo correction on ") for name in action_names
+            ) == 1
+            assert all(
+                name in {
+                    f"Correct completion on {date_label(today - timedelta(days=offset))}"
+                    for offset in (35, 30, 24, 18, 13, 9, 5, 2, 0)
+                }
+                or name
+                == f"Undo correction on {date_label(revised_date)}"
+                for name in action_names
+            ), action_names
+
+            note = page.locator(".history-note-text").filter(
+                has_text="Scrubbed shower corners"
+            )
+            await expect(note).to_be_visible()
+            assert await note.text_content() == deep_note
+            note_styles = await note.evaluate(
+                """(el) => {
+                    const noteWrap = el.closest(".history-note");
+                    const card = el.closest(".history-card");
+                    const wrapStyle = getComputedStyle(noteWrap);
+                    const textStyle = getComputedStyle(el);
+                    return {
+                        maxWidth: wrapStyle.maxWidth,
+                        noteWidth: noteWrap.getBoundingClientRect().width,
+                        cardWidth: card.getBoundingClientRect().width,
+                        whiteSpace: textStyle.whiteSpace,
+                        overflowWrap: textStyle.overflowWrap,
+                    };
+                }"""
+            )
+            assert note_styles["maxWidth"] not in ("none", ""), note_styles
+            assert note_styles["noteWidth"] <= note_styles["cardWidth"] * 0.75, note_styles
+            assert note_styles["whiteSpace"] == "pre-wrap", note_styles
+            assert note_styles["overflowWrap"] == "anywhere", note_styles
+
+            edited_card = page.get_by_role("article", name=date_label(revised_date))
+            await expect(edited_card).to_contain_text("Edited")
+            await expect(edited_card).to_contain_text("Correction history (1)")
+            await edited_card.get_by_text("Correction history (1)").click()
+            await expect(edited_card).to_contain_text("Changed by overhaul-caregiver")
+            await edited_card.get_by_role(
+                "button",
+                name=f"Undo correction on {date_label(revised_date)}",
+                exact=True,
+            ).click()
+            await expect(page.locator(".messages")).to_contain_text(
+                "Correction undone."
+            )
+            edited_card = page.get_by_role("article", name=date_label(revised_date))
+            await expect(edited_card).to_contain_text("Edited")
+            await edited_card.get_by_text("Correction history (1)").click()
+            await expect(edited_card).to_contain_text("Undone")
+            await expect(
+                edited_card.get_by_role("button", name="Undo correction", exact=False)
+            ).to_have_count(0)
+
+            async def check_detail_viewport(width, height, at_200_percent=False):
+                await page.set_viewport_size({"width": width, "height": height})
+                await page.goto(f"{base_url}{deep_path}")
+                if at_200_percent:
+                    await page.evaluate(
+                        '() => { document.documentElement.style.fontSize = "200%"; }'
+                    )
+                await page.evaluate(
+                    "() => new Promise((resolve) => requestAnimationFrame(() => resolve()))"
+                )
+                label = ("detail", width, at_200_percent)
+                await assert_no_document_overflow(page, label)
+                vertical = at_200_percent or width <= 768
+                strip_style = await page.locator(".rhythm-strip").evaluate(
+                    "(el) => getComputedStyle(el).display"
+                )
+                assert strip_style == ("grid" if vertical else "flex"), (
+                    label,
+                    strip_style,
+                )
+                short_style = await page.locator(".rhythm-date-short").first.evaluate(
+                    "(el) => getComputedStyle(el).display"
+                )
+                full_style = await page.locator(".rhythm-date-full").first.evaluate(
+                    "(el) => getComputedStyle(el).display"
+                )
+                if vertical:
+                    assert short_style == "none", (label, short_style)
+                    assert full_style != "none", (label, full_style)
+                else:
+                    assert short_style != "none", (label, short_style)
+                    assert full_style == "none", (label, full_style)
+                if not at_200_percent:
+                    await page.locator(".rhythm-table-disclosure > summary").click()
+                    await expect(page.locator(".rhythm-table")).to_be_visible()
+                archive_details = page.locator(".task-lifecycle details.archive-confirm")
+                await archive_details.locator("summary").click()
+                await expect(page.locator(".archive-confirm-panel")).to_be_visible()
+                await assert_no_document_overflow(page, (label, "archive open"))
+                await assert_containers_no_overflow(
+                    page,
+                    [
+                        ".page-shell",
+                        ".task-summary",
+                        ".rhythm-section",
+                        ".rhythm-strip",
+                        ".rhythm-table-wrap",
+                        ".history-card",
+                        ".task-lifecycle",
+                        ".archive-confirm-panel",
+                    ],
+                    label,
+                )
+                if at_200_percent or width == 1280:
+                    buttons = page.locator(".page-heading .task-actions .button")
+                    await expect(buttons).to_have_count(2)
+                    first = await buttons.nth(0).bounding_box()
+                    second = await buttons.nth(1).bounding_box()
+                    assert first is not None and second is not None
+                    assert abs(first["height"] - second["height"]) <= 2, (
+                        label,
+                        first,
+                        second,
+                    )
+                    assert abs(first["y"] - second["y"]) <= 2, (
+                        label,
+                        first,
+                        second,
+                    )
+                if width == 320:
+                    nav_links = page.locator(".mobile-nav a")
+                    await expect(nav_links).to_have_count(3)
+                    boxes = [await nav_links.nth(i).bounding_box() for i in range(3)]
+                    assert all(box is not None for box in boxes), boxes
+                    assert max(box["y"] for box in boxes) - min(
+                        box["y"] for box in boxes
+                    ) <= 2, boxes
+                    for box in boxes:
+                        assert box["x"] >= -1 and box["x"] + box["width"] <= width + 1, box
+                    nav_box = await page.locator(".mobile-nav").bounding_box()
+                    assert nav_box is not None and nav_box["height"] < 90, nav_box
+                    await expect(nav_links.nth(0)).to_have_text("Care tasks")
+                    await expect(nav_links.nth(1)).to_have_text("Calendar")
+                    await expect(nav_links.nth(2)).to_have_text("Members")
+
+            await check_detail_viewport(768, 1024)
+            await check_detail_viewport(390, 844)
+            await check_detail_viewport(320, 568)
+            await check_detail_viewport(1280, 800, at_200_percent=True)
+
+            touch_context = await browser.new_context(
+                viewport={"width": 390, "height": 844}, has_touch=True
+            )
+            touch_page = await touch_context.new_page()
+            touch_page.set_default_timeout(8000)
+            await touch_page.goto(f"{base_url}/login/")
+            await touch_page.get_by_label("Username").fill("overhaul-caregiver")
+            await touch_page.get_by_label("Password", exact=True).fill(
+                "Sensible-care-pass-42!"
+            )
+            await touch_page.get_by_role("button", name="Sign in").click()
+            await expect(touch_page).to_have_url(f"{base_url}/")
+            await touch_page.goto(f"{base_url}{deep_path}")
+            assert await touch_page.evaluate(
+                "window.matchMedia('(any-pointer: coarse)').matches"
+            )
+            for selector in (
+                ".back-link",
+                ".row-action",
+                ".archive-confirm > summary",
+                ".rhythm-table-disclosure > summary",
+                ".revision-history > summary",
+            ):
+                box = await touch_page.locator(selector).first.bounding_box()
+                assert box is not None, selector
+                assert box["height"] >= 44, (selector, box)
+                assert box["width"] >= 44, (selector, box)
+            await assert_no_document_overflow(touch_page, ("touch", 390))
+            await touch_context.close()
+
+            await page.set_viewport_size({"width": 1280, "height": 800})
+            await page.goto(f"{base_url}{deep_path}")
+            archive_details = page.locator(".task-lifecycle details.archive-confirm")
+            archive_summary = archive_details.locator("summary")
+            await expect(archive_details).not_to_have_attribute("open", "")
+            await archive_summary.click()
+            await expect(page.locator(".archive-confirm-panel")).to_be_visible()
+            await expect(page.get_by_role("button", name="Confirm archive")).to_be_visible()
+            await page.keyboard.press("Escape")
+            await expect(page.locator(".archive-confirm-panel")).to_be_hidden()
+            await expect(archive_summary).to_be_focused()
+            await archive_summary.click()
+            await page.get_by_role("button", name="Cancel").click()
+            await expect(page.locator(".archive-confirm-panel")).to_be_hidden()
+            await expect(archive_summary).to_be_focused()
+            await archive_summary.click()
+            await page.get_by_role("button", name="Confirm archive").click()
+            await expect(page).to_have_url(f"{base_url}/")
+            await expect(page.locator(".messages")).to_contain_text("Task archived.")
+            await expect(
+                page.get_by_role("article", name=deep_name)
+            ).to_have_count(0)
+
+            await page.get_by_role("link", name="Archived tasks").click()
+            archived_card = page.get_by_role("article", name=deep_name)
+            await expect(archived_card).to_be_visible()
+            await archived_card.get_by_role("link", name="View history").click()
+            await expect(
+                page.get_by_role("heading", name=deep_name, exact=True)
+            ).to_be_visible()
+            archived_meta = page.locator(".detail-meta-row")
+            await expect(archived_meta).to_contain_text("Archived task")
+            await expect(archived_meta).to_contain_text("Home")
+            await expect(archived_meta).to_contain_text("Cleaning")
+            archived_actions = page.locator(".page-heading .task-actions")
+            await expect(
+                archived_actions.get_by_role("button", name="Restore task")
+            ).to_be_visible()
+            await expect(archived_actions.locator("a, button")).to_have_count(1)
+            await expect(page.locator(".task-lifecycle")).to_have_count(0)
+            archived_summary = page.get_by_role("region", name="Task summary")
+            await expect(archived_summary).to_contain_text("Status")
+            await expect(archived_summary).to_contain_text("Archived")
+            await expect(archived_summary).to_contain_text("No upcoming dates")
+            await expect(archived_summary).not_to_contain_text("Suggested next date")
+            await expect(archived_summary.locator(".summary-footnote")).to_have_count(0)
+            await expect(page.locator(".rhythm-section")).to_be_visible()
+            await expect(
+                page.locator(".rhythm-section .rhythm-item.is-recorded")
+            ).to_have_count(8)
+            await expect(
+                page.locator(".rhythm-section .rhythm-item.is-suggested")
+            ).to_have_count(0)
+            await page.get_by_role("button", name="Restore task").click()
+            await expect(page).to_have_url(f"{base_url}/")
+            await expect(page.get_by_role("article", name=deep_name)).to_be_visible()
+
+            await page.goto(f"{base_url}/tasks/{sparse_task.pk}/")
+            await expect(page.locator(".rhythm-section")).to_have_count(0)
+            sparse_summary = page.get_by_role("region", name="Task summary")
+            await expect(sparse_summary).to_contain_text("Not enough history")
+            await expect(sparse_summary).to_contain_text(
+                "2 recorded completions (needs 3)"
+            )
+
+            await page.goto(f"{base_url}/tasks/{scheduled_task.pk}/")
+            await expect(page.locator(".rhythm-section")).to_be_visible()
+            await expect(
+                page.locator(".rhythm-section .rhythm-item.is-scheduled")
+            ).to_have_count(1)
+            await expect(page.locator(".rhythm-legend")).to_contain_text(
+                "Next date (scheduled)"
+            )
+            scheduled_summary = page.get_by_role("region", name="Task summary")
+            await expect(scheduled_summary).to_contain_text("Schedule")
+            await expect(scheduled_summary).to_contain_text("Next date:")
+            await expect(
+                scheduled_summary.get_by_role("link", name="Update next date")
+            ).to_be_visible()
+            await expect(scheduled_summary.locator(".summary-footnote")).to_have_count(0)
+            scheduled_dot_style = await page.locator(
+                ".rhythm-dot.is-scheduled"
+            ).first.evaluate(
+                """(el) => {
+                    const style = getComputedStyle(el);
+                    return {borderStyle: style.borderTopStyle, background: style.backgroundColor};
+                }"""
+            )
+            assert scheduled_dot_style["borderStyle"] == "solid", scheduled_dot_style
+            assert scheduled_dot_style["background"] == "rgb(245, 238, 220)", (
+                scheduled_dot_style
+            )
+        finally:
+            await browser.close()
+
+
 class HomeCycleBrowserTests(StaticLiveServerTestCase):
     def test_new_member_can_create_account_and_open_empty_household(self):
         async_to_sync(sign_up_and_open_household)(self.live_server_url)
@@ -3969,5 +4520,10 @@ class HomeCycleBrowserTests(StaticLiveServerTestCase):
 
     def test_next_date_scheduling_mobile_and_200_percent_resize(self):
         async_to_sync(next_date_scheduling_mobile_and_200_percent_resize)(
+            self.live_server_url
+        )
+
+    def test_task_detail_design_overhaul_responsive_and_accessible(self):
+        async_to_sync(task_detail_design_overhaul_responsive_and_accessible)(
             self.live_server_url
         )

@@ -158,7 +158,7 @@ class MembershipMiddlewareTests(Slice2BaseTestCase):
         self.assertEqual(unavailable.status_code, 410)
         self.assertNotContains(
             unavailable,
-            "Back to tasks",
+            "Back to care tasks",
             status_code=410,
         )
         self.assertContains(unavailable, reverse("logout"), status_code=410)
@@ -194,7 +194,7 @@ class InvitationReasonTests(Slice2BaseTestCase):
             "already belong to a household",
             status_code=410,
         )
-        self.assertContains(response, "Back to tasks", status_code=410)
+        self.assertContains(response, "Back to care tasks", status_code=410)
         self.assertContains(response, reverse("logout"), status_code=410)
         self.assertNotContains(
             response,
@@ -251,7 +251,7 @@ class CompletionAuditAndNoOpTests(Slice2BaseTestCase):
         self.assertContains(detail, "Edited")
         self.assertContains(detail, "Correction history (1)")
         self.assertContains(detail, "Changed by slice2-member")
-        self.assertContains(detail, "Unattributed")
+        self.assertContains(detail, "No member attributed")
         self.assertContains(detail, self.today.strftime("%b %-d, %Y"))
         self.assertContains(detail, older.strftime("%b %-d, %Y"))
 
@@ -668,7 +668,8 @@ class CompletionNoteFormAndHistoryTests(Slice2BaseTestCase):
             reverse("task_detail", args=[self.task.pk])
         ).content.decode()
         self.assertIn('<details class="revision-note-full">', html)
-        self.assertIn("<summary>Show full note change</summary>", html)
+        self.assertIn("<span>Show full note change</span>", html)
+        self.assertIn('class="icon icon-chevron-down"', html)
         self.assertIn("Previous note", html)
         self.assertIn("New note", html)
         self.assertIn('class="revision-note-full-text"', html)
@@ -1228,7 +1229,7 @@ class SafeNextTests(Slice2BaseTestCase):
                 response = self.client.get(detail_url, {"next": bad_next})
                 self.assertEqual(response.status_code, 200)
                 self.assertNotContains(response, "evil.example")
-                self.assertContains(response, "Back to tasks")
+                self.assertContains(response, "Back to care tasks")
                 self.assertContains(response, f'href="{reverse("schedule")}"')
 
         calendar_next = "/calendar/?month=2026-01"
@@ -1345,7 +1346,7 @@ class SafeNextTests(Slice2BaseTestCase):
                 response = self.client.get(detail_url, {"next": bad_next})
                 self.assertEqual(response.status_code, 200)
                 self.assertEqual(response.context["next"], "")
-                self.assertContains(response, "Back to tasks")
+                self.assertContains(response, "Back to care tasks")
 
         create_url = reverse("completion_create", args=[self.task.pk])
         for index, bad_next in enumerate(malicious_values):
@@ -2143,7 +2144,11 @@ class QuickLogTests(Slice2BaseTestCase):
         self.assertNotContains(schedule, "Edit task")
         detail = self.client.get(reverse("task_detail", args=[self.task.pk]))
         self.assertContains(detail, "Archive task")
-        self.assertContains(detail, 'data-confirm="Archive Care? You can restore it later."')
+        self.assertContains(detail, '<section class="task-lifecycle"')
+        self.assertContains(detail, '<details class="archive-confirm">')
+        self.assertContains(detail, "Archive Care?")
+        self.assertContains(detail, "Confirm archive")
+        self.assertNotContains(detail, "data-confirm=")
         self.assertContains(detail, "button-quiet button-danger")
 
     def test_quick_log_validation_rejects_bad_dates_users_and_tasks(self):
@@ -2863,7 +2868,7 @@ class ScheduleAndDetailNextDateTests(Slice2BaseTestCase):
         response = self.client.get(reverse("schedule"))
         self.assertContains(
             response,
-            "See how long it has been since each task was last done. Suggested dates are estimates, not deadlines; next-date tasks show the next date you recorded.",
+            "See how long it has been since each care task was last done. Suggested dates are estimates, not deadlines; next-date tasks show the next date you recorded.",
         )
         html = response.content.decode()
 
@@ -3019,7 +3024,7 @@ class ScheduleAndDetailNextDateTests(Slice2BaseTestCase):
         detail = self.client.get(detail_url, {"next": calendar_next})
         detail_html = detail.content.decode()
         self.assertIn(
-            f'Next date: <time datetime="{next_date.isoformat()}">{next_date.strftime("%b %-d, %Y")}</time>',
+            f'<span class="visually-hidden">Next date: </span><time datetime="{next_date.isoformat()}">{next_date.strftime("%b %-d, %Y")}</time>',
             detail_html,
         )
         self.assertIn(

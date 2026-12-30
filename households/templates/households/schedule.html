@@ -1,20 +1,20 @@
 {% extends "households/base.html" %}
-{% block title %}Tasks · HomeCycle{% endblock %}
+{% block title %}Care tasks · HomeCycle{% endblock %}
 {% block content %}
 <section class="page-heading" aria-labelledby="home-title">
     <div class="page-heading-copy">
-        <h1 id="home-title">Tasks</h1>
-        <p class="intro">See how long it has been since each task was last done. Suggested dates are estimates, not deadlines; next-date tasks show the next date you recorded.</p>
+        <h1 id="home-title">Care tasks</h1>
+        <p class="intro">See how long it has been since each care task was last done. Suggested dates are estimates, not deadlines; next-date tasks show the next date you recorded.</p>
     </div>
     {% if tasks %}<a class="button button-primary" href="{% url 'task_create' %}">Add a task</a>{% endif %}
 </section>
 
 {% if tasks %}
-    <section class="task-list" aria-label="Active tasks">
+    <section class="task-list" aria-label="Active care tasks">
         {% for task in tasks %}
             <article class="task-card" aria-labelledby="task-title-{{ task.pk }}">
                 <div class="task-card-copy">
-                    <p class="task-kind">{% if task.category %}{{ task.category.display_label }}{% else %}Shared care task{% endif %}</p>
+                    {% if task.category %}<p class="task-kind">{{ task.category.display_label }}</p>{% endif %}
                     <h2 id="task-title-{{ task.pk }}"><a href="{% url 'task_detail' task.pk %}?next={{ next_path|urlencode }}">{{ task.name }}</a></h2>
                     {% if task.last_completed_on %}
                         <p class="task-status">
@@ -78,8 +78,8 @@
 {% else %}
     <section class="empty-state" aria-labelledby="empty-title">
         <div class="empty-icon" aria-hidden="true">{% include "households/_icon.html" with icon="tasks" %}</div>
-        <h2 id="empty-title">No tasks yet</h2>
-        <p>Add a household task to start a shared last-done record.</p>
+        <h2 id="empty-title">No care tasks yet</h2>
+        <p>Add a care task to start a shared last-done record.</p>
         <div class="task-actions">
             <a class="button button-primary" href="{% url 'task_create' %}">Add your first task</a>
             <a class="button button-quiet" href="{% url 'household_members' %}">Invite a household member</a>
