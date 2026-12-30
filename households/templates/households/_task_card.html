@@ -24,11 +24,9 @@
                 <span class="task-interval">No target set</span>
             {% endif %}
             {% if task.observed_median_days != None %}
-                <span class="meta-sep" aria-hidden="true">·</span>
-                <span class="task-cadence">Usually every {{ task.observed_median_display }} <span class="meta-sep" aria-hidden="true">·</span> {{ task.completion_date_count }} recorded</span>
+                <span class="task-cadence"><span class="meta-sep" aria-hidden="true">·</span>&nbsp;Usually every {{ task.observed_median_display }}&nbsp;<span class="meta-sep" aria-hidden="true">·</span>&nbsp;{{ task.completion_date_count }} recorded</span>
             {% elif task.completion_date_count %}
-                <span class="meta-sep" aria-hidden="true">·</span>
-                <span class="task-cadence">{{ task.completion_date_count }} recorded</span>
+                <span class="task-cadence"><span class="meta-sep" aria-hidden="true">·</span>&nbsp;{{ task.completion_date_count }} recorded</span>
             {% endif %}
         </p>
     </div>

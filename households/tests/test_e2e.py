@@ -6051,6 +6051,151 @@ async def long_unbroken_task_names_fit_card_surfaces(base_url):
             await browser.close()
 
 
+async def rhythm_separators_stay_attached_across_breakpoints(base_url):
+    async with async_playwright() as playwright:
+        browser = await playwright.chromium.launch(headless=True)
+        try:
+            user = await sync_to_async(User.objects.create_user)(
+                username="rhythm-sep-owner",
+                password="Sensible-care-pass-42!",
+            )
+            household = await sync_to_async(Household.objects.create)()
+            await sync_to_async(Membership.objects.create)(
+                user=user, household=household
+            )
+            today = timezone.localdate()
+            bed_task = await sync_to_async(Task.objects.create)(
+                household=household,
+                name="Change the bed linen",
+                scheduling_mode=Task.SchedulingMode.NEXT_DATE,
+            )
+            for offset in (12, 6, 0):
+                await sync_to_async(Completion.objects.create)(
+                    task=bed_task,
+                    completed_on=today - timedelta(days=offset),
+                )
+            single_task = await sync_to_async(Task.objects.create)(
+                household=household,
+                name="Single log care",
+                target_interval_days=7,
+            )
+            await sync_to_async(Completion.objects.create)(
+                task=single_task,
+                completed_on=today - timedelta(days=1),
+            )
+
+            page = await browser.new_page(viewport={"width": 1280, "height": 800})
+            page.set_default_timeout(8000)
+            await page.goto(f"{base_url}/login/")
+            await page.get_by_label("Username").fill("rhythm-sep-owner")
+            await page.get_by_label("Password").fill("Sensible-care-pass-42!")
+            await page.get_by_role("button", name="Sign in").click()
+            await expect(page).to_have_url(f"{base_url}/")
+
+            for width, height, at_200_percent in (
+                (1280, 800, False),
+                (1280, 800, True),
+                (390, 844, False),
+                (390, 844, True),
+            ):
+                await page.set_viewport_size({"width": width, "height": height})
+                await page.goto(f"{base_url}/")
+                if at_200_percent:
+                    await page.evaluate(
+                        '() => { document.documentElement.style.fontSize = "200%"; }'
+                    )
+                await page.evaluate("() => document.fonts.ready")
+                await page.evaluate(
+                    "() => new Promise((resolve) => requestAnimationFrame(() => resolve()))"
+                )
+                metrics = await page.evaluate(
+                    r"""() => {
+                        const lines = [...document.querySelectorAll(".task-rhythm-line")];
+                        const directMetaSep = document.querySelectorAll(
+                            ".task-rhythm-line > .meta-sep"
+                        ).length;
+                        const separators = [];
+                        for (const line of lines) {
+                            for (const sep of line.querySelectorAll(".meta-sep")) {
+                                const insideCadence = Boolean(sep.closest(".task-cadence"));
+                                const sepRect = sep.getBoundingClientRect();
+                                const nextNode = sep.nextSibling;
+                                let nextRect = null;
+                                if (nextNode && nextNode.nodeType === Node.TEXT_NODE) {
+                                    const text = nextNode.textContent;
+                                    let start = 0;
+                                    while (start < text.length && /\s/.test(text[start])) {
+                                        start += 1;
+                                    }
+                                    if (start < text.length) {
+                                        const range = document.createRange();
+                                        range.setStart(nextNode, start);
+                                        range.setEnd(nextNode, Math.min(text.length, start + 1));
+                                        nextRect = range.getBoundingClientRect();
+                                    }
+                                }
+                                const sameLine = Boolean(
+                                    nextRect
+                                        && sepRect.top < nextRect.bottom - 1
+                                        && sepRect.bottom > nextRect.top + 1
+                                        && nextRect.left >= sepRect.left
+                                );
+                                separators.push({
+                                    insideCadence,
+                                    sameLine,
+                                    sepWidth: sepRect.width,
+                                    sepHeight: sepRect.height,
+                                    sepTop: sepRect.top,
+                                    sepBottom: sepRect.bottom,
+                                    sepLeft: sepRect.left,
+                                    sepRight: sepRect.right,
+                                    nextTop: nextRect ? nextRect.top : null,
+                                    nextBottom: nextRect ? nextRect.bottom : null,
+                                    nextText: nextNode ? nextNode.textContent : null,
+                                });
+                            }
+                        }
+                        return {
+                            directMetaSep,
+                            lineCount: lines.length,
+                            lineTexts: lines.map((line) =>
+                                line.textContent.replace(/\s+/g, " ").trim()
+                            ),
+                            separatorCount: separators.length,
+                            separators,
+                            overflow: lines.map((line) => line.scrollWidth - line.clientWidth),
+                            scrollWidth: document.documentElement.scrollWidth,
+                            innerWidth: window.innerWidth,
+                        };
+                    }"""
+                )
+                label = (width, at_200_percent)
+                assert metrics["lineCount"] == 2, (label, metrics)
+                assert metrics["directMetaSep"] == 0, (label, metrics)
+                assert metrics["separatorCount"] == 3, (label, metrics)
+                assert metrics["scrollWidth"] <= metrics["innerWidth"], (
+                    label,
+                    metrics,
+                )
+                assert all(overflow <= 1 for overflow in metrics["overflow"]), (
+                    label,
+                    metrics,
+                )
+                for separator in metrics["separators"]:
+                    assert separator["insideCadence"], (label, separator)
+                    assert separator["sameLine"], (label, separator)
+                    assert separator["sepWidth"] > 0 and separator["sepHeight"] > 0, (
+                        label,
+                        separator,
+                    )
+                joined = " | ".join(metrics["lineTexts"])
+                assert "Usually every 6 days" in joined, (label, joined)
+                assert "3 recorded" in joined, (label, joined)
+                assert "1 recorded" in joined, (label, joined)
+        finally:
+            await browser.close()
+
+
 class HomeCycleBrowserTests(StaticLiveServerTestCase):
     def test_new_member_can_create_account_and_open_empty_household(self):
         async_to_sync(sign_up_and_open_household)(self.live_server_url)
@@ -6178,5 +6323,10 @@ class HomeCycleBrowserTests(StaticLiveServerTestCase):
 
     def test_long_unbroken_task_names_fit_card_surfaces(self):
         async_to_sync(long_unbroken_task_names_fit_card_surfaces)(
+            self.live_server_url
+        )
+
+    def test_rhythm_separators_stay_attached_across_breakpoints(self):
+        async_to_sync(rhythm_separators_stay_attached_across_breakpoints)(
             self.live_server_url
         )

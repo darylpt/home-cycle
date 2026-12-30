@@ -3583,6 +3583,62 @@ class CareTasksLandingRedesignTests(TestCase):
         )
 
 
+    def test_rhythm_line_separators_stay_inside_cadence_with_glued_spaces(self):
+        next_task = self._task(
+            "Change the bed linen",
+            scheduling_mode=Task.SchedulingMode.NEXT_DATE,
+        )
+        for offset in (12, 6, 0):
+            Completion.objects.create(
+                task=next_task,
+                completed_on=self.today - timedelta(days=offset),
+            )
+        count_task = self._task("Single log care", target_interval_days=7)
+        Completion.objects.create(
+            task=count_task, completed_on=self.today - timedelta(days=1)
+        )
+
+        response = self.client.get(reverse("schedule"))
+        html = response.content.decode()
+        rhythms = re.findall(r'<p class="task-rhythm-line">(.*?)</p>', html, re.S)
+        self.assertEqual(len(rhythms), 2)
+
+        for rhythm in rhythms:
+            self.assertNotRegex(rhythm, r'^\s*<span class="meta-sep"')
+            self.assertNotRegex(rhythm, r"</span>\s*<span class=\"meta-sep\"")
+            separators = list(
+                re.finditer(r'<span class="meta-sep"[^>]*>·</span>', rhythm)
+            )
+            self.assertTrue(separators, rhythm)
+            for separator in separators:
+                prefix = rhythm[: separator.start()]
+                self.assertTrue(
+                    prefix.endswith('<span class="task-cadence">')
+                    or prefix.endswith("&nbsp;"),
+                    rhythm,
+                )
+                self.assertTrue(rhythm[separator.end() :].startswith("&nbsp;"), rhythm)
+            self.assertEqual(
+                rhythm.count('class="meta-sep"'),
+                rhythm.count('<span class="meta-sep" aria-hidden="true">·</span>'),
+            )
+        self.assertEqual(html.count('<span class="task-cadence">'), 2)
+
+        next_card = self._card(html, next_task)
+        self.assertIn("Usually every 6 days", next_card)
+        self.assertIn("3 recorded", next_card)
+        self.assertIn(
+            '<span class="meta-sep" aria-hidden="true">·</span>&nbsp;Usually every',
+            next_card,
+        )
+        count_card = self._card(html, count_task)
+        self.assertIn("1 recorded", count_card)
+        self.assertIn(
+            '<span class="meta-sep" aria-hidden="true">·</span>&nbsp;1 recorded',
+            count_card,
+        )
+
+
 class TopLevelHeaderDeDuplicationTests(TestCase):
     def setUp(self):
         self.user = User.objects.create_user(
