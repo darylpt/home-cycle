@@ -4952,6 +4952,22 @@ async def care_tasks_landing_redesign_responsive_and_accessible(base_url):
                 await page.locator("body").inner_text()
             ).count("Suggested dates are estimates") == 1
 
+            await page.set_viewport_size({"width": 390, "height": 844})
+            await page.goto(f"{base_url}/")
+            active_water = page.get_by_role("article", name="Water Indoor Herbs")
+            await expect(active_water.locator(".quick-log-form")).to_be_visible()
+            await expect(
+                active_water.locator(".date-chip.is-suggested")
+            ).to_be_visible()
+            await expect(active_water).to_contain_text("Target: every 1 day")
+            await expect(active_water).to_contain_text("Median 1 day (4 logs)")
+            active_water_box = await active_water.bounding_box()
+            assert active_water_box is not None and active_water_box["height"] <= 220, (
+                active_water_box
+            )
+            await page.set_viewport_size({"width": 1280, "height": 800})
+            await page.goto(f"{base_url}/")
+
             # Full-form far-future next-date log.
             far_card = page.get_by_role("article", name="Far Future Follow-up")
             await expect(far_card).to_contain_text("Next-date schedule")
@@ -5094,7 +5110,8 @@ async def care_tasks_landing_redesign_responsive_and_accessible(base_url):
             )
             water_card = page.get_by_role("article", name="Water Indoor Herbs")
             await expect(water_card).to_contain_text("Target: every 1 day")
-            await expect(water_card).to_contain_text("Usually every 1 day")
+            await expect(water_card).to_contain_text("Median 1 day (5 logs)")
+            await expect(water_card).not_to_contain_text("Usually every")
             await expect(water_card).not_to_contain_text("1 days")
             await expect(water_card.locator(".button-primary")).to_have_count(0)
             await expect(

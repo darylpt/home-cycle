@@ -392,7 +392,7 @@ h3 { letter-spacing: -0.02em; }
     justify-content: flex-end;
     flex-direction: column;
     align-items: flex-end;
-    gap: 0.3rem;
+    gap: 0.5rem;
 }
 .task-card.is-archived .task-actions {
     flex-direction: row;

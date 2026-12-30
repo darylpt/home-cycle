@@ -1461,6 +1461,7 @@ class TokenContrastAndCssGuardTests(TestCase):
         self.assertIn("align-items: center;", base_title_link_rule)
         self.assertIn(".card-action-link {", css)
         self.assertIn("min-height: 28px;", self._rule(css, ".card-action-link"))
+        self.assertIn("gap: 0.5rem;", self._rule(css, ".task-card .task-actions"))
         coarse_block = css.split("@media (any-pointer: coarse)", 1)[1].split(
             "@media (max-width: 60em)", 1
         )[0]
@@ -3048,12 +3049,13 @@ class CareTasksLandingRedesignTests(TestCase):
             return self._card(html, task)
 
         self.assertIn("Target: every 1 day", card(one))
-        self.assertIn("Usually every 1 day (3 recorded)", card(one))
+        self.assertIn("Median 1 day (3 logs)", card(one))
         self.assertNotIn("1 days", card(one))
+        self.assertNotIn("Usually every", html)
         self.assertIn("Target: every 4 days", card(fractional))
-        self.assertIn("Usually every 3.5 days (3 recorded)", card(fractional))
+        self.assertIn("Median 3.5 days (3 logs)", card(fractional))
         self.assertIn("Target: every 45 days", card(long_running))
-        self.assertIn("Usually every 45 days (3 recorded)", card(long_running))
+        self.assertIn("Median 45 days (3 logs)", card(long_running))
         self.assertIn("Not enough history (1 date)", card(one_date))
         self.assertNotIn("(1 dates)", card(one_date))
         self.assertIn("Not enough history (2 dates)", card(two_dates))
@@ -3199,7 +3201,7 @@ class CareTasksLandingRedesignTests(TestCase):
         self.assertIn("Suggested:", suggested_card)
         self.assertIn('<span class="visually-hidden"> (estimate)</span>', suggested_card)
         self.assertIn("Target: every 3 days", suggested_card)
-        self.assertIn("Usually every 2.5 days (3 recorded)", suggested_card)
+        self.assertIn("Median 2.5 days (3 logs)", suggested_card)
         self.assertIn('class="quick-log-form"', suggested_card)
         for hidden in (
             f'name="completed_on" value="{self.today.isoformat()}"',

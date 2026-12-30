@@ -25,7 +25,7 @@
             {% endif %}
             <span class="meta-sep" aria-hidden="true">·</span>
             {% if task.observed_median_days != None %}
-                <span class="task-cadence">Usually every {{ task.observed_median_display }} ({{ task.completion_date_count }} recorded)</span>
+                <span class="task-cadence">Median {{ task.observed_median_display }} ({{ task.completion_date_count }} logs)</span>
             {% elif task.completion_date_count %}
                 <span class="task-cadence">Not enough history ({{ task.completion_date_count }} date{{ task.completion_date_count|pluralize }})</span>
             {% else %}
