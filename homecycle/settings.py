@@ -66,10 +66,26 @@ AUTH_PASSWORD_VALIDATORS = [
 ]
 
 def resolve_time_zone(value=None):
-    time_zone = value or os.environ.get("HOUSEHOLD_TIMEZONE", "UTC")
+    if value is None:
+        raw_value = os.environ.get("HOUSEHOLD_TIMEZONE")
+        if raw_value is None or not raw_value.strip():
+            return "UTC"
+        time_zone = raw_value.strip()
+    else:
+        time_zone = value.strip() if isinstance(value, str) else str(value).strip()
+        if not time_zone:
+            raise RuntimeError("HOUSEHOLD_TIMEZONE must not be empty.")
+    if (
+        time_zone.startswith("/")
+        or time_zone.endswith("/")
+        or ".." in time_zone.split("/")
+    ):
+        raise RuntimeError(
+            f"HOUSEHOLD_TIMEZONE is not a valid IANA time zone: {time_zone!r}"
+        )
     try:
         ZoneInfo(time_zone)
-    except ZoneInfoNotFoundError as exc:
+    except (ZoneInfoNotFoundError, ValueError) as exc:
         raise RuntimeError(
             f"HOUSEHOLD_TIMEZONE is not a valid IANA time zone: {time_zone!r}"
         ) from exc

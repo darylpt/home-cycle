@@ -14,9 +14,8 @@
 
 <div class="calendar-layout">
     <details class="calendar-filters" data-calendar-filters open>
-        <summary>Filter tasks</summary>
+        <summary><span class="filter-summary-label">Filter tasks</span>{% if filter_status %}<span class="filter-status">{{ filter_status }}</span>{% endif %}</summary>
         <div class="calendar-filters-body">
-                {% if filter_status %}<p class="filter-status">{{ filter_status }}</p>{% endif %}
                 <a class="button button-quiet filter-reset" href="{{ all_tasks_url }}">All tasks</a>
                 <nav class="filter-group" aria-label="Filter by category">
                     <h2>Categories</h2>

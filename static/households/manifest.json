@@ -21,7 +21,7 @@
       "purpose": "any"
     },
     {
-      "src": "/static/households/icon-512.png",
+      "src": "/static/households/icon-512-maskable.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "maskable"

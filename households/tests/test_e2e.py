@@ -1,5 +1,4 @@
 import hashlib
-import re
 from datetime import timedelta
 
 from asgiref.sync import async_to_sync, sync_to_async
@@ -91,6 +90,12 @@ async def signup_exposes_installable_pwa(base_url):
             )
             assert any(
                 icon["sizes"] == "512x512" and icon["src"].endswith(".png")
+                for icon in png_icons
+            )
+            assert any(
+                icon["sizes"] == "512x512"
+                and icon["purpose"] == "maskable"
+                and icon["src"].endswith("icon-512-maskable.png")
                 for icon in png_icons
             )
             apple_icon = await page.locator('link[rel="apple-touch-icon"]').get_attribute(
@@ -385,7 +390,10 @@ async def household_invitations_sharing_and_removal(base_url):
     async with async_playwright() as playwright:
         browser = await playwright.chromium.launch(headless=True)
         try:
-            owner = await browser.new_page()
+            owner_context = await browser.new_context(
+                permissions=["clipboard-read", "clipboard-write"]
+            )
+            owner = await owner_context.new_page()
             owner.on("dialog", accept_confirmation)
             await owner.goto(f"{base_url}/signup/")
             await owner.get_by_label("Username").fill("member-inviter")
@@ -410,7 +418,7 @@ async def household_invitations_sharing_and_removal(base_url):
             await expect(owner.get_by_text("expires in seven days")).to_be_visible()
             await owner.get_by_role("button", name="Copy link").click()
             await expect(owner.locator("[data-copy-status]")).to_have_text(
-                re.compile(r"Link copied\.|Copy failed")
+                "Link copied."
             )
 
             invitee = await browser.new_page()
@@ -701,6 +709,13 @@ async def global_calendar_filters_classified_tasks_and_keeps_undated_tasks(base_
             await task_filters.get_by_role("link", name="Maki bath", exact=True).click()
             await expect(page.get_by_text("Showing Maki bath", exact=True)).to_be_visible()
             await expect(page.locator(".calendar-grid").get_by_role("link", name="Maki bath")).to_have_count(expected_bath_entries)
+
+            await page.set_viewport_size({"width": 390, "height": 844})
+            filters = page.locator("[data-calendar-filters]")
+            await expect(filters).not_to_have_attribute("open", "")
+            await expect(
+                page.get_by_text("Showing Maki bath", exact=True)
+            ).to_be_visible()
 
             await page.set_viewport_size({"width": 768, "height": 1024})
             await page.get_by_role("link", name="Calendar").click()

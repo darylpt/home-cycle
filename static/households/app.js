@@ -1,7 +1,30 @@
 (() => {
     if ("serviceWorker" in navigator) {
-        window.addEventListener("load", () => {
-            navigator.serviceWorker.register("/service-worker.js", { scope: "/" });
+        window.addEventListener("load", async () => {
+            try {
+                if (navigator.serviceWorker.getRegistrations) {
+                    const registrations =
+                        await navigator.serviceWorker.getRegistrations();
+                    await Promise.all(
+                        registrations
+                            .filter((registration) =>
+                                new URL(registration.scope).pathname.startsWith(
+                                    "/static/households/"
+                                )
+                            )
+                            .map((registration) => registration.unregister())
+                    );
+                }
+            } catch (error) {
+                // Ignore legacy cleanup errors and still try registering.
+            }
+            try {
+                await navigator.serviceWorker.register("/service-worker.js", {
+                    scope: "/",
+                });
+            } catch (error) {
+                // Registration is best effort; the app still works online.
+            }
         });
     }
 

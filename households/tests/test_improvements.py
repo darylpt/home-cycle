@@ -9,12 +9,18 @@ from urllib.parse import quote
 
 from django.contrib.auth.models import User
 from django.db import IntegrityError
+from django.db.models.query import QuerySet
 from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
 from homecycle.settings import resolve_time_zone
-from households.forms import CompletionForm, SignUpForm, TaskForm
+from households.forms import (
+    CompletionForm,
+    HomeCycleAuthenticationForm,
+    SignUpForm,
+    TaskForm,
+)
 from households.models import (
     Completion,
     CompletionRevision,
@@ -33,11 +39,34 @@ class SettingsTimezoneTests(TestCase):
             self.assertEqual(resolve_time_zone(), "UTC")
         with patch.dict(os.environ, {"HOUSEHOLD_TIMEZONE": "Asia/Manila"}, clear=True):
             self.assertEqual(resolve_time_zone(), "Asia/Manila")
-        self.assertEqual(resolve_time_zone("Europe/London"), "Europe/London")
+        with patch.dict(os.environ, {"HOUSEHOLD_TIMEZONE": ""}, clear=True):
+            self.assertEqual(resolve_time_zone(), "UTC")
+        with patch.dict(os.environ, {"HOUSEHOLD_TIMEZONE": "   "}, clear=True):
+            self.assertEqual(resolve_time_zone(), "UTC")
+        with patch.dict(os.environ, {"HOUSEHOLD_TIMEZONE": " Asia/Manila "}, clear=True):
+            self.assertEqual(resolve_time_zone(), "Asia/Manila")
+        self.assertEqual(resolve_time_zone(" Europe/London "), "Europe/London")
 
     def test_resolve_time_zone_rejects_invalid_zone(self):
+        for value in (
+            "Not/A_Real_Zone",
+            "/UTC",
+            "Asia/Manila/",
+            "../UTC",
+            "Asia//Manila",
+        ):
+            with self.subTest(value=value):
+                with self.assertRaises(RuntimeError):
+                    resolve_time_zone(value)
+        with patch.dict(os.environ, {"HOUSEHOLD_TIMEZONE": "/UTC"}, clear=True):
+            with self.assertRaises(RuntimeError):
+                resolve_time_zone()
+
+    def test_resolve_time_zone_explicit_empty_string_raises(self):
         with self.assertRaises(RuntimeError):
-            resolve_time_zone("Not/A_Real_Zone")
+            resolve_time_zone("")
+        with self.assertRaises(RuntimeError):
+            resolve_time_zone("   ")
 
 
 class TimezoneBoundaryTests(TestCase):
@@ -171,38 +200,31 @@ class DuplicateRaceTests(TestCase):
         self.assertFalse(CompletionRevision.objects.exists())
         self.assertEqual(self.task.completions.count(), 2)
 
+    def _move_completion_and_get_revision(self, moved):
+        self.client.post(
+            reverse("completion_edit", args=[self.task.pk, self.completion.pk]),
+            {"completed_on": moved.isoformat(), "attributed_to": ""},
+        )
+        return CompletionRevision.objects.get(completion=self.completion)
+
     def test_undo_duplicate_date_race_returns_error_message(self):
         moved = self.today - timedelta(days=1)
-        original_valid = CompletionForm.is_valid
+        revision = self._move_completion_and_get_revision(moved)
+        # Simulate a conflicting completion existing on the restore date; the
+        # first exists() check is forced to miss the race, then the save hits
+        # the unique constraint and the handler rechecks.
+        Completion.objects.create(task=self.task, completed_on=self.today)
+        original_exists = QuerySet.exists
 
-        def validate(form):
-            return original_valid(form)
+        def exists_during_race(queryset):
+            if queryset.model is Completion:
+                exists_during_race.completion_calls += 1
+                if exists_during_race.completion_calls == 1:
+                    return False
+            return original_exists(queryset)
 
-        with patch.object(CompletionForm, "is_valid", validate):
-            edit_response = self.client.post(
-                reverse("completion_edit", args=[self.task.pk, self.completion.pk]),
-                {"completed_on": moved.isoformat(), "attributed_to": ""},
-            )
-        self.assertEqual(edit_response.status_code, 302)
-        revision = CompletionRevision.objects.get(completion=self.completion)
-
-        original_save = Completion.save
-        inserted = False
-
-        def save_with_conflict(completion, *args, **kwargs):
-            nonlocal inserted
-            if (
-                not inserted
-                and completion.pk == self.completion.pk
-                and completion.completed_on == self.today
-            ):
-                inserted = True
-                Completion.objects.bulk_create(
-                    [Completion(task=self.task, completed_on=self.today)]
-                )
-            return original_save(completion, *args, **kwargs)
-
-        with patch.object(Completion, "save", save_with_conflict):
+        exists_during_race.completion_calls = 0
+        with patch.object(QuerySet, "exists", exists_during_race):
             response = self.client.post(
                 reverse(
                     "completion_undo",
@@ -219,6 +241,22 @@ class DuplicateRaceTests(TestCase):
         revision.refresh_from_db()
         self.assertEqual(self.completion.completed_on, moved)
         self.assertIsNone(revision.undone_at)
+
+    def test_undo_integrity_error_without_conflict_is_reraised(self):
+        moved = self.today - timedelta(days=1)
+        revision = self._move_completion_and_get_revision(moved)
+        with patch.object(
+            Completion,
+            "save",
+            side_effect=IntegrityError("forced integrity failure"),
+        ):
+            with self.assertRaises(IntegrityError):
+                self.client.post(
+                    reverse(
+                        "completion_undo",
+                        args=[self.task.pk, self.completion.pk, revision.pk],
+                    )
+                )
 
 
 class ArchivedDetailTests(TestCase):
@@ -263,6 +301,28 @@ class PublicPwaAndAssetTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "You are offline")
         self.assertContains(response, 'rel="apple-touch-icon"')
+        self.assertNotIn("Cookie", response.get("Vary", ""))
+
+    def test_offline_page_is_context_free_for_authenticated_clients(self):
+        user = User.objects.create_user(username="offline-user", password="Offline-pass-42!")
+        household = Household.objects.create()
+        Membership.objects.create(user=user, household=household)
+        self.client.force_login(user)
+        create_response = self.client.post(reverse("invitation_create"))
+        self.assertEqual(create_response.status_code, 302)
+
+        offline_response = self.client.get(reverse("offline"))
+        self.assertEqual(offline_response.status_code, 200)
+        html = offline_response.content.decode()
+        self.assertNotIn("offline-user", html)
+        self.assertNotIn("csrfmiddlewaretoken", html)
+        self.assertNotIn("Invitation link created", html)
+        self.assertNotIn("Cookie", offline_response.get("Vary", ""))
+        self.assertNotIn("Sign out", html)
+
+        members_response = self.client.get(reverse("household_members"))
+        self.assertEqual(members_response.status_code, 200)
+        self.assertContains(members_response, "Invitation link created")
 
     def test_service_worker_is_root_scoped_and_serves_offline_strategy(self):
         response = self.client.get("/service-worker.js")
@@ -273,6 +333,11 @@ class PublicPwaAndAssetTests(TestCase):
         self.assertIn("/offline/", body)
         self.assertIn("navigate", body)
         self.assertIn("caches.match(request)", body)
+        self.assertIn('credentials: "omit"', body)
+        self.assertIn("503", body)
+        self.assertIn("event.waitUntil", body)
+        self.assertIn("addAll(PRECACHE_REQUESTS)", body)
+        self.assertIn("cache.put(request, copy)", body)
 
     def test_manifest_has_png_icons_and_base_has_metadata(self):
         manifest_path = (
@@ -291,12 +356,34 @@ class PublicPwaAndAssetTests(TestCase):
             any(icon["sizes"] == "192x192" for icon in png_icons)
         )
         self.assertTrue(
-            any(icon["sizes"] == "512x512" for icon in png_icons)
+            any(
+                icon["sizes"] == "512x512"
+                and icon["purpose"] == "any"
+                for icon in png_icons
+            )
+        )
+        self.assertTrue(
+            any(
+                icon["sizes"] == "512x512"
+                and icon["purpose"] == "maskable"
+                and icon["src"].endswith("icon-512-maskable.png")
+                for icon in png_icons
+            )
         )
         self.assertTrue(any(icon["type"] == "image/svg+xml" for icon in manifest["icons"]))
         static_dir = manifest_path.parent
-        for name in ("icon-192.png", "icon-512.png", "apple-touch-icon.png"):
-            self.assertTrue((static_dir / name).is_file())
+        for name in (
+            "icon-192.png",
+            "icon-512.png",
+            "icon-512-maskable.png",
+            "apple-touch-icon.png",
+        ):
+            png_path = static_dir / name
+            self.assertTrue(png_path.is_file())
+            data = png_path.read_bytes()
+            self.assertEqual(data[:8], b"\x89PNG\r\n\x1a\n")
+            # PNG IHDR color type 2 means opaque RGB with no alpha channel.
+            self.assertEqual(data[25], 2)
 
         page = self.client.get(reverse("signup"))
         self.assertContains(page, 'name="description"')
@@ -332,10 +419,19 @@ class FormAndTemplateImprovementTests(TestCase):
         form = SignUpForm()
         self.assertNotIn("autofocus", form.fields["username"].widget.attrs)
         self.assertEqual(
+            form.fields["username"].widget.attrs["autocomplete"], "username"
+        )
+        self.assertEqual(
             form.fields["username"].widget.attrs["spellcheck"], "false"
         )
         self.assertEqual(
             form.fields["username"].widget.attrs["autocapitalize"], "none"
+        )
+        login_form = HomeCycleAuthenticationForm()
+        self.assertNotIn("autofocus", login_form.fields["username"].widget.attrs)
+        self.assertEqual(
+            login_form.fields["username"].widget.attrs["autocomplete"],
+            "username",
         )
 
         self.client.logout()
@@ -359,10 +455,14 @@ class FormAndTemplateImprovementTests(TestCase):
     def test_task_edit_uses_context_intro_and_archive_confirm_and_danger_class(self):
         edit = self.client.get(reverse("task_edit", args=[self.task.pk]))
         self.assertContains(edit, "Update how this task is named, targeted, or classified.")
+        self.assertNotContains(edit, "+ Add task")
+        create = self.client.get(reverse("task_create"))
+        self.assertNotContains(create, "+ Add task")
         schedule = self.client.get(reverse("schedule"))
         html = schedule.content.decode()
         self.assertIn("data-confirm=", html)
         self.assertIn("button-danger", html)
+        self.assertNotContains(schedule, "+ Add task")
 
     def test_calendar_filters_are_before_calendar_and_heading_hierarchy(self):
         TaskCategory.resolve(self.household, "Dogs", "Bath")
@@ -375,6 +475,12 @@ class FormAndTemplateImprovementTests(TestCase):
             html.index('class="calendar-main"'),
         )
         self.assertEqual(html.count("Showing Care"), 1)
+        summary_match = re.search(r"<summary>(.*?)</summary>", html, re.S)
+        self.assertIsNotNone(summary_match)
+        self.assertIn("Showing Care", summary_match.group(1))
+        self.assertNotIn(
+            '<p class="filter-status">', html
+        )
         self.assertIn("<h2>Categories</h2>", html)
         self.assertNotIn("<h3>Categories</h3>", html)
 

@@ -27,7 +27,7 @@
                     <a href="{% url 'household_members' %}" aria-label="Household members"{% if current == 'household_members' %} aria-current="page"{% endif %}>Members</a>
                 </nav>
                 <div class="account-menu">
-                    {% if current != 'schedule' %}<a class="button button-primary nav-add-task" href="{% url 'task_create' %}">+ Add task</a>{% endif %}
+                    {% if current != 'schedule' and current != 'task_create' and current != 'task_edit' %}<a class="button button-primary nav-add-task" href="{% url 'task_create' %}">+ Add task</a>{% endif %}
                     <span class="account-name">{{ request.user.username }}</span>
                     <form action="{% url 'logout' %}" method="post">
                         {% csrf_token %}

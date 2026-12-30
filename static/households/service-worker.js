@@ -1,4 +1,4 @@
-const CACHE_NAME = "homecycle-static-v2";
+const CACHE_NAME = "homecycle-static-v3";
 const OFFLINE_URL = "/offline/";
 const PRECACHE_URLS = [
     OFFLINE_URL,
@@ -7,15 +7,19 @@ const PRECACHE_URLS = [
     "/static/households/icon.svg",
     "/static/households/icon-192.png",
     "/static/households/icon-512.png",
+    "/static/households/icon-512-maskable.png",
     "/static/households/apple-touch-icon.png",
     "/static/households/manifest.json",
 ];
+const PRECACHE_REQUESTS = PRECACHE_URLS.map(
+    (url) => new Request(url, { credentials: "omit" })
+);
 
 self.addEventListener("install", (event) => {
     event.waitUntil(
         caches
             .open(CACHE_NAME)
-            .then((cache) => cache.addAll(PRECACHE_URLS))
+            .then((cache) => cache.addAll(PRECACHE_REQUESTS))
             .then(() => self.skipWaiting())
     );
 });
@@ -46,24 +50,49 @@ self.addEventListener("fetch", (event) => {
     }
     if (request.mode === "navigate") {
         event.respondWith(
-            fetch(request).catch(() => caches.match(OFFLINE_URL))
+            fetch(request).catch(() =>
+                caches.match(OFFLINE_URL).then(
+                    (cached) =>
+                        cached ||
+                        new Response("You are offline.", {
+                            status: 503,
+                            statusText: "Service Unavailable",
+                            headers: {
+                                "Content-Type": "text/plain; charset=utf-8",
+                            },
+                        })
+                )
+            )
         );
         return;
     }
     if (url.pathname.startsWith("/static/")) {
         event.respondWith(
-            caches.match(request).then((cached) => {
-                if (cached) {
-                    return cached;
-                }
-                return fetch(request).then((response) => {
-                    if (response.ok) {
+            fetch(request)
+                .then((response) => {
+                    if (response && response.ok) {
                         const copy = response.clone();
-                        caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
+                        event.waitUntil(
+                            caches
+                                .open(CACHE_NAME)
+                                .then((cache) => cache.put(request, copy))
+                        );
                     }
                     return response;
-                });
-            })
+                })
+                .catch(() =>
+                    caches.match(request).then(
+                        (cached) =>
+                            cached ||
+                            new Response("Asset unavailable offline.", {
+                                status: 503,
+                                statusText: "Service Unavailable",
+                                headers: {
+                                    "Content-Type": "text/plain; charset=utf-8",
+                                },
+                            })
+                    )
+                )
         );
     }
 });

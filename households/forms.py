@@ -36,7 +36,7 @@ class SignUpForm(AccessibleFormMixin, UserCreationForm):
             field.widget.attrs.pop("autofocus", None)
         self.fields["username"].widget.attrs.update(
             {
-                "autocomplete": "off",
+                "autocomplete": "username",
                 "spellcheck": "false",
                 "autocapitalize": "none",
             }
@@ -46,9 +46,11 @@ class SignUpForm(AccessibleFormMixin, UserCreationForm):
 class HomeCycleAuthenticationForm(AccessibleFormMixin, AuthenticationForm):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        for field in self.fields.values():
+            field.widget.attrs.pop("autofocus", None)
         self.fields["username"].widget.attrs.update(
             {
-                "autocomplete": "off",
+                "autocomplete": "username",
                 "spellcheck": "false",
                 "autocapitalize": "none",
             }

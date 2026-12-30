@@ -18,7 +18,8 @@ from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
-from django.views.decorators.http import require_http_methods, require_POST
+from django.template.loader import render_to_string
+from django.views.decorators.http import require_http_methods, require_POST, require_safe
 
 from .forms import CompletionForm, SignUpForm, TaskForm
 from .models import (
@@ -867,6 +868,11 @@ def completion_undo(request, task_id, completion_id, revision_id):
                         update_fields=("completed_on", "attributed_to", "updated_at")
                     )
             except IntegrityError:
+                if not Completion.objects.filter(
+                    task=task,
+                    completed_on=revision.previous_completed_on,
+                ).exclude(pk=completion.pk).exists():
+                    raise
                 return (
                     "error",
                     "That date already has a completion and cannot be restored.",
@@ -883,12 +889,15 @@ def completion_undo(request, task_id, completion_id, revision_id):
     return redirect("task_detail", task_id=task.pk)
 
 
-@require_http_methods(["GET"])
+@require_safe
 def offline(request):
-    return render(request, "households/offline.html")
+    return HttpResponse(
+        render_to_string("households/offline.html"),
+        content_type="text/html; charset=utf-8",
+    )
 
 
-@require_http_methods(["GET"])
+@require_safe
 def service_worker(request):
     worker_path = Path(settings.BASE_DIR) / "static" / "households" / "service-worker.js"
     response = HttpResponse(

@@ -1,7 +1,7 @@
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.validators import MinValueValidator
-from django.db import IntegrityError, models
+from django.db import IntegrityError, models, transaction
 from django.db.models import Q
 from django.db.models.functions import Lower
 
@@ -118,12 +118,13 @@ class TaskCategory(models.Model):
     @classmethod
     def _label_node(cls, household, label, parent):
         try:
-            return cls.objects.get_or_create(
-                household=household,
-                parent=parent,
-                label__iexact=label,
-                defaults={"label": label},
-            )[0]
+            with transaction.atomic():
+                return cls.objects.get_or_create(
+                    household=household,
+                    parent=parent,
+                    label__iexact=label,
+                    defaults={"label": label},
+                )[0]
         except IntegrityError:
             existing = cls.objects.filter(
                 household=household,

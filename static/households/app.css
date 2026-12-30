@@ -46,10 +46,15 @@
     --danger: var(--color-danger-700);
     --danger-dark: var(--color-danger-800);
     --focus-ring: var(--green);
+    --white: var(--color-white);
+    --dashed-line: var(--color-dashed-line);
+    --card-accent: var(--color-card-accent);
+    --outside-month: var(--color-outside-month);
+    --shadow: var(--color-shadow);
 
     /* Component tokens */
     --control-border: var(--line-strong);
-    --control-bg: var(--color-white);
+    --control-bg: var(--white);
     --hover-wash: var(--color-hover-wash);
     --danger-wash: var(--color-danger-wash);
     --button-radius: var(--radius-md);
@@ -89,7 +94,7 @@ textarea:focus-visible, summary:focus-visible, [tabindex]:focus-visible {
     padding: 0.7rem 1rem;
     transform: translateY(-160%);
     border-radius: var(--radius-sm);
-    color: var(--color-white);
+    color: var(--white);
     background: var(--ink);
 }
 .skip-link:focus { transform: translateY(0); }
@@ -104,7 +109,7 @@ textarea:focus-visible, summary:focus-visible, [tabindex]:focus-visible {
     border-bottom: 1px solid var(--line);
     background: var(--paper);
 }
-.brand { display: inline-flex; align-items: center; gap: 0.7rem; color: var(--ink); text-decoration: none; font-size: 1.05rem; font-weight: 750; letter-spacing: -0.04em; }
+.brand { min-height: 44px; display: inline-flex; align-items: center; gap: 0.7rem; color: var(--ink); text-decoration: none; font-size: 1.05rem; font-weight: 750; letter-spacing: -0.04em; }
 .brand-mark { width: 2.1rem; height: 2.1rem; display: grid; place-items: center; border-radius: 50% 50% 50% 0.55rem; color: var(--ink); background: var(--lime); font-size: 1rem; }
 .primary-nav { display: flex; align-items: center; gap: 1.25rem; margin-right: auto; }
 .primary-nav a {
@@ -143,7 +148,7 @@ h3 { letter-spacing: -0.02em; }
     align-content: center;
     gap: 0.5rem;
     padding: 2rem;
-    border: 1px dashed var(--color-dashed-line);
+    border: 1px dashed var(--dashed-line);
     border-radius: var(--radius-xl) var(--radius-xl) var(--radius-xl) 0.35rem;
     background: var(--paper);
     text-align: center;
@@ -159,7 +164,7 @@ h3 { letter-spacing: -0.02em; }
     border-top: 4px solid var(--green);
     border-radius: var(--radius-sm) var(--radius-lg) var(--radius-lg) var(--radius-lg);
     background: var(--paper);
-    box-shadow: 0 16px 36px var(--color-shadow);
+    box-shadow: 0 16px 36px var(--shadow);
 }
 .auth-card { max-width: 460px; }
 .auth-card h1, .form-card h1 { font-size: clamp(1.8rem, 5vw, 2.4rem); }
@@ -199,12 +204,12 @@ h3 { letter-spacing: -0.02em; }
 }
 .button:active:not(:disabled) { transform: translateY(1px); }
 .button:disabled, .button[aria-disabled="true"] { opacity: 0.55; cursor: not-allowed; }
-.button-primary { color: var(--color-white); background: var(--green); }
+.button-primary { color: var(--white); background: var(--green); }
 .button-primary:hover { background: var(--green-dark); }
 .button-primary:active:not(:disabled) { background: var(--green-dark); }
 .button-quiet { min-height: 44px; padding: 0.4rem 0.65rem; color: var(--ink); background: transparent; }
 .button-quiet:hover { background: var(--hover-wash); }
-.button-danger { color: var(--color-white); background: var(--danger); }
+.button-danger { color: var(--white); background: var(--danger); }
 .button-danger:hover { background: var(--danger-dark); }
 .button-quiet.button-danger { color: var(--danger); background: transparent; }
 .button-quiet.button-danger:hover { background: var(--danger-wash); }
@@ -221,7 +226,7 @@ h3 { letter-spacing: -0.02em; }
     gap: 1.5rem;
     padding: 1.2rem 1.35rem;
     border: 1px solid var(--line);
-    border-left: 4px solid var(--color-card-accent);
+    border-left: 4px solid var(--card-accent);
     border-radius: var(--card-radius);
     background: var(--paper);
 }
@@ -286,6 +291,7 @@ h3 { letter-spacing: -0.02em; }
     margin-bottom: 0.9rem;
 }
 .month-navigation h2 { margin: 0; font-size: 1.4rem; text-align: center; }
+.month-navigation > :first-child { justify-self: start; }
 .month-navigation > :last-child { justify-self: end; }
 .month-navigation-placeholder { color: var(--ink-muted); font-size: 0.88rem; }
 .calendar-empty-note { margin: 0 0 0.8rem; color: var(--ink-muted); }
@@ -306,7 +312,7 @@ h3 { letter-spacing: -0.02em; }
 }
 .weekday-short { display: none; }
 .calendar-day { height: 6rem; padding: 0.5rem; border: 1px solid var(--line); vertical-align: top; }
-.calendar-day.is-outside-month { background: var(--color-outside-month); }
+.calendar-day.is-outside-month { background: var(--outside-month); }
 .calendar-date {
     width: 1.8rem;
     height: 1.8rem;
@@ -364,7 +370,7 @@ h3 { letter-spacing: -0.02em; }
 .calendar-agenda-list ul { display: grid; gap: 0.35rem; }
 .calendar-agenda-list ul a { display: inline-flex; align-items: center; min-height: 24px; }
 .calendar-entry-meta { display: block; color: var(--ink-muted); font-size: 0.8rem; }
-.calendar-entry-archived { display: block; margin-top: 0.15rem; color: var(--ink-muted); font-size: 0.68rem; }
+.calendar-entry-archived { display: block; margin-top: 0.15rem; color: var(--ink-muted); font-size: 0.75rem; }
 .calendar-layout {
     display: grid;
     grid-template-columns: 16rem minmax(0, 1fr);
@@ -380,19 +386,37 @@ h3 { letter-spacing: -0.02em; }
     background: var(--paper);
 }
 .calendar-filters > summary {
+    position: relative;
     min-height: 44px;
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    padding: 0.1rem 0;
+    gap: 0.5rem;
+    padding: 0.1rem 1.4rem 0.1rem 0;
     font-size: 1.05rem;
     font-weight: 700;
+    list-style: none;
     cursor: pointer;
 }
+.calendar-filters > summary::-webkit-details-marker { display: none; }
+.calendar-filters > summary::after {
+    content: "";
+    position: absolute;
+    right: 0.35rem;
+    top: 50%;
+    width: 0.5rem;
+    height: 0.5rem;
+    border-right: 2px solid var(--ink-muted);
+    border-bottom: 2px solid var(--ink-muted);
+    transform: translateY(-70%) rotate(45deg);
+    transition: transform var(--transition-fast);
+}
+.calendar-filters[open] > summary::after { transform: translateY(-30%) rotate(-135deg); }
 .calendar-filters[open] .calendar-filters-body { margin-top: 0.9rem; }
 .calendar-filters-body { display: grid; gap: 1rem; }
 .calendar-filters h2 { margin-bottom: 0.45rem; color: var(--ink-muted); font-size: 0.8rem; letter-spacing: 0; }
-.filter-status { margin: 0.3rem 0 0; color: var(--green-dark); font-weight: 680; }
-.filter-reset { justify-self: start; }
+.filter-status { margin: 0; color: var(--green-dark); font-size: 0.85rem; font-weight: 680; }
+.filter-reset { justify-self: start; padding-inline: 0.4rem; }
 .filter-group ul,
 .task-filter-list,
 .undated-task-list {
@@ -429,7 +453,10 @@ h3 { letter-spacing: -0.02em; }
     .task-filter-list a,
     .undated-task-list a,
     .calendar-agenda-list ul a,
+    .calendar-entries a,
     .archive-link a { min-height: 44px; }
+    .calendar-entries a { display: flex; align-items: center; }
+    .auth-switch a { min-height: 44px; display: inline-flex; align-items: center; }
 }
 
 @media (max-width: 960px) {
@@ -451,6 +478,7 @@ h3 { letter-spacing: -0.02em; }
     .account-menu .button { padding-inline: 0.55rem; font-size: 0.9rem; white-space: nowrap; }
     .account-name { display: none; }
     .button-quiet { background: var(--hover-wash); }
+    .button-quiet.button-danger { background: var(--danger-wash); }
     .page-shell { width: min(100% - 2rem, 960px); padding-top: 2.25rem; }
     .page-heading { align-items: flex-start; flex-direction: column; }
     .page-heading .button { align-self: flex-start; }
