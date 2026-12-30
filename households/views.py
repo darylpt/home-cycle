@@ -400,6 +400,28 @@ def filter_pk(value):
     return pk if pk > 0 else None
 
 
+def next_suggested_dates(tasks, today, limit=3):
+    grouped = defaultdict(list)
+    for task in tasks:
+        if task.archived_at is not None:
+            continue
+        if task.suggested_date is not None and task.suggested_date >= today:
+            grouped[task.suggested_date].append(task)
+    return [
+        {
+            "date": suggested_date,
+            "entries": [
+                {"task": task, "meta": ""}
+                for task in sorted(
+                    grouped[suggested_date],
+                    key=lambda task: (task.name.casefold(), task.pk),
+                )
+            ],
+        }
+        for suggested_date in sorted(grouped)[:limit]
+    ]
+
+
 def calendar_context(request, household, selected_month, today):
     last_day = selected_month.replace(
         day=month_calendar.monthrange(selected_month.year, selected_month.month)[1]
@@ -579,6 +601,14 @@ def calendar_context(request, household, selected_month, today):
     else:
         undated_empty_note = "Every active task has a suggested date."
 
+    next_dates = next_suggested_dates(filtered_tasks, today)
+    jump_month = None
+    jump_url = None
+    future_dates = [entry["date"] for entry in next_dates if entry["date"] > last_day]
+    if not days and future_dates:
+        jump_month = future_dates[0].replace(day=1)
+        jump_url = calendar_query(jump_month, **active_filters)
+
     previous_month = shift_month(selected_month, -1)
     next_month = shift_month(selected_month, 1)
     return {
@@ -595,7 +625,10 @@ def calendar_context(request, household, selected_month, today):
         "weeks": weeks,
         "days": days,
         "empty_note": f"No completions or suggested dates in {selected_month.strftime('%B %Y')}.",
+        "jump_month": jump_month,
+        "jump_url": jump_url,
         "agenda_title": "Activity",
+        "next_dates": next_dates,
         "undated_tasks": undated_tasks,
         "undated_empty_note": undated_empty_note,
         "category_links": category_links,

@@ -1,6 +1,6 @@
 import hashlib
 import json
-from datetime import timedelta
+from datetime import date, timedelta
 from pathlib import Path
 from urllib.parse import quote
 
@@ -639,6 +639,185 @@ class CalendarSlice2Tests(Slice2BaseTestCase):
         self.assertContains(
             filtered,
             f"?next={quote(filtered.context['calendar_next'], safe='/')}",
+        )
+
+
+class CalendarNextDatesTests(Slice2BaseTestCase):
+    def create_dated_task(
+        self,
+        name,
+        interval,
+        completed_on=None,
+        category=None,
+        archived=False,
+    ):
+        task = Task.objects.create(
+            household=self.household,
+            name=name,
+            target_interval_days=interval,
+            category=category,
+        )
+        Completion.objects.create(
+            task=task,
+            completed_on=completed_on or self.today,
+        )
+        if archived:
+            task.archived_at = timezone.now()
+            task.save(update_fields=("archived_at",))
+        return task
+
+    def test_next_dates_shows_three_upcoming_and_excludes_archived(self):
+        ten = self.create_dated_task("Ten day", 10)
+        twenty = self.create_dated_task("Twenty day", 20)
+        ninety = self.create_dated_task("Ninety day", 90)
+        self.create_dated_task("Long day", 150)
+        self.create_dated_task("Archived care", 1, archived=True)
+        self.create_dated_task(
+            "Past care",
+            5,
+            completed_on=self.today - timedelta(days=10),
+        )
+
+        response = self.client.get(reverse("calendar"))
+        self.assertEqual(response.status_code, 200)
+        next_dates = response.context["next_dates"]
+        expected_dates = [
+            self.today + timedelta(days=10),
+            self.today + timedelta(days=20),
+            self.today + timedelta(days=90),
+        ]
+        self.assertEqual([entry["date"] for entry in next_dates], expected_dates)
+        self.assertEqual(
+            [
+                [entry["task"].pk for entry in next_date["entries"]]
+                for next_date in next_dates
+            ],
+            [[ten.pk], [twenty.pk], [ninety.pk]],
+        )
+        html = response.content.decode()
+        self.assertIn('aria-labelledby="next-dates-title"', html)
+        self.assertIn('id="next-dates-title"', html)
+        self.assertIn("Next suggested dates", html)
+        self.assertIn("not deadlines", html)
+        self.assertIn(f'{reverse("task_detail", args=[ten.pk])}?next=', html)
+
+    def test_next_dates_respect_active_task_and_category_filters(self):
+        root = TaskCategory.resolve(self.household, "Dogs", None)
+        subcategory = TaskCategory.resolve(self.household, "Dogs", "Bath")
+        dog = self.create_dated_task("Dog bath", 10, category=subcategory)
+        self.create_dated_task("Cat feed", 5)
+        self.create_dated_task(
+            "Archived dog",
+            1,
+            category=subcategory,
+            archived=True,
+        )
+
+        cases = [
+            ({"category": root.pk}, [dog.pk]),
+            (
+                {"category": root.pk, "subcategory": subcategory.pk},
+                [dog.pk],
+            ),
+            ({"task": dog.pk}, [dog.pk]),
+        ]
+        for params, expected_pks in cases:
+            with self.subTest(params=params):
+                response = self.client.get(reverse("calendar"), params)
+                next_dates = response.context["next_dates"]
+                self.assertEqual(
+                    [
+                        entry["task"].pk
+                        for next_date in next_dates
+                        for entry in next_date["entries"]
+                    ],
+                    expected_pks,
+                )
+
+        cat = Task.objects.get(household=self.household, name="Cat feed")
+        response = self.client.get(reverse("calendar"), {"task": cat.pk})
+        self.assertEqual(
+            [
+                entry["task"].pk
+                for next_date in response.context["next_dates"]
+                for entry in next_date["entries"]
+            ],
+            [cat.pk],
+        )
+
+    def test_jump_url_respects_filters_and_month_boundaries(self):
+        root = TaskCategory.resolve(self.household, "Dogs", None)
+        self.create_dated_task("Dog ten", 10, category=root)
+        self.create_dated_task("Other five", 5)
+
+        previous_month = (self.today.replace(day=1) - timedelta(days=1)).replace(
+            day=1
+        )
+        target_month = (self.today + timedelta(days=10)).replace(day=1)
+        response = self.client.get(
+            reverse("calendar"),
+            {
+                "month": previous_month.strftime("%Y-%m"),
+                "category": root.pk,
+            },
+        )
+        self.assertEqual(response.context["jump_month"], target_month)
+        self.assertEqual(
+            response.context["jump_url"],
+            f"?month={target_month.strftime('%Y-%m')}&category={root.pk}",
+        )
+        self.assertContains(response, f"Jump to {target_month.strftime('%B %Y')}")
+        self.assertContains(response, 'class="calendar-jump"')
+
+        target_response = self.client.get(
+            reverse("calendar"),
+            {
+                "month": target_month.strftime("%Y-%m"),
+                "category": root.pk,
+            },
+        )
+        self.assertTrue(target_response.context["days"])
+        self.assertIsNone(target_response.context["jump_url"])
+        self.assertNotContains(target_response, 'class="calendar-jump"')
+
+        far_month = (self.today + timedelta(days=400)).replace(day=1)
+        far_response = self.client.get(
+            reverse("calendar"),
+            {
+                "month": far_month.strftime("%Y-%m"),
+                "category": root.pk,
+            },
+        )
+        self.assertFalse(far_response.context["days"])
+        self.assertIsNone(far_response.context["jump_url"])
+        self.assertNotContains(far_response, 'class="calendar-jump"')
+
+    def test_jump_month_handles_year_boundary(self):
+        target = date(self.today.year + 1, 1, 15)
+        interval = (target - self.today).days
+        task = self.create_dated_task("New year care", interval)
+        self.assertEqual(interval, task.target_interval_days)
+
+        candidates = [
+            date(self.today.year, month, 1) for month in (10, 11, 12)
+        ]
+        selected_month = next(
+            month
+            for month in candidates
+            if month.strftime("%Y-%m") != self.today.strftime("%Y-%m")
+        )
+        response = self.client.get(
+            reverse("calendar"),
+            {"month": selected_month.strftime("%Y-%m")},
+        )
+        self.assertEqual(response.context["jump_month"], target.replace(day=1))
+        self.assertEqual(
+            response.context["jump_url"],
+            f"?month={target.strftime('%Y-%m')}",
+        )
+        self.assertContains(
+            response,
+            f"Jump to {target.strftime('%B %Y')}",
         )
 
 
