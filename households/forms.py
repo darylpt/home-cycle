@@ -180,7 +180,7 @@ class CompletionForm(AccessibleFormMixin, forms.ModelForm):
         queryset=User.objects.none(),
         required=False,
         label="Completed by",
-        empty_label="No attribution",
+        empty_label="Unattributed",
     )
 
     class Meta:

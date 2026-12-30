@@ -1,26 +1,20 @@
 {% extends "households/base.html" %}
 {% block title %}Join household · HomeCycle{% endblock %}
 {% block content %}
-<section class="form-card" aria-labelledby="invitation-title">
+<section class="auth-card" aria-labelledby="invitation-title">
     <p class="eyebrow">HomeCycle invitation</p>
     <h1 id="invitation-title">Join this household</h1>
     <p class="intro">Use your own account to share the household schedule and history.{% if invitation.created_by %} Invited by {{ invitation.created_by.username }}.{% endif %}</p>
     {% if form %}
         <form method="post" class="form-stack">
             {% csrf_token %}
-            {% if form.non_field_errors %}<div class="form-errors" role="alert" tabindex="-1" id="form-non-field-errors">{{ form.non_field_errors }}</div>{% endif %}
-            {% for field in form %}
-                <div class="field">
-                    <label for="{{ field.id_for_label }}">{{ field.label }}</label>
-                    {{ field }}
-                    {% if field.help_text %}<div class="field-help" id="{{ field.id_for_label }}_helptext">{{ field.help_text|safe }}</div>{% endif %}
-                    {% if field.errors %}<div class="form-errors" role="alert" id="{{ field.id_for_label }}_error"><ul class="errorlist">{% for error in field.errors %}<li>{{ error }}</li>{% endfor %}</ul></div>{% endif %}
-                </div>
-            {% endfor %}
+            {% if form.non_field_errors %}<div class="form-errors form-errors-summary" role="alert" tabindex="-1" id="form-non-field-errors">{{ form.non_field_errors }}</div>{% endif %}
+            {% for field in form %}{% include "households/_form_field.html" %}{% endfor %}
             <button class="button button-primary button-wide" type="submit">Create account and join</button>
         </form>
         <p class="auth-switch">Already have an account? <a href="{% url 'login' %}?next={{ next|urlencode }}">Sign in</a></p>
     {% else %}
+        <p class="signed-in-copy">Signed in as <strong>{{ request.user.username }}</strong>.</p>
         <form method="post" class="form-stack">
             {% csrf_token %}
             <button class="button button-primary button-wide" type="submit">Join household</button>

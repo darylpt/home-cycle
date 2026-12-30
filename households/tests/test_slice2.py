@@ -1178,8 +1178,9 @@ class QuickLogTests(Slice2BaseTestCase):
         self.assertEqual(response.status_code, 200)
         html = response.content.decode()
         self.assertContains(response, "Log done today")
-        self.assertContains(response, "Another date")
+        self.assertContains(response, "Log another date")
         self.assertContains(response, "View history")
+        self.assertNotContains(response, "Another date")
         self.assertContains(response, reverse("completion_create", args=[self.task.pk]))
         self.assertContains(response, "csrfmiddlewaretoken")
         self.assertContains(response, f'name="completed_on" value="{self.today.isoformat()}"')
@@ -1187,6 +1188,9 @@ class QuickLogTests(Slice2BaseTestCase):
         self.assertContains(response, 'name="log_today" value="1"')
         self.assertContains(response, 'name="next" value="/"')
         self.assertNotIn("Log earlier date", html)
+        self.assertNotContains(response, "Archive task")
+        self.assertNotContains(response, "Edit task")
+        self.assertContains(response, f'href="{reverse("task_detail", args=[self.task.pk])}?next=/"')
 
     def test_quick_log_posts_today_and_preserves_schedule_next(self):
         response = self.client.post(
@@ -1205,9 +1209,15 @@ class QuickLogTests(Slice2BaseTestCase):
         schedule = self.client.get(reverse("schedule"))
         self.assertContains(schedule, "Done today")
         self.assertContains(schedule, "View history")
-        self.assertContains(schedule, "Log earlier date")
+        self.assertContains(schedule, "Log another date")
+        self.assertContains(schedule, "button-quiet")
         self.assertNotContains(schedule, "Log done today")
-        self.assertContains(schedule, "Archive task")
+        self.assertNotContains(schedule, "Archive task")
+        self.assertNotContains(schedule, "Edit task")
+        detail = self.client.get(reverse("task_detail", args=[self.task.pk]))
+        self.assertContains(detail, "Archive task")
+        self.assertContains(detail, 'data-confirm="Archive Care? You can restore it later."')
+        self.assertContains(detail, "button-quiet button-danger")
 
     def test_quick_log_validation_rejects_bad_dates_users_and_tasks(self):
         create_url = reverse("completion_create", args=[self.task.pk])

@@ -1,17 +1,14 @@
 {% extends "households/base.html" %}
 {% block title %}Invitation unavailable · HomeCycle{% endblock %}
 {% block content %}
-<section class="empty-state" aria-labelledby="invitation-unavailable-title">
+<section class="empty-state status-state" aria-labelledby="invitation-unavailable-title">
+    <div class="empty-icon" aria-hidden="true">{% include "households/_icon.html" with icon="link-off" %}</div>
     <h1 id="invitation-unavailable-title">Invitation unavailable</h1>
     {% if reason == "already_member" %}
         <p>You already belong to a household, so this invitation cannot be used with your current account.</p>
         <p>If you meant to join a different household, sign out and open the invitation link with the other account.</p>
         <div class="task-actions">
             <a class="button button-primary" href="{% url 'schedule' %}">Back to tasks</a>
-            <form method="post" action="{% url 'logout' %}">
-                {% csrf_token %}
-                <button class="button button-quiet" type="submit">Sign out</button>
-            </form>
         </div>
     {% else %}
         <p>This link has expired, was revoked, or has already been used.</p>

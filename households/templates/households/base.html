@@ -27,7 +27,7 @@
                     </nav>
                 {% endif %}
                 <div class="account-menu">
-                    {% if request.has_household and current != 'schedule' and current != 'task_create' and current != 'task_edit' and current != 'completion_create' and current != 'completion_edit' %}<a class="button button-primary nav-add-task" href="{% url 'task_create' %}">+ Add task</a>{% endif %}
+                    {% if request.has_household and not hide_header_add_task and current == 'calendar' %}<a class="button button-primary nav-add-task" href="{% url 'task_create' %}">+ Add task</a>{% endif %}
                     <span class="account-name">{{ request.user.username }}</span>
                     <form action="{% url 'logout' %}" method="post">
                         {% csrf_token %}

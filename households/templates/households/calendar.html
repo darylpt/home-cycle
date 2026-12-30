@@ -3,14 +3,20 @@
 {% block main_class %}page-shell page-shell-wide{% endblock %}
 {% block content %}
 <section class="page-heading" aria-labelledby="calendar-title">
-    <div>
-        <p class="eyebrow">Your household</p>
+    <div class="page-heading-copy">
         <h1 id="calendar-title">Calendar</h1>
         <p class="intro">See what was completed and what is suggested next. Suggested dates are estimates, not deadlines.</p>
     </div>
-    <a class="button button-quiet" href="{% url 'schedule' %}">Back to tasks</a>
 </section>
 
+{% if not has_any_tasks %}
+    <section class="empty-state calendar-empty-state" aria-labelledby="calendar-empty-title">
+        <div class="empty-icon" aria-hidden="true">{% include "households/_icon.html" with icon="tasks" %}</div>
+        <h2 id="calendar-empty-title">No tasks yet</h2>
+        <p>No active tasks yet. Add a task to see completed and suggested dates here.</p>
+        <a class="button button-primary" href="{% url 'task_create' %}">Add a task</a>
+    </section>
+{% else %}
 {% if next_dates %}
     <section class="next-dates" aria-labelledby="next-dates-title">
         <h2 id="next-dates-title">Next suggested dates</h2>
@@ -39,7 +45,7 @@
                     <h2>Categories</h2>
                     <ul>
                         {% for link in category_links %}
-                            <li><a href="{{ link.url }}"{% if link.selected %} aria-current="true"{% endif %}>{{ link.label }}</a></li>
+                            <li><a href="{{ link.url }}"{% if link.selected %} aria-current="true"{% endif %}{% if link.ancestor %} class="is-ancestor" data-ancestor="true" title="Parent of the selected subcategory"{% endif %}>{{ link.label }}</a></li>
                         {% empty %}
                             <li class="filter-empty">No categories yet.</li>
                         {% endfor %}
@@ -59,7 +65,7 @@
                     <h2 id="task-filter-title">Tasks</h2>
                     <ul class="task-filter-list">
                         {% for link in task_links %}
-                            <li><a href="{{ link.url }}"{% if link.selected %} aria-current="true"{% endif %}>{{ link.label }}</a></li>
+                            <li{% if link.archived %} class="is-archived"{% endif %}><a href="{{ link.url }}"{% if link.selected %} aria-current="true"{% endif %}>{{ link.label }}</a>{% if link.archived %}<span class="tag tag-archived">Archived</span>{% endif %}</li>
                         {% empty %}
                             <li class="filter-empty">No tasks yet.</li>
                         {% endfor %}
@@ -92,6 +98,24 @@
             {% endif %}
         </nav>
 
+        <ul class="calendar-legend" aria-label="Calendar entry key">
+            <li class="calendar-legend-item">
+                <span class="calendar-legend-chip is-completed"><span class="calendar-entry-icon" aria-hidden="true">{% include "households/_icon.html" with icon="check" %}</span><span>Completed</span></span>
+            </li>
+            <li class="calendar-legend-item">
+                <span class="calendar-legend-chip is-suggested"><span class="calendar-entry-icon" aria-hidden="true">{% include "households/_icon.html" with icon="clock" %}</span><span>Suggested (estimate)</span></span>
+            </li>
+            {% if has_archived_entries %}
+                <li class="calendar-legend-item">
+                    <span class="calendar-legend-chip is-archived"><span class="calendar-entry-icon" aria-hidden="true">{% include "households/_icon.html" with icon="archive" %}</span><span>Archived</span></span>
+                </li>
+            {% endif %}
+        </ul>
+
+        {% if current_month_url %}
+            <p class="calendar-current-month"><a class="button button-quiet" href="{{ current_month_url }}">Current month</a></p>
+        {% endif %}
+
         {% if not days %}
             <p class="calendar-empty-note">{{ empty_note }}</p>
             {% if jump_url %}
@@ -118,11 +142,7 @@
                                         {% if day.entries %}
                                             <ul class="calendar-entries">
                                                 {% for entry in day.entries %}
-                                                    <li class="calendar-entry">
-                                                        <span class="calendar-entry-kind is-{{ entry.kind }}">{{ entry.kind_label }}</span>
-                                                        <a href="{% url 'task_detail' entry.task.pk %}?next={{ calendar_next|urlencode }}">{{ entry.task.name }}</a>
-                                                        {% if entry.archived %}<span class="calendar-entry-archived">Archived task</span>{% endif %}
-                                                    </li>
+                                                    {% include "households/_calendar_entry.html" %}
                                                 {% endfor %}
                                             </ul>
                                         {% endif %}
@@ -143,15 +163,10 @@
                 <ol class="calendar-agenda-list">
                     {% for day in days %}
                         <li>
-                            <h3><time datetime="{{ day.date|date:'Y-m-d' }}">{{ day.date|date:"D, M j" }}</time></h3>
-                            <ul>
+                            <h3{% if day.is_today %} aria-current="date"{% endif %}><time datetime="{{ day.date|date:'Y-m-d' }}">{{ day.date|date:"D, M j" }}</time>{% if day.is_today %} <span class="today-cue">Today</span>{% endif %}</h3>
+                            <ul class="calendar-entry-list">
                                 {% for entry in day.entries %}
-                                    <li>
-                                        <span class="calendar-entry-kind is-{{ entry.kind }}">{{ entry.kind_label }}</span>
-                                        <a href="{% url 'task_detail' entry.task.pk %}?next={{ calendar_next|urlencode }}">{{ entry.task.name }}</a>
-                                        {% if entry.archived %}<span class="calendar-entry-archived">Archived task</span>{% endif %}
-                                        {% if entry.meta %}<span class="calendar-entry-meta">{{ entry.meta }}</span>{% endif %}
-                                    </li>
+                                    {% include "households/_calendar_entry.html" %}
                                 {% endfor %}
                             </ul>
                         </li>
@@ -161,4 +176,5 @@
         {% endif %}
     </div>
 </div>
+{% endif %}
 {% endblock %}

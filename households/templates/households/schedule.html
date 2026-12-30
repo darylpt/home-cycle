@@ -2,12 +2,11 @@
 {% block title %}Tasks · HomeCycle{% endblock %}
 {% block content %}
 <section class="page-heading" aria-labelledby="home-title">
-    <div>
-        <p class="eyebrow">Your household</p>
+    <div class="page-heading-copy">
         <h1 id="home-title">Tasks</h1>
-        <p class="intro">See how long it has been since each task was last done.</p>
+        <p class="intro">See how long it has been since each task was last done. Suggested dates are estimates, not deadlines.</p>
     </div>
-    <a class="button button-primary" href="{% url 'task_create' %}">{% if tasks %}Add a task{% else %}Add your first task{% endif %}</a>
+    {% if tasks %}<a class="button button-primary" href="{% url 'task_create' %}">Add a task</a>{% endif %}
 </section>
 
 {% if tasks %}
@@ -16,7 +15,7 @@
             <article class="task-card" aria-labelledby="task-title-{{ task.pk }}">
                 <div class="task-card-copy">
                     <p class="task-kind">{% if task.category %}{{ task.category.display_label }}{% else %}Shared care task{% endif %}</p>
-                    <h2 id="task-title-{{ task.pk }}">{{ task.name }}</h2>
+                    <h2 id="task-title-{{ task.pk }}"><a href="{% url 'task_detail' task.pk %}?next={{ next_path|urlencode }}">{{ task.name }}</a></h2>
                     {% if task.last_completed_on %}
                         <p class="task-status">
                             {% if task.days_since_last_completed == 0 %}Done today
@@ -37,12 +36,12 @@
                     {% else %}
                         <p class="task-cadence">Not enough history</p>
                     {% endif %}
-                    {% if task.suggested_date %}<p class="task-suggestion">Suggested next date: <time datetime="{{ task.suggested_date|date:'Y-m-d' }}">{{ task.suggested_date|date:"M j, Y" }}</time> (estimate, not a deadline)</p>{% endif %}
+                    {% if task.suggested_date %}<p class="task-suggestion">Suggested next date: <time datetime="{{ task.suggested_date|date:'Y-m-d' }}">{{ task.suggested_date|date:"M j, Y" }}</time></p>{% endif %}
                 </div>
                 <div class="task-actions">
                     {% if task.completed_today %}
-                        <a class="button button-primary" href="{% url 'task_detail' task.pk %}?next={{ next_path|urlencode }}">View history</a>
-                        <a class="button button-quiet" href="{% url 'completion_create' task.pk %}?next={{ next_path|urlencode }}">Log earlier date</a>
+                        <a class="button button-quiet" href="{% url 'task_detail' task.pk %}?next={{ next_path|urlencode }}">View history</a>
+                        <a class="button button-quiet" href="{% url 'completion_create' task.pk %}?next={{ next_path|urlencode }}">Log another date</a>
                     {% else %}
                         <form method="post" action="{% url 'completion_create' task.pk %}" class="quick-log-form">
                             {% csrf_token %}
@@ -52,26 +51,24 @@
                             <input type="hidden" name="next" value="{{ next_path }}">
                             <button class="button button-primary" type="submit">Log done today</button>
                         </form>
-                        <a class="button button-quiet" href="{% url 'completion_create' task.pk %}?next={{ next_path|urlencode }}">Another date</a>
+                        <a class="button button-quiet" href="{% url 'completion_create' task.pk %}?next={{ next_path|urlencode }}">Log another date</a>
                         <a class="button button-quiet" href="{% url 'task_detail' task.pk %}?next={{ next_path|urlencode }}">View history</a>
                     {% endif %}
-                    <a class="button button-quiet" href="{% url 'task_edit' task.pk %}">Edit task</a>
-                    <form method="post" action="{% url 'task_archive' task.pk %}" data-confirm="Archive {{ task.name }}? You can restore it later.">
-                        {% csrf_token %}
-                        <button class="button button-quiet button-danger" type="submit">Archive task</button>
-                    </form>
                 </div>
             </article>
         {% endfor %}
     </section>
 {% else %}
     <section class="empty-state" aria-labelledby="empty-title">
-        <div class="empty-icon" aria-hidden="true">✦</div>
+        <div class="empty-icon" aria-hidden="true">{% include "households/_icon.html" with icon="tasks" %}</div>
         <h2 id="empty-title">No tasks yet</h2>
         <p>Add a household task to start a shared last-done record.</p>
-        <a class="button button-quiet" href="{% url 'household_members' %}">Invite a household member</a>
+        <div class="task-actions">
+            <a class="button button-primary" href="{% url 'task_create' %}">Add your first task</a>
+            <a class="button button-quiet" href="{% url 'household_members' %}">Invite a household member</a>
+        </div>
     </section>
 {% endif %}
 
-<p class="archive-link"><a href="{% url 'archived_tasks' %}">Archived tasks</a></p>
+{% if has_archived_tasks %}<p class="archive-link"><a href="{% url 'archived_tasks' %}">Archived tasks</a></p>{% endif %}
 {% endblock %}

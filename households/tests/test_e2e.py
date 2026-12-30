@@ -1,10 +1,12 @@
 import hashlib
-from datetime import timedelta
+import re
+from datetime import date, timedelta
 
 from asgiref.sync import async_to_sync, sync_to_async
+from django.contrib.auth.models import User
 from django.contrib.staticfiles.testing import StaticLiveServerTestCase
 from django.utils import timezone
-from households.models import Invitation
+from households.models import Completion, Household, Invitation, Membership, Task
 from playwright.async_api import expect, async_playwright
 
 
@@ -44,7 +46,7 @@ async def sign_up_and_open_household(base_url):
             await expect(
                 page.get_by_role("link", name="Add your first task")
             ).to_be_visible()
-            await expect(page.get_by_text("Your household", exact=True)).to_be_visible()
+            await expect(page.get_by_text("Your household", exact=True)).to_have_count(0)
             await expect(page.get_by_text("No tasks yet")).to_be_visible()
             await expect(
                 page.get_by_role("link", name="Invite a household member")
@@ -211,7 +213,11 @@ async def create_task_archive_and_restore(base_url):
             task = page.get_by_role("article", name="Maki bath")
             await expect(task).to_contain_text("Not logged yet")
             await expect(task).to_contain_text("Target: every 7 days")
-            await task.get_by_role("link", name="Edit task").click()
+            await task.get_by_role("link", name="Maki bath", exact=True).click()
+            await expect(
+                page.get_by_role("heading", name="Maki bath", exact=True)
+            ).to_be_visible()
+            await page.get_by_role("link", name="Edit task").click()
             await page.get_by_label("Target interval in days").fill("10")
             await page.get_by_role("button", name="Save changes").click()
             task = page.get_by_role("article", name="Maki bath")
@@ -238,26 +244,38 @@ async def create_task_archive_and_restore(base_url):
             await task.get_by_role("button", name="Log done today").click()
             await expect(page).to_have_url(f"{base_url}/")
             await expect(page.locator(".messages")).to_be_focused()
-            await expect(page.locator(".messages")).to_contain_text("Completion recorded.")
+            await expect(page.locator(".messages")).to_contain_text(
+                "Completion recorded for Maki bath."
+            )
             task = page.get_by_role("article", name="Maki bath")
             await expect(task).to_contain_text("Done today")
             await expect(task).to_contain_text("Last done")
             await expect(task.get_by_role("link", name="View history")).to_be_visible()
-            await expect(task.get_by_role("link", name="Log earlier date")).to_be_visible()
-            await expect(task.get_by_role("button", name="Archive task")).to_be_visible()
+            await expect(task.get_by_role("link", name="Log another date")).to_be_visible()
+            await expect(task.get_by_role("button", name="Archive task")).to_have_count(0)
+            await expect(task.get_by_role("link", name="Edit task")).to_have_count(0)
 
+            await task.get_by_role("link", name="View history").click()
+            await expect(
+                page.get_by_role("heading", name="Maki bath", exact=True)
+            ).to_be_visible()
+            archive_button = page.get_by_role("button", name="Archive task")
+            await expect(archive_button).to_be_visible()
             page.remove_listener("dialog", accept_confirmation)
             page.once("dialog", dismiss_confirmation)
-            await task.get_by_role("button", name="Archive task").click()
-            await expect(task).to_be_visible()
+            await archive_button.click()
+            await expect(
+                page.get_by_role("heading", name="Maki bath", exact=True)
+            ).to_be_visible()
             page.on("dialog", accept_confirmation)
-            await task.get_by_role("button", name="Archive task").click()
+            await archive_button.click()
             await expect(page.get_by_role("heading", name="No tasks yet")).to_be_visible()
             await expect(page.locator(".messages")).to_be_focused()
             await expect(page.locator(".messages")).to_contain_text("Task archived.")
             await page.get_by_role("link", name="Archived tasks").click()
             archived_task = page.get_by_role("article", name="Maki bath")
             await expect(archived_task).to_be_visible()
+            await expect(archived_task).to_contain_text("Last done")
             await archived_task.get_by_role("link", name="View history").click()
             await expect(
                 page.get_by_role("heading", name="Maki bath", exact=True)
@@ -270,7 +288,9 @@ async def create_task_archive_and_restore(base_url):
             restored = page.get_by_role("article", name="Maki bath")
             await restored.get_by_role("link", name="View history").click()
             await expect(
-                page.get_by_role("article", name=f"Completion {today.isoformat()}")
+                page.get_by_role(
+                    "article", name=f"Completion {today.strftime('%b %-d, %Y')}"
+                )
             ).to_be_visible()
         finally:
             await browser.close()
@@ -320,7 +340,7 @@ async def log_correct_and_undo_completion(base_url):
             )
             assert dates == [today.isoformat(), older]
 
-            completion = page.get_by_role("article", name=f"Completion {today.isoformat()}")
+            completion = page.get_by_role("article", name=f"Completion {today.strftime('%b %-d, %Y')}")
             await completion.get_by_role("link", name="Correct completion").click()
             await expect(page.get_by_role("link", name="+ Add task")).to_have_count(0)
             await page.get_by_role("button", name="Save correction").click()
@@ -328,14 +348,14 @@ async def log_correct_and_undo_completion(base_url):
             await expect(page.locator(".message-info")).to_be_visible()
             await page.get_by_role("link", name="View history").click()
 
-            completion = page.get_by_role("article", name=f"Completion {today.isoformat()}")
+            completion = page.get_by_role("article", name=f"Completion {today.strftime('%b %-d, %Y')}")
             await completion.get_by_role("link", name="Correct completion").click()
             await page.get_by_label("Completion date").fill(corrected)
             await page.get_by_label("Completed by").select_option("")
             await page.get_by_role("button", name="Save correction").click()
             await expect(page).to_have_url(f"{base_url}/")
             await page.get_by_role("link", name="View history").click()
-            corrected_entry = page.get_by_role("article", name=f"Completion {corrected}")
+            corrected_entry = page.get_by_role("article", name=f"Completion {date.fromisoformat(corrected).strftime('%b %-d, %Y')}")
             await expect(corrected_entry).to_contain_text("Unattributed")
             await expect(corrected_entry).to_contain_text("Edited")
             await corrected_entry.get_by_text("Correction history (1)").click()
@@ -343,7 +363,7 @@ async def log_correct_and_undo_completion(base_url):
             await corrected_entry.get_by_role("button", name="Undo correction").click()
             await expect(page).to_have_url(f"{base_url}/")
             await page.get_by_role("link", name="View history").click()
-            restored_entry = page.get_by_role("article", name=f"Completion {today.isoformat()}")
+            restored_entry = page.get_by_role("article", name=f"Completion {today.strftime('%b %-d, %Y')}")
             await expect(restored_entry).to_contain_text("history-caregiver")
             await expect(restored_entry).to_contain_text("Edited")
             await restored_entry.get_by_text("Correction history (1)").click()
@@ -431,7 +451,8 @@ async def cadence_summaries_and_schedule_order(base_url):
                 f"Suggested next date: {(today + timedelta(days=4)).strftime('%b %-d, %Y')}"
             )
 
-            await cadence.get_by_role("link", name="Edit task").click()
+            await cadence.get_by_role("link", name="Cadence routine", exact=True).click()
+            await page.get_by_role("link", name="Edit task").click()
             await page.get_by_label("Target interval in days").fill("8")
             await page.get_by_role("button", name="Save changes").click()
             cadence = page.get_by_role("article", name="Cadence routine")
@@ -466,7 +487,7 @@ async def cadence_summaries_and_schedule_order(base_url):
             await cadence.get_by_role("link", name="View history").click()
             latest = page.get_by_role(
                 "article",
-                name=f"Completion {today.isoformat()}",
+                name=f"Completion {today.strftime('%b %-d, %Y')}",
             )
             await latest.get_by_role("link", name="Correct completion").click()
             corrected_date = today - timedelta(days=18)
@@ -487,7 +508,7 @@ async def cadence_summaries_and_schedule_order(base_url):
             )
             corrected_entry = page.get_by_role(
                 "article",
-                name=f"Completion {corrected_date.isoformat()}",
+                name=f"Completion {corrected_date.strftime('%b %-d, %Y')}",
             )
             await corrected_entry.get_by_role("button", name="Undo correction").click()
             await expect(page).to_have_url(f"{base_url}/")
@@ -568,7 +589,7 @@ async def household_invitations_sharing_and_removal(base_url):
             await expect(shared_task).to_be_visible()
             await shared_task.get_by_role("link", name="View history").click()
             await expect(
-                invitee.get_by_role("article", name=f"Completion {today.isoformat()}")
+                invitee.get_by_role("article", name=f"Completion {today.strftime('%b %-d, %Y')}")
             ).to_contain_text("Completed by member-inviter")
             await invitee.get_by_role("link", name="Log completion").click()
             await invitee.get_by_label("Completion date").fill(earlier.isoformat())
@@ -581,7 +602,7 @@ async def household_invitations_sharing_and_removal(base_url):
                 "link", name="View history"
             ).click()
             await expect(
-                invitee.get_by_role("article", name=f"Completion {earlier.isoformat()}")
+                invitee.get_by_role("article", name=f"Completion {earlier.strftime('%b %-d, %Y')}")
             ).to_contain_text("Completed by member-invitee")
 
             await invitee.get_by_role("link", name="Household members").click()
@@ -629,10 +650,10 @@ async def household_invitations_sharing_and_removal(base_url):
 
             await owner.get_by_role("button", name="Remove member-invitee").click()
             await expect(owner.locator(".member-list")).not_to_contain_text("member-invitee")
-            await owner.get_by_role("link", name="Back to tasks").click()
+            await owner.get_by_role("link", name="Tasks", exact=True).click()
             await owner.get_by_role("link", name="View history").click()
             await expect(
-                owner.get_by_role("article", name=f"Completion {earlier.isoformat()}")
+                owner.get_by_role("article", name=f"Completion {earlier.strftime('%b %-d, %Y')}")
             ).to_contain_text("Completed by member-invitee")
             removed_response = await invitee.goto(f"{base_url}/")
             assert removed_response is not None and removed_response.status == 403
@@ -695,8 +716,10 @@ async def household_calendar_shows_logged_completions(base_url):
             await log_completion("Bedding wash", first_completion)
             await log_completion("Plant care", second_completion)
             await page.get_by_role("article", name="Bedding wash").get_by_role(
-                "button", name="Archive task"
+                "link", name="Bedding wash", exact=True
             ).click()
+            await page.get_by_role("button", name="Archive task").click()
+            await expect(page).to_have_url(f"{base_url}/")
             await page.get_by_role("link", name="Calendar").click()
             await expect(page.get_by_role("heading", name="Calendar")).to_be_visible()
             await expect(page.locator(".calendar-modes")).to_have_count(0)
@@ -708,15 +731,33 @@ async def household_calendar_shows_logged_completions(base_url):
             ).to_be_visible()
 
             calendar_grid = page.locator(".calendar-grid")
-            await expect(calendar_grid.get_by_role("link", name="Plant care")).to_have_count(3)
-            await expect(calendar_grid.get_by_role("link", name="Bedding wash")).to_have_count(1)
-            archived_entry = calendar_grid.get_by_role("link", name="Bedding wash").locator("..")
-            await expect(archived_entry.get_by_text("Archived task", exact=True)).to_be_visible()
-            await expect(calendar_grid.get_by_text("Completed", exact=True)).to_have_count(3)
-            await expect(calendar_grid.get_by_text("Suggested", exact=True)).to_have_count(1)
+            legend = page.locator(".calendar-legend")
+            await expect(legend).to_contain_text("Completed")
+            await expect(legend).to_contain_text("Suggested (estimate)")
+            await expect(legend).to_contain_text("Archived")
+            await expect(legend.locator(".calendar-legend-chip.is-completed svg")).to_be_visible()
+            await expect(legend.locator(".calendar-legend-chip.is-suggested svg")).to_be_visible()
+            await expect(calendar_grid.get_by_text("Completed", exact=True)).to_have_count(0)
+            await expect(calendar_grid.get_by_text("Suggested", exact=True)).to_have_count(0)
+            await expect(calendar_grid.locator(".calendar-entry-kind")).to_have_count(0)
+            await expect(
+                calendar_grid.get_by_role("link", name="Completed: Plant care", exact=True)
+            ).to_have_count(2)
+            await expect(
+                calendar_grid.get_by_role("link", name="Suggested estimate: Plant care", exact=True)
+            ).to_have_count(1)
+            await expect(
+                calendar_grid.get_by_role("link", name="Completed: Bedding wash", exact=True)
+            ).to_have_count(1)
+            archived_entry = calendar_grid.get_by_role(
+                "link", name="Completed: Bedding wash", exact=True
+            ).locator("..")
+            await expect(archived_entry.locator(".calendar-entry-archived")).to_contain_text("Archived")
+            archived_entry_icon = archived_entry.locator(".calendar-entry-icon svg")
+            await expect(archived_entry_icon).to_have_attribute("aria-hidden", "true")
             await expect(
                 calendar_grid.locator(f'td[data-date="{suggested_date.isoformat()}"]')
-                .get_by_text("Suggested", exact=True)
+                .locator(".calendar-entry.is-suggested .calendar-entry-link")
             ).to_be_visible()
             blank_day = calendar_grid.locator(
                 f'td[data-date="{previous_month.replace(day=2).isoformat()}"]'
@@ -733,14 +774,21 @@ async def household_calendar_shows_logged_completions(base_url):
 
             agenda = page.locator(".calendar-agenda")
             await expect(agenda).to_be_visible()
-            await expect(agenda.get_by_role("link", name="Plant care")).to_have_count(3)
-            await expect(agenda.get_by_role("link", name="Bedding wash")).to_have_count(1)
+            await expect(
+                agenda.get_by_role("link", name="Completed: Plant care", exact=True)
+            ).to_have_count(2)
+            await expect(
+                agenda.get_by_role("link", name="Suggested estimate: Plant care", exact=True)
+            ).to_have_count(1)
+            await expect(
+                agenda.get_by_role("link", name="Completed: Bedding wash", exact=True)
+            ).to_have_count(1)
             archived_agenda_entry = agenda.get_by_role(
-                "link", name="Bedding wash"
+                "link", name="Completed: Bedding wash", exact=True
             ).locator("..")
             await expect(
-                archived_agenda_entry.get_by_text("Archived task", exact=True)
-            ).to_be_visible()
+                archived_agenda_entry.locator(".calendar-entry-archived")
+            ).to_contain_text("Archived")
             await expect(calendar_grid).not_to_be_visible()
             await expect(agenda).to_be_visible()
             await agenda.get_by_role("link", name="Plant care").first.click()
@@ -852,8 +900,16 @@ async def calendar_shows_next_dates_and_jumps_to_their_month(base_url):
                 page.get_by_role("heading", name=target_month.strftime("%B %Y"))
             ).to_be_visible()
             agenda = page.locator(".calendar-agenda")
-            await expect(agenda.get_by_role("link", name="90 day task")).to_have_count(1)
-            await expect(agenda.get_by_text("Suggested", exact=True)).to_be_visible()
+            await expect(
+                agenda.get_by_role(
+                    "link", name="Suggested estimate: 90 day task", exact=True
+                )
+            ).to_have_count(1)
+            await expect(agenda.get_by_text("Suggested", exact=True)).to_have_count(0)
+            await expect(agenda.locator(".calendar-entry-kind")).to_have_count(0)
+            await expect(page.locator(".calendar-legend")).to_contain_text(
+                "Suggested (estimate)"
+            )
 
             await page.set_viewport_size({"width": 390, "height": 844})
             await page.get_by_role("link", name="Calendar").click()
@@ -931,7 +987,8 @@ async def global_calendar_filters_classified_tasks_and_keeps_undated_tasks(base_
             await create_task("Unsorted task")
 
             task = page.get_by_role("article", name="Maki vet")
-            await task.get_by_role("link", name="Edit task").click()
+            await task.get_by_role("link", name="Maki vet", exact=True).click()
+            await page.get_by_role("link", name="Edit task").click()
             await expect(page.get_by_label("Category", exact=True)).to_have_value("Dogs")
             await expect(page.get_by_label("Subcategory", exact=True)).to_have_value("Veterinary")
             await page.get_by_label("Subcategory", exact=True).fill("Checkup")
@@ -961,8 +1018,9 @@ async def global_calendar_filters_classified_tasks_and_keeps_undated_tasks(base_
             expected_bath_entries = 2 if same_month else 1
             calendar_grid = page.locator(".calendar-grid")
             today_cell = calendar_grid.locator(f'td[data-date="{today.isoformat()}"]')
-            await expect(today_cell.get_by_role("link", name="Maki bath")).to_have_count(1)
-            await expect(today_cell.get_by_text("Completed", exact=True)).to_be_visible()
+            await expect(
+                today_cell.get_by_role("link", name="Completed: Maki bath", exact=True)
+            ).to_have_count(1)
             if not same_month:
                 await page.get_by_role("link", name="Next month").click()
                 selected_month = suggested_date
@@ -972,7 +1030,9 @@ async def global_calendar_filters_classified_tasks_and_keeps_undated_tasks(base_
             await expect(calendar_grid.get_by_role("link", name="Maki bath")).to_have_count(
                 expected_bath_entries
             )
-            await expect(calendar_grid.get_by_text("Suggested", exact=True)).to_have_count(1)
+            await expect(
+                calendar_grid.get_by_role("link", name="Suggested estimate: Maki bath", exact=True)
+            ).to_have_count(1)
             await expect(calendar_grid.get_by_role("link", name="Maki vet")).to_have_count(0)
 
             category_filters = page.get_by_role("navigation", name="Filter by category")
@@ -997,6 +1057,9 @@ async def global_calendar_filters_classified_tasks_and_keeps_undated_tasks(base_
             )
             await expect(category_filters.get_by_role("link", name="Dogs", exact=True)).not_to_have_attribute(
                 "aria-current", "true"
+            )
+            await expect(category_filters.get_by_role("link", name="Dogs", exact=True)).to_have_attribute(
+                "data-ancestor", "true"
             )
             assert await page.locator('.calendar-filters a[aria-current="true"]').count() == 1
 
@@ -1230,7 +1293,7 @@ async def long_content_does_not_overflow_small_viewports(base_url):
                     elif path.endswith("/calendar/"):
                         agenda = page.locator(".calendar-agenda")
                         await expect(
-                            agenda.get_by_role("link", name=long_task, exact=True)
+                            agenda.locator(".calendar-entry-link").filter(has_text=long_task).first
                         ).to_be_visible()
                         if width <= 420:
                             first_item = page.locator(
@@ -1398,7 +1461,7 @@ async def text_resize_200_percent_layout_stays_usable(base_url):
                 "link", name="View history"
             ).click()
             completion = page.get_by_role(
-                "article", name=f"Completion {today.isoformat()}"
+                "article", name=f"Completion {today.strftime('%b %-d, %Y')}"
             )
             await completion.get_by_role("link", name="Correct completion").click()
             await page.get_by_label("Completion date").fill(yesterday.isoformat())
@@ -1539,6 +1602,701 @@ async def text_resize_200_percent_layout_stays_usable(base_url):
             await browser.close()
 
 
+
+async def calendar_encoding_current_month_and_mobile_today(base_url):
+    today = timezone.localdate()
+    first_day = today.replace(day=1)
+
+    async with async_playwright() as playwright:
+        browser = await playwright.chromium.launch(headless=True)
+        try:
+            page = await browser.new_page(viewport={"width": 1280, "height": 800})
+            page.on("dialog", accept_confirmation)
+            page.set_default_timeout(8000)
+            await page.goto(f"{base_url}/signup/")
+            await page.get_by_label("Username").fill("calendar-encoding-e2e")
+            await page.get_by_label("Password", exact=True).fill("Sensible-care-pass-42!")
+            await page.get_by_label("Confirm password").fill("Sensible-care-pass-42!")
+            await page.get_by_role("button", name="Create account").click()
+            await expect(page).to_have_url(f"{base_url}/")
+
+            await page.get_by_role("link", name="Calendar").click()
+            empty_calendar = page.locator(".empty-state.calendar-empty-state")
+            await expect(empty_calendar).to_be_visible()
+            await expect(empty_calendar.get_by_role("heading", name="No tasks yet")).to_be_visible()
+            await expect(
+                empty_calendar.get_by_role("link", name="Add a task", exact=True)
+            ).to_be_visible()
+            await expect(page.locator(".calendar-grid")).to_have_count(0)
+            await expect(page.locator(".calendar-filters")).to_have_count(0)
+
+            await page.get_by_role("link", name="Tasks", exact=True).click()
+            task_count = 0
+
+            async def create_task(name, category="", subcategory="", interval=None):
+                nonlocal task_count
+                add_link = "Add your first task" if task_count == 0 else "Add a task"
+                await page.get_by_role("link", name=add_link, exact=True).click()
+                await page.get_by_label("Task name").fill(name)
+                await page.get_by_label("Category", exact=True).fill(category)
+                await page.get_by_label("Subcategory", exact=True).fill(subcategory)
+                if interval:
+                    await page.get_by_label("Target interval in days").fill(str(interval))
+                await page.get_by_role("button", name="Save task").click()
+                await expect(page).to_have_url(f"{base_url}/")
+                task_count += 1
+
+            async def log_completion(task_name, completed_on, archive=False):
+                await page.get_by_role("article", name=task_name).get_by_role(
+                    "link", name=task_name, exact=True
+                ).click()
+                await page.get_by_role("link", name="Log completion").click()
+                await page.get_by_label("Completion date").fill(completed_on.isoformat())
+                await page.get_by_role("button", name="Save completion").click()
+                await expect(page).to_have_url(f"{base_url}/")
+                if archive:
+                    await page.get_by_role("article", name=task_name).get_by_role(
+                        "link", name=task_name, exact=True
+                    ).click()
+                    await page.get_by_role("button", name="Archive task").click()
+                    await expect(page).to_have_url(f"{base_url}/")
+
+            await create_task("Plant care", "Dogs", "Bath", interval=2)
+            await create_task("Today task")
+            await create_task("Archived care")
+            await log_completion("Plant care", first_day)
+            await log_completion("Today task", today)
+            await log_completion("Archived care", first_day, archive=True)
+
+            await page.get_by_role("link", name="Calendar").click()
+            await expect(
+                page.get_by_role("heading", name=today.strftime("%B %Y"))
+            ).to_be_visible()
+            legend = page.locator(".calendar-legend")
+            await expect(legend).to_be_visible()
+            await expect(legend).to_contain_text("Completed")
+            await expect(legend).to_contain_text("Suggested (estimate)")
+            await expect(legend).to_contain_text("Archived")
+            await expect(legend.locator("svg")).to_have_count(3)
+            await expect(
+                legend.locator(".calendar-legend-chip.is-completed svg")
+            ).to_have_attribute("aria-hidden", "true")
+            await expect(
+                legend.locator(".calendar-legend-chip.is-suggested svg")
+            ).to_have_attribute("aria-hidden", "true")
+
+            calendar_grid = page.locator(".calendar-grid")
+            await expect(
+                calendar_grid.get_by_role("link", name="Completed: Plant care", exact=True)
+            ).to_have_count(1)
+            await expect(
+                calendar_grid.get_by_role("link", name="Suggested estimate: Plant care", exact=True)
+            ).to_have_count(1)
+            await expect(
+                calendar_grid.get_by_role("link", name="Completed: Today task", exact=True)
+            ).to_have_count(1)
+            await expect(
+                calendar_grid.get_by_role("link", name="Completed: Archived care", exact=True)
+            ).to_have_count(1)
+            await expect(calendar_grid.get_by_text("Completed", exact=True)).to_have_count(0)
+            await expect(calendar_grid.get_by_text("Suggested", exact=True)).to_have_count(0)
+            archived_entry = calendar_grid.get_by_role(
+                "link", name="Completed: Archived care", exact=True
+            ).locator("..")
+            await expect(archived_entry.locator(".calendar-entry-archived")).to_contain_text(
+                "Archived"
+            )
+            await expect(
+                calendar_grid.locator(".calendar-entry svg").first
+            ).to_have_attribute("aria-hidden", "true")
+
+            completed_style = await page.locator(
+                ".calendar-entry.is-completed .calendar-entry-link"
+            ).first.evaluate(
+                "(el) => { const s = getComputedStyle(el); return {borderTop: s.borderTopStyle, borderLeft: s.borderLeftStyle, bg: s.backgroundColor}; }"
+            )
+            suggested_style = await page.locator(
+                ".calendar-entry.is-suggested .calendar-entry-link"
+            ).first.evaluate(
+                "(el) => { const s = getComputedStyle(el); return {borderTop: s.borderTopStyle, borderLeft: s.borderLeftStyle, bg: s.backgroundColor}; }"
+            )
+            assert completed_style["borderTop"] == "solid"
+            assert completed_style["borderLeft"] == "solid"
+            assert suggested_style["borderTop"] == "dashed"
+            assert suggested_style["borderLeft"] == "dashed"
+            assert completed_style["bg"] != suggested_style["bg"]
+
+            today_style = await page.locator(
+                ".calendar-day.is-today .calendar-date"
+            ).evaluate(
+                "(el) => { const s = getComputedStyle(el); return {bg: s.backgroundColor, color: s.color}; }"
+            )
+            assert today_style["bg"] == "rgb(40, 99, 79)"
+            assert today_style["color"] == "rgb(255, 255, 255)"
+
+            await page.get_by_role("link", name="Previous month").click()
+            current_month_link = page.locator(".calendar-current-month").get_by_role(
+                "link", name="Current month"
+            )
+            await expect(current_month_link).to_be_visible()
+            await current_month_link.click()
+            await expect(
+                page.get_by_role("heading", name=today.strftime("%B %Y"))
+            ).to_be_visible()
+
+            await page.set_viewport_size({"width": 390, "height": 844})
+            filters = page.locator("[data-calendar-filters]")
+            assert await filters.evaluate("(node) => node.open") is False
+            await expect(legend).to_be_visible()
+            await expect(page.locator(".calendar-grid-wrap")).not_to_be_visible()
+            agenda = page.locator(".calendar-agenda")
+            await expect(agenda).to_be_visible()
+            today_heading = agenda.locator('h3[aria-current="date"]')
+            await expect(today_heading).to_be_visible()
+            await expect(today_heading.locator(".today-cue")).to_have_text("Today")
+            await expect(
+                agenda.get_by_role("link", name="Completed: Today task", exact=True)
+            ).to_be_visible()
+
+            await page.set_viewport_size({"width": 1280, "height": 800})
+            await expect(filters).to_have_attribute("open", "")
+            category_filters = page.get_by_role("navigation", name="Filter by category")
+            await category_filters.get_by_role("link", name="Dogs", exact=True).click()
+            subcategory_filters = page.get_by_role("navigation", name="Filter by subcategory")
+            await subcategory_filters.get_by_role("link", name="Bath", exact=True).click()
+            dogs_link = category_filters.get_by_role("link", name="Dogs", exact=True)
+            await expect(dogs_link).not_to_have_attribute("aria-current", "true")
+            await expect(dogs_link).to_have_attribute("data-ancestor", "true")
+            assert await page.locator('.calendar-filters a[aria-current="true"]').count() == 1
+            await expect(
+                page.locator(".task-filter-list li.is-archived .tag-archived")
+            ).to_have_text("Archived")
+        finally:
+            await browser.close()
+
+
+async def tablet_768_header_and_filter_disclosure(base_url):
+    async with async_playwright() as playwright:
+        browser = await playwright.chromium.launch(headless=True)
+        try:
+            page = await browser.new_page(viewport={"width": 768, "height": 1024})
+            page.set_default_timeout(8000)
+            await page.goto(f"{base_url}/signup/")
+            await page.get_by_label("Username").fill("tablet-768-user")
+            await page.get_by_label("Password", exact=True).fill("Sensible-care-pass-42!")
+            await page.get_by_label("Confirm password").fill("Sensible-care-pass-42!")
+            await page.get_by_role("button", name="Create account").click()
+            await page.get_by_role("link", name="Add your first task").click()
+            await page.get_by_label("Task name").fill("Tablet task")
+            await page.get_by_role("button", name="Save task").click()
+            await expect(page).to_have_url(f"{base_url}/")
+            task_href = await page.get_by_role("article", name="Tablet task").get_by_role(
+                "link", name="Tablet task", exact=True
+            ).get_attribute("href")
+            assert task_href is not None
+            task_path = task_href.split("?", 1)[0]
+
+            await page.get_by_role("link", name="Calendar").click()
+            await expect(page.locator("[data-calendar-filters]")).to_be_visible()
+            filters = page.locator("[data-calendar-filters]")
+            assert await filters.evaluate("(node) => node.open") is False
+            await expect(page.locator(".calendar-grid")).to_be_visible()
+            await expect(page.locator(".weekday-short").first).to_be_visible()
+            await expect(page.get_by_role("link", name="+ Add task")).to_be_visible()
+            await expect(page.locator(".account-name")).to_be_hidden()
+            await expect(page.locator(".primary-nav")).to_be_visible()
+            await expect(page.locator(".mobile-nav")).to_be_hidden()
+            assert await page.evaluate(
+                "document.documentElement.scrollWidth <= window.innerWidth"
+            )
+            header_box = await page.locator(".site-header").bounding_box()
+            brand_box = await page.locator(".brand").bounding_box()
+            nav_box = await page.locator(".primary-nav").bounding_box()
+            account_box = await page.locator(".account-menu").bounding_box()
+            assert all(box is not None for box in (header_box, brand_box, nav_box, account_box))
+            assert header_box["height"] <= 92
+            assert abs(brand_box["y"] - nav_box["y"]) <= 10
+            assert abs(brand_box["y"] - account_box["y"]) <= 10
+
+            await page.goto(f"{base_url}/members/")
+            await expect(page.get_by_role("link", name="+ Add task")).to_have_count(0)
+            assert await page.evaluate(
+                "document.documentElement.scrollWidth <= window.innerWidth"
+            )
+            header_box = await page.locator(".site-header").bounding_box()
+            assert header_box is not None and header_box["height"] <= 92
+
+            await page.goto(f"{base_url}{task_path}")
+            await expect(page.get_by_role("link", name="+ Add task")).to_have_count(0)
+            assert await page.evaluate(
+                "document.documentElement.scrollWidth <= window.innerWidth"
+            )
+            header_box = await page.locator(".site-header").bounding_box()
+            assert header_box is not None and header_box["height"] <= 92
+
+            task_id = task_path.strip("/").split("/")[-1]
+            await page.goto(f"{base_url}/calendar/?task={task_id}")
+            assert await page.locator("[data-calendar-filters]").evaluate(
+                "(node) => node.open"
+            ) is True
+        finally:
+            await browser.close()
+
+
+async def form_errors_and_status_pages(base_url):
+    async with async_playwright() as playwright:
+        browser = await playwright.chromium.launch(headless=True)
+        try:
+            page = await browser.new_page(viewport={"width": 1280, "height": 800})
+            page.set_default_timeout(8000)
+            await page.goto(f"{base_url}/signup/")
+            await page.get_by_label("Username").fill("form-error-e2e")
+            await page.get_by_label("Password", exact=True).fill("Sensible-care-pass-42!")
+            await page.get_by_label("Confirm password").fill("Different-care-pass-42!")
+            await page.get_by_role("button", name="Create account").click()
+            field_error = page.locator("#id_password2_error")
+            await expect(field_error).to_be_visible()
+            await expect(page.locator("#id_password2")).to_be_focused()
+            await expect(field_error.locator("ul")).to_have_count(0)
+            await expect(field_error.locator(".field-error-text")).to_be_visible()
+            border_color = await page.locator("#id_password2").evaluate(
+                "(el) => getComputedStyle(el).borderColor"
+            )
+            assert border_color == "rgb(150, 61, 54)"
+
+            await page.goto(f"{base_url}/login/")
+            await page.get_by_label("Username").fill("missing-account")
+            await page.get_by_label("Password").fill("Wrong-pass-42!")
+            await page.get_by_role("button", name="Sign in").click()
+            summary = page.locator("#form-non-field-errors")
+            await expect(summary).to_be_visible()
+            await expect(summary).to_be_focused()
+            summary_style = await summary.evaluate(
+                "(el) => { const s = getComputedStyle(el); return {bg: s.backgroundColor, borderLeft: s.borderLeftColor, paddingLeft: s.paddingLeft}; }"
+            )
+            assert summary_style["bg"] == "rgb(246, 232, 230)"
+            assert summary_style["borderLeft"] == "rgb(150, 61, 54)"
+            assert float(summary_style["paddingLeft"].replace("px", "")) > 0
+
+            offline = await browser.new_page(viewport={"width": 1280, "height": 800})
+            offline.set_default_timeout(8000)
+            await offline.goto(f"{base_url}/offline/")
+            await expect(offline.get_by_role("heading", name="You are offline")).to_be_visible()
+            await expect(offline.locator(".site-header .brand")).to_be_visible()
+            await expect(offline.locator(".skip-link")).to_have_count(1)
+            await expect(offline.locator(".status-state svg")).to_have_attribute(
+                "aria-hidden", "true"
+            )
+            assert "✺" not in (await offline.content())
+            offline_metrics = await offline.locator(".status-state").evaluate(
+                "(el) => ({width: el.getBoundingClientRect().width, h1: parseFloat(getComputedStyle(el.querySelector('h1')).fontSize)})"
+            )
+            assert offline_metrics["width"] <= 544
+            assert offline_metrics["h1"] >= 28
+            await expect(offline.locator("[data-offline-status]")).to_have_attribute(
+                "role", "status"
+            )
+            await expect(offline.locator("[data-offline-status]")).to_have_attribute(
+                "aria-live", "polite"
+            )
+            await offline.context.set_offline(True)
+            await offline.get_by_role("button", name="Try again").click()
+            await expect(offline.locator("[data-offline-status]")).to_contain_text(
+                "Still offline"
+            )
+            status_style = await offline.locator("[data-offline-status]").evaluate(
+                "(el) => { const s = getComputedStyle(el); return {color: s.color, bg: s.backgroundColor}; }"
+            )
+            assert status_style["color"] == "rgb(150, 61, 54)"
+            assert status_style["bg"] == "rgb(246, 232, 230)"
+            await offline.context.set_offline(False)
+            await offline.close()
+
+            unavailable = await browser.new_page(viewport={"width": 1280, "height": 800})
+            response = await unavailable.goto(f"{base_url}/invitations/not-a-real-token/")
+            assert response is not None and response.status == 410
+            await expect(
+                unavailable.get_by_role("heading", name="Invitation unavailable")
+            ).to_be_visible()
+            await expect(unavailable.locator(".status-state svg")).to_have_attribute(
+                "aria-hidden", "true"
+            )
+            unavailable_html = await unavailable.content()
+            for glyph in ("✦", "⌂", "✺"):
+                assert glyph not in unavailable_html
+            unavailable_metrics = await unavailable.locator(".status-state").evaluate(
+                "(el) => ({width: el.getBoundingClientRect().width, h1: parseFloat(getComputedStyle(el.querySelector('h1')).fontSize)})"
+            )
+            assert unavailable_metrics["width"] <= 544
+            assert unavailable_metrics["h1"] >= 28
+            await unavailable.close()
+
+            await sync_to_async(User.objects.create_user)(
+                username="memberless-e2e",
+                password="Memberless-pass-42!",
+            )
+            forbidden = await browser.new_page(viewport={"width": 1280, "height": 800})
+            await forbidden.goto(f"{base_url}/login/")
+            await forbidden.get_by_label("Username").fill("memberless-e2e")
+            await forbidden.get_by_label("Password").fill("Memberless-pass-42!")
+            await forbidden.get_by_role("button", name="Sign in").click()
+            response = await forbidden.goto(f"{base_url}/")
+            assert response is not None and response.status == 403
+            await expect(
+                forbidden.get_by_role("heading", name="No household access")
+            ).to_be_visible()
+            await expect(forbidden.locator(".status-state svg")).to_have_attribute(
+                "aria-hidden", "true"
+            )
+            assert "⌂" not in (await forbidden.content())
+            forbidden_metrics = await forbidden.locator(".status-state").evaluate(
+                "(el) => ({width: el.getBoundingClientRect().width, h1: parseFloat(getComputedStyle(el.querySelector('h1')).fontSize)})"
+            )
+            assert forbidden_metrics["width"] <= 544
+            assert forbidden_metrics["h1"] >= 28
+            await forbidden.close()
+
+            await page.goto(f"{base_url}/signup/")
+            await page.get_by_label("Username").fill("form-task-user")
+            await page.get_by_label("Password", exact=True).fill("Sensible-care-pass-42!")
+            await page.get_by_label("Confirm password").fill("Sensible-care-pass-42!")
+            await page.get_by_role("button", name="Create account").click()
+            await page.goto(f"{base_url}/tasks/new/")
+            await expect(page.locator(".required-mark")).to_have_count(1)
+            await expect(page.locator(".required-mark")).to_have_text("Required")
+            await page.get_by_label("Task name").fill("Walk dog")
+            await page.get_by_label("Subcategory", exact=True).fill("Morning")
+            await page.get_by_role("button", name="Save task").click()
+            subcategory_error = page.locator("#id_subcategory_label_error")
+            await expect(subcategory_error).to_be_visible()
+            await expect(page.locator("#id_subcategory_label")).to_be_focused()
+            help_text = page.locator("#id_subcategory_label_helptext")
+            await expect(help_text).to_be_visible()
+            order = await page.evaluate(
+                """() => {
+                    const error = document.querySelector("#id_subcategory_label_error");
+                    const help = document.querySelector("#id_subcategory_label_helptext");
+                    return Boolean(error.compareDocumentPosition(help) & Node.DOCUMENT_POSITION_FOLLOWING);
+                }"""
+            )
+            assert order
+            error_style = await page.locator("#id_subcategory_label").evaluate(
+                "(el) => { const s = getComputedStyle(el); return {border: s.borderColor, outline: s.outlineColor}; }"
+            )
+            assert error_style["border"] == "rgb(150, 61, 54)"
+            assert error_style["outline"] == "rgb(150, 61, 54)"
+        finally:
+            await browser.close()
+
+
+async def members_status_pills_and_revoke_aria(base_url):
+    async with async_playwright() as playwright:
+        browser = await playwright.chromium.launch(headless=True)
+        try:
+            page = await browser.new_page(viewport={"width": 1280, "height": 800})
+            page.on("dialog", accept_confirmation)
+            page.set_default_timeout(8000)
+            await page.goto(f"{base_url}/signup/")
+            await page.get_by_label("Username").fill("members-e2e-owner")
+            await page.get_by_label("Password", exact=True).fill("Sensible-care-pass-42!")
+            await page.get_by_label("Confirm password").fill("Sensible-care-pass-42!")
+            await page.get_by_role("button", name="Create account").click()
+            await page.get_by_role("link", name="Household members").click()
+            await expect(page.get_by_role("link", name="+ Add task")).to_have_count(0)
+            await page.get_by_role("button", name="Create invitation link").click()
+            await expect(page.locator(".invite-warning")).to_be_visible()
+            warning_color = await page.locator(".invite-warning").evaluate(
+                "(el) => getComputedStyle(el).color"
+            )
+            assert warning_color == "rgb(150, 61, 54)"
+            copy_status = page.locator("[data-copy-status]")
+            await expect(copy_status).to_have_attribute("role", "status")
+            await expect(copy_status).to_have_attribute("aria-live", "polite")
+
+            active_pill = page.locator(".invitation-list .status-pill.status-active")
+            await expect(active_pill).to_have_text("Active")
+            active_pill_style = await active_pill.evaluate(
+                "(el) => { const s = getComputedStyle(el); return {bg: s.backgroundColor, color: s.color}; }"
+            )
+            assert active_pill_style["bg"] == "rgb(226, 238, 228)"
+            assert active_pill_style["color"] == "rgb(32, 76, 61)"
+            await expect(page.locator(".invitation-date")).to_contain_text("Expires")
+            await expect(page.locator(".invitation-created")).to_contain_text(
+                "Created by members-e2e-owner"
+            )
+            member_row = page.locator(".member-list li").first
+            member_height = await member_row.evaluate(
+                "(el) => el.getBoundingClientRect().height"
+            )
+            assert member_height >= 44
+            revoke = page.locator(".invitation-list button").filter(
+                has_text="Revoke invitation"
+            )
+            revoke_label = await revoke.get_attribute("aria-label")
+            assert revoke_label is not None
+            assert revoke_label.startswith("Revoke invitation created ")
+            assert "expiring " in revoke_label
+
+            await revoke.click()
+            await expect(page.locator(".status-pill.status-revoked")).to_have_text(
+                "Revoked"
+            )
+            revoked_pill_style = await page.locator(".status-pill.status-revoked").evaluate(
+                "(el) => { const s = getComputedStyle(el); return {bg: s.backgroundColor, color: s.color}; }"
+            )
+            assert revoked_pill_style["bg"] == "rgb(246, 232, 230)"
+            assert revoked_pill_style["color"] == "rgb(150, 61, 54)"
+            await expect(page.locator(".invitation-date")).to_contain_text("Revoked")
+            await expect(
+                page.locator(".invitation-list button").filter(has_text="Revoke invitation")
+            ).to_have_count(0)
+            last_row_border = await page.locator(".invitation-list li").last.evaluate(
+                "(el) => getComputedStyle(el).borderBottomWidth"
+            )
+            assert last_row_border in ("0px", "0")
+        finally:
+            await browser.close()
+
+
+async def mobile_flex_basis_gap_regression(base_url):
+    today = timezone.localdate()
+    async with async_playwright() as playwright:
+        browser = await playwright.chromium.launch(headless=True)
+        try:
+            page = await browser.new_page(viewport={"width": 390, "height": 844})
+            page.set_default_timeout(8000)
+            await page.goto(f"{base_url}/signup/")
+            await page.get_by_label("Username").fill("flex-gap-user")
+            await page.get_by_label("Password", exact=True).fill("Sensible-care-pass-42!")
+            await page.get_by_label("Confirm password").fill("Sensible-care-pass-42!")
+            await page.get_by_role("button", name="Create account").click()
+            await page.get_by_role("link", name="Add your first task").click()
+            await page.get_by_label("Task name").fill("Gap regression task")
+            await page.get_by_role("button", name="Save task").click()
+            await expect(page).to_have_url(f"{base_url}/")
+            await page.goto(f"{base_url}/")
+            for selector in (".page-heading-copy", ".page-heading"):
+                box = await page.locator(selector).bounding_box()
+                assert box is not None
+                if selector == ".page-heading-copy":
+                    assert box["height"] < 180, box
+            heading_box = await page.locator(".page-heading").bounding_box()
+            assert heading_box is not None and heading_box["width"] <= 390
+            assert await page.evaluate(
+                "document.documentElement.scrollWidth <= window.innerWidth"
+            )
+
+            await page.get_by_role("article", name="Gap regression task").get_by_role(
+                "link", name="Gap regression task", exact=True
+            ).click()
+            await page.get_by_role("link", name="Log completion").click()
+            await page.get_by_label("Completion date").fill(today.isoformat())
+            await page.get_by_role("button", name="Save completion").click()
+            await expect(page).to_have_url(f"{base_url}/")
+            await page.get_by_role("article", name="Gap regression task").get_by_role(
+                "link", name="View history"
+            ).click()
+            history_card = page.locator(".history-card").first
+            main_box = await history_card.locator(".history-card-main").bounding_box()
+            actions_box = await history_card.locator(".task-actions").bounding_box()
+            assert main_box is not None and actions_box is not None
+            assert main_box["height"] < 180, main_box
+            assert actions_box["y"] >= main_box["y"] + main_box["height"] - 1
+            assert actions_box["y"] - (main_box["y"] + main_box["height"]) <= 24
+            assert await history_card.evaluate(
+                "(el) => el.scrollWidth <= el.clientWidth + 1"
+            )
+        finally:
+            await browser.close()
+
+
+async def text_resize_200_percent_all_major_pages(base_url):
+    today = timezone.localdate()
+    raw_token = "resize-invitation-token"
+    async with async_playwright() as playwright:
+        browser = await playwright.chromium.launch(headless=True)
+        try:
+            owner = await sync_to_async(User.objects.create_user)(
+                username="resize-owner",
+                password="Sensible-care-pass-42!",
+            )
+            household = await sync_to_async(Household.objects.create)()
+            await sync_to_async(Membership.objects.create)(
+                user=owner, household=household
+            )
+            active = await sync_to_async(Task.objects.create)(
+                household=household,
+                name="Accessibility audit task with a long name for 200 percent resize",
+                target_interval_days=7,
+            )
+            archived = await sync_to_async(Task.objects.create)(
+                household=household,
+                name="Archived accessibility audit task",
+                archived_at=timezone.now(),
+            )
+            await sync_to_async(Completion.objects.create)(
+                task=active, completed_on=today
+            )
+            await sync_to_async(Completion.objects.create)(
+                task=archived, completed_on=today
+            )
+            await sync_to_async(Invitation.objects.create)(
+                household=household,
+                created_by=owner,
+                token_digest=hashlib.sha256(raw_token.encode()).hexdigest(),
+                expires_at=timezone.now() + timedelta(days=7),
+            )
+            memberless = await sync_to_async(User.objects.create_user)(
+                username="resize-memberless",
+                password="Sensible-care-pass-42!",
+            )
+
+            page = await browser.new_page(viewport={"width": 1280, "height": 800})
+            page.set_default_timeout(8000)
+
+            async def inspect(path, expect_status=None):
+                response = await page.goto(f"{base_url}{path}")
+                if expect_status is not None:
+                    assert response is not None and response.status == expect_status
+                await page.evaluate(
+                    """() => { document.documentElement.style.fontSize = "200%"; }"""
+                )
+                await page.evaluate(
+                    "() => new Promise((resolve) => requestAnimationFrame(() => resolve()))"
+                )
+                return await page.evaluate(
+                    """() => {
+                        const rect = (el) => {
+                            if (!el) return null;
+                            const box = el.getBoundingClientRect();
+                            return {left: box.left, right: box.right, top: box.top, bottom: box.bottom, width: box.width, height: box.height};
+                        };
+                        const h1 = document.querySelector("h1");
+                        const headerItems = [...document.querySelectorAll("header a, header button")]
+                            .filter((el) => el.offsetParent !== null)
+                            .map(rect);
+                        const monthNav = document.querySelector(".month-navigation");
+                        const monthItems = monthNav
+                            ? [...monthNav.querySelectorAll("a, h2, span")].map((el) => ({...rect(el), text: el.textContent.trim(), display: getComputedStyle(el).display}))
+                            : [];
+                        const cardOverlaps = [...document.querySelectorAll(".task-card")].map((card) => {
+                            const copy = rect(card.querySelector(".task-card-copy"));
+                            const actions = rect(card.querySelector(".task-actions"));
+                            const overlap = copy && actions && !(actions.top >= copy.bottom - 1 || actions.left >= copy.right - 1 || copy.left >= actions.right - 1 || copy.top >= actions.bottom - 1);
+                            return {overlap, overflow: card.scrollWidth - card.clientWidth};
+                        });
+                        const historyOverlaps = [...document.querySelectorAll(".history-card")].map((card) => {
+                            const copy = rect(card.querySelector(".history-card-main"));
+                            const actions = rect(card.querySelector(".task-actions"));
+                            const overlap = copy && actions && !(actions.top >= copy.bottom - 1 || actions.left >= copy.right - 1 || copy.left >= actions.right - 1 || copy.top >= actions.bottom - 1);
+                            return {overlap, overflow: card.scrollWidth - card.clientWidth};
+                        });
+                        const heading = document.querySelector(".page-heading");
+                        const headingCopy = heading ? rect(heading.querySelector(".page-heading-copy")) : null;
+                        const headingActions = heading ? rect(heading.querySelector(".task-actions")) : null;
+                        const headingOverlap = headingCopy && headingActions && !(headingActions.top >= headingCopy.bottom - 1 || headingActions.left >= headingCopy.right - 1 || headingCopy.left >= headingActions.right - 1 || headingCopy.top >= headingActions.bottom - 1);
+                        const visibleNav = [...document.querySelectorAll("header nav a")]
+                            .filter((el) => el.offsetParent !== null)
+                            .map((el) => ({...rect(el), text: el.textContent.trim()}));
+                        const gridWrap = document.querySelector(".calendar-grid-wrap");
+                        const agenda = document.querySelector(".calendar-agenda");
+                        return {
+                            innerWidth: window.innerWidth,
+                            scrollWidth: document.documentElement.scrollWidth,
+                            h1: rect(h1),
+                            h1Font: h1 ? parseFloat(getComputedStyle(h1).fontSize) : null,
+                            headerItems,
+                            monthItems,
+                            cardOverlaps,
+                            historyOverlaps,
+                            headingOverlap,
+                            visibleNav,
+                            gridDisplay: gridWrap ? getComputedStyle(gridWrap).display : null,
+                            agendaVisible: agenda ? agenda.offsetParent !== null : false,
+                            statusState: document.querySelector(".status-state") ? rect(document.querySelector(".status-state")) : null,
+                        };
+                    }"""
+                )
+
+            async def assert_metrics(path, metrics, require_nav=True):
+                assert metrics["scrollWidth"] <= metrics["innerWidth"], (path, metrics)
+                assert metrics["h1"] is not None, path
+                assert metrics["h1"]["left"] >= -1, (path, metrics["h1"])
+                assert metrics["h1"]["right"] <= metrics["innerWidth"] + 1, (path, metrics["h1"])
+                assert metrics["h1"]["width"] >= 120, (path, metrics["h1"])
+                if metrics["h1Font"] is not None:
+                    assert metrics["h1Font"] >= 30, (path, metrics["h1Font"])
+                for item in metrics["headerItems"]:
+                    assert item["width"] > 0, (path, item)
+                    assert item["left"] >= -1, (path, item)
+                    assert item["right"] <= metrics["innerWidth"] + 1, (path, item)
+                if require_nav:
+                    assert metrics["visibleNav"], (path, metrics["visibleNav"])
+                for item in metrics["visibleNav"]:
+                    assert item["left"] >= -1 and item["right"] <= metrics["innerWidth"] + 1, (path, item)
+                assert not metrics["headingOverlap"], path
+                for card in metrics["cardOverlaps"]:
+                    assert not card["overlap"], (path, card)
+                    assert card["overflow"] <= 1, (path, card)
+                for card in metrics["historyOverlaps"]:
+                    assert not card["overlap"], (path, card)
+                    assert card["overflow"] <= 1, (path, card)
+                if path.startswith("/calendar/"):
+                    assert metrics["monthItems"], path
+                    for item in metrics["monthItems"]:
+                        if item["display"] == "none":
+                            continue
+                        assert item["width"] > 0, (path, item)
+                        assert item["height"] <= 220, (path, item)
+                        assert item["left"] >= -1 and item["right"] <= metrics["innerWidth"] + 1, (path, item)
+                    assert metrics["gridDisplay"] == "none", (path, metrics["gridDisplay"])
+                    assert metrics["agendaVisible"], path
+                if metrics["statusState"]:
+                    assert metrics["statusState"]["left"] >= -1, (path, metrics["statusState"])
+                    assert metrics["statusState"]["right"] <= metrics["innerWidth"] + 1, (path, metrics["statusState"])
+
+            # Anonymous pages first.
+            for path in ("/login/", "/signup/", "/offline/"):
+                metrics = await inspect(path)
+                await assert_metrics(path, metrics, require_nav=False)
+            metrics = await inspect(
+                f"/invitations/{raw_token}/"
+            )
+            await assert_metrics(f"/invitations/{raw_token}/", metrics, require_nav=False)
+
+            await page.goto(f"{base_url}/login/")
+            await page.get_by_label("Username").fill("resize-owner")
+            await page.get_by_label("Password").fill("Sensible-care-pass-42!")
+            await page.get_by_role("button", name="Sign in").click()
+            await expect(page).to_have_url(f"{base_url}/")
+
+            authenticated_paths = (
+                "/",
+                "/calendar/",
+                f"/tasks/{active.pk}/",
+                "/tasks/new/",
+                "/members/",
+                "/tasks/archived/",
+                f"/tasks/{archived.pk}/",
+                f"/tasks/{active.pk}/completions/new/",
+            )
+            for path in authenticated_paths:
+                metrics = await inspect(path)
+                await assert_metrics(path, metrics)
+
+            # Memberless 403 page at 200% text.
+            await page.locator('header form[action="/logout/"] button[type="submit"]').click()
+            await expect(page).to_have_url(f"{base_url}/login/")
+            await page.get_by_label("Username").fill("resize-memberless")
+            await page.get_by_label("Password").fill("Sensible-care-pass-42!")
+            await page.get_by_role("button", name="Sign in").click()
+            metrics = await inspect("/", expect_status=403)
+            await assert_metrics("/", metrics, require_nav=False)
+            assert metrics["statusState"] is not None
+        finally:
+            await browser.close()
+
+
 class HomeCycleBrowserTests(StaticLiveServerTestCase):
     def test_new_member_can_create_account_and_open_empty_household(self):
         async_to_sync(sign_up_and_open_household)(self.live_server_url)
@@ -1587,5 +2345,31 @@ class HomeCycleBrowserTests(StaticLiveServerTestCase):
 
     def test_text_resize_200_percent_layout_stays_usable(self):
         async_to_sync(text_resize_200_percent_layout_stays_usable)(
+            self.live_server_url
+        )
+
+    def test_calendar_encoding_current_month_and_mobile_today(self):
+        async_to_sync(calendar_encoding_current_month_and_mobile_today)(
+            self.live_server_url
+        )
+
+    def test_tablet_768_header_and_filter_disclosure(self):
+        async_to_sync(tablet_768_header_and_filter_disclosure)(
+            self.live_server_url
+        )
+
+    def test_form_errors_and_status_pages(self):
+        async_to_sync(form_errors_and_status_pages)(self.live_server_url)
+
+    def test_members_status_pills_and_revoke_aria(self):
+        async_to_sync(members_status_pills_and_revoke_aria)(
+            self.live_server_url
+        )
+
+    def test_mobile_flex_basis_gap_regression(self):
+        async_to_sync(mobile_flex_basis_gap_regression)(self.live_server_url)
+
+    def test_text_resize_200_percent_all_major_pages(self):
+        async_to_sync(text_resize_200_percent_all_major_pages)(
             self.live_server_url
         )

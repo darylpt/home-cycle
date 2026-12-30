@@ -2,20 +2,25 @@
 {% block title %}Archived tasks · HomeCycle{% endblock %}
 {% block content %}
 <section class="page-heading" aria-labelledby="archive-title">
-    <div>
-        <p class="eyebrow">Your household</p>
+    <div class="page-heading-copy">
+        <p class="eyebrow">Archived</p>
         <h1 id="archive-title">Archived tasks</h1>
         <p class="intro">Archived tasks keep their completion history and can be restored.</p>
     </div>
-    <a class="button button-quiet" href="{% url 'schedule' %}">Back to active tasks</a>
+    <a class="button button-quiet" href="{% url 'schedule' %}">Back to tasks</a>
 </section>
 {% if tasks %}
     <section class="task-list" aria-label="Archived tasks">
         {% for task in tasks %}
-            <article class="task-card" aria-labelledby="archived-task-title-{{ task.pk }}">
+            <article class="task-card is-archived" aria-labelledby="archived-task-title-{{ task.pk }}">
                 <div class="task-card-copy">
-                    <p class="task-kind">{% if task.category %}{{ task.category.display_label }} · {% endif %}Archived task</p>
+                    <p class="task-kind">{% if task.category %}{{ task.category.display_label }} · {% endif %}<span class="tag tag-archived">Archived</span></p>
                     <h2 id="archived-task-title-{{ task.pk }}">{{ task.name }}</h2>
+                    {% if task.last_completed_on %}
+                        <p class="task-date">Last done <time datetime="{{ task.last_completed_on|date:'Y-m-d' }}">{{ task.last_completed_on|date:"M j, Y" }}</time></p>
+                    {% else %}
+                        <p class="task-date">Not logged yet</p>
+                    {% endif %}
                 </div>
                 <div class="task-actions">
                     <a class="button button-quiet" href="{% url 'task_detail' task.pk %}">View history</a>
@@ -29,6 +34,7 @@
     </section>
 {% else %}
     <section class="empty-state" aria-labelledby="empty-archive-title">
+        <div class="empty-icon" aria-hidden="true">{% include "households/_icon.html" with icon="archive" %}</div>
         <h2 id="empty-archive-title">No archived tasks</h2>
         <p>Tasks you archive will appear here.</p>
     </section>

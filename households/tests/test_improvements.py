@@ -471,9 +471,16 @@ class FormAndTemplateImprovementTests(TestCase):
         self.assertNotContains(create, "+ Add task")
         schedule = self.client.get(reverse("schedule"))
         html = schedule.content.decode()
-        self.assertIn("data-confirm=", html)
-        self.assertIn("button-danger", html)
-        self.assertNotContains(schedule, "+ Add task")
+        self.assertNotIn("data-confirm=", html)
+        self.assertNotIn("Archive task", html)
+        self.assertContains(schedule, "Log another date")
+        self.assertContains(schedule, "Suggested dates are estimates, not deadlines.")
+        detail = self.client.get(reverse("task_detail", args=[self.task.pk]))
+        detail_html = detail.content.decode()
+        self.assertIn("data-confirm=", detail_html)
+        self.assertIn("button-danger", detail_html)
+        self.assertContains(detail, "Archive task")
+        self.assertNotIn("+ Add task", detail_html)
 
     def test_calendar_filters_are_before_calendar_and_heading_hierarchy(self):
         TaskCategory.resolve(self.household, "Dogs", "Bath")
@@ -687,7 +694,9 @@ class FormAndTemplateImprovementTests(TestCase):
         self.assertNotContains(create, "+ Add task")
         self.assertNotContains(edit, "+ Add task")
         detail = self.client.get(reverse("task_detail", args=[self.task.pk]))
-        self.assertContains(detail, "+ Add task")
+        self.assertNotContains(detail, "+ Add task")
+        calendar = self.client.get(reverse("calendar"))
+        self.assertContains(calendar, "+ Add task")
 
     def test_read_only_views_reject_post_and_signup_rejects_other_methods(self):
         self.task.archived_at = timezone.now()
@@ -739,7 +748,7 @@ class FormAndTemplateImprovementTests(TestCase):
         self.assertIn("form-errors[role=\"alert\"], .form-errors", app_js)
         self.assertIn("data-offline-status", app_js)
         self.assertIn("Still offline. Reconnect and try again.", app_js)
-        self.assertIn('window.matchMedia("(max-width: 42.5em)")', app_js)
+        self.assertIn('window.matchMedia("(max-width: 60em)")', app_js)
         self.assertIn('document.querySelector(".messages")', app_js)
         app_css = (static_dir / "app.css").read_text(encoding="utf-8")
         self.assertNotIn("--panel-radius", app_css)
@@ -755,8 +764,14 @@ class FormAndTemplateImprovementTests(TestCase):
         for old_breakpoint in ("960px", "680px", "420px", "360px"):
             self.assertNotIn(f"@media (max-width: {old_breakpoint})", app_css)
         self.assertIn("flex-wrap: wrap", app_css)
-        self.assertIn(".page-heading > div { min-width: 0; flex: 1 1 16rem; }", app_css)
+        self.assertIn(".page-heading > div:not(.task-actions) { min-width: 0; flex: 1 1 16rem; }", app_css)
         self.assertIn(".history-card-main { min-width: 0; flex: 1 1 14rem; }", app_css)
+        self.assertIn("container-type: inline-size;", app_css)
+        self.assertIn("@container (max-width: 60rem)", app_css)
+        self.assertIn("@container (max-width: 52rem)", app_css)
+        self.assertIn("@container (max-width: 42.5rem)", app_css)
+        self.assertIn("env(safe-area-inset-left)", app_css)
+        self.assertIn("overflow-wrap: anywhere", app_css)
         self.assertIn(".eyebrow {", app_css)
         self.assertRegex(app_css, r"\.eyebrow \{[^}]*overflow-wrap: anywhere;")
         self.assertRegex(app_css, r"\.message \{[^}]*overflow-wrap: anywhere;")
@@ -773,7 +788,7 @@ class FormAndTemplateImprovementTests(TestCase):
         self.assertEqual(response.status_code, 200)
         html = response.content.decode()
         self.assertIn(
-            'class="form-errors" role="alert" tabindex="-1" '
+            'class="form-errors form-errors-summary" role="alert" tabindex="-1" '
             'id="form-non-field-errors"',
             html,
         )
@@ -811,3 +826,577 @@ class FormAndTemplateImprovementTests(TestCase):
             form.fields["target_interval_days"].widget.attrs["inputmode"],
             "numeric",
         )
+
+
+def _contrast_ratio(foreground, background):
+    def luminance(hex_color):
+        value = hex_color.lstrip("#")
+        channels = [int(value[index:index + 2], 16) / 255 for index in (0, 2, 4)]
+        linear = [
+            channel / 12.92
+            if channel <= 0.04045
+            else ((channel + 0.055) / 1.055) ** 2.4
+            for channel in channels
+        ]
+        return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+
+    lighter, darker = sorted(
+        (luminance(foreground), luminance(background)), reverse=True
+    )
+    return (lighter + 0.05) / (darker + 0.05)
+
+
+class CalendarEncodingAndContextTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(
+            username="calendar-encoding-user",
+            password="Calendar-pass-42!",
+        )
+        self.household = Household.objects.create()
+        Membership.objects.create(user=self.user, household=self.household)
+        self.today = timezone.localdate()
+        self.first_day = self.today.replace(day=1)
+        self.client.force_login(self.user)
+
+    def test_legend_icons_accessible_names_and_archived_marker_inside_entry(self):
+        active = Task.objects.create(
+            household=self.household,
+            name="Plant care",
+            target_interval_days=1,
+        )
+        Completion.objects.create(task=active, completed_on=self.first_day)
+        archived = Task.objects.create(
+            household=self.household,
+            name="Bedding wash",
+            archived_at=timezone.now(),
+        )
+        Completion.objects.create(task=archived, completed_on=self.first_day.replace(day=2))
+
+        month = self.first_day.strftime("%Y-%m")
+        response = self.client.get(reverse("calendar"), {"month": month})
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.context["has_archived_entries"])
+        self.assertTrue(response.context["has_any_tasks"])
+        html = response.content.decode()
+        self.assertIn('class="calendar-legend"', html)
+        self.assertIn("Suggested (estimate)", html)
+        self.assertIn("calendar-legend-chip is-completed", html)
+        self.assertIn("calendar-legend-chip is-suggested", html)
+        self.assertIn("calendar-legend-chip is-archived", html)
+        self.assertIn("icon-check", html)
+        self.assertIn("icon-clock", html)
+        self.assertIn("icon-archive", html)
+        self.assertIn('aria-hidden="true"', html)
+        self.assertIn(
+            '<span class="visually-hidden">Completed: </span>',
+            html,
+        )
+        self.assertIn(
+            '<span class="visually-hidden">Suggested estimate: </span>',
+            html,
+        )
+        self.assertNotIn("calendar-entry-kind", html)
+        self.assertRegex(
+            html,
+            r'(?s)<li class="calendar-entry is-completed is-archived">.*?Archived.*?</li>',
+        )
+        self.assertRegex(
+            html,
+            r'(?s)<li class="calendar-entry is-suggested">.*?calendar-entry-link',
+        )
+
+    def test_today_marker_and_mobile_agenda_today_cue(self):
+        task = Task.objects.create(household=self.household, name="Today care")
+        Completion.objects.create(task=task, completed_on=self.today)
+        response = self.client.get(reverse("calendar"))
+        html = response.content.decode()
+        self.assertIn(
+            f'<time class="calendar-date" datetime="{self.today.isoformat()}" aria-current="date">{self.today.day}</time>',
+            html,
+        )
+        self.assertRegex(
+            html,
+            r'<h3 aria-current="date"><time datetime="'
+            + re.escape(self.today.isoformat())
+            + r'">.*?</time> <span class="today-cue">Today</span></h3>',
+        )
+
+    def test_current_month_link_only_when_not_viewing_current_month(self):
+        Task.objects.create(household=self.household, name="Some task")
+        current_response = self.client.get(reverse("calendar"))
+        self.assertIsNone(current_response.context["current_month_url"])
+        self.assertNotContains(current_response, "Current month")
+        previous_month = (self.first_day - timedelta(days=1)).replace(day=1)
+        response = self.client.get(
+            reverse("calendar"),
+            {"month": previous_month.strftime("%Y-%m")},
+        )
+        self.assertEqual(
+            response.context["current_month_url"],
+            f"?month={self.first_day.strftime('%Y-%m')}",
+        )
+        self.assertContains(response, "Current month")
+        self.assertContains(
+            response,
+            f'href="?month={self.first_day.strftime("%Y-%m")}"',
+        )
+
+    def test_subcategory_filter_marks_parent_ancestor_and_archived_sidebar_task(self):
+        root = TaskCategory.resolve(self.household, "Dogs", None)
+        subcategory = TaskCategory.resolve(self.household, "Dogs", "Bath")
+        self.task = Task.objects.create(
+            household=self.household,
+            name="Maki bath",
+            category=subcategory,
+        )
+        archived = Task.objects.create(
+            household=self.household,
+            name="Old task",
+            category=subcategory,
+            archived_at=timezone.now(),
+        )
+        response = self.client.get(
+            reverse("calendar"),
+            {"category": root.pk, "subcategory": subcategory.pk},
+        )
+        root_link = next(
+            link for link in response.context["category_links"] if link["label"] == "Dogs"
+        )
+        self.assertFalse(root_link["selected"])
+        self.assertTrue(root_link["ancestor"])
+        html = response.content.decode()
+        self.assertIn(
+            f'href="?month={self.today.strftime("%Y-%m")}&amp;category={root.pk}" class="is-ancestor" data-ancestor="true"',
+            html,
+        )
+        self.assertEqual(html.count('aria-current="true"'), 1)
+        archived_link = next(
+            link for link in response.context["task_links"] if link["label"] == "Old task"
+        )
+        self.assertTrue(archived_link["archived"])
+        self.assertIn(
+            f'<li class="is-archived"><a href="?month={self.today.strftime("%Y-%m")}&amp;task={archived.pk}">Old task</a><span class="tag tag-archived">Archived</span></li>',
+            html,
+        )
+
+    def test_zero_task_calendar_empty_state_and_archived_only_visibility(self):
+        response = self.client.get(reverse("calendar"))
+        self.assertFalse(response.context["has_any_tasks"])
+        html = response.content.decode()
+        self.assertIn('class="empty-state calendar-empty-state"', html)
+        self.assertIn("No active tasks yet.", html)
+        self.assertIn(f'href="{reverse("task_create")}">Add a task</a>', html)
+        self.assertNotIn("calendar-grid-wrap", html)
+        self.assertNotIn("Clear filter", html)
+
+        archived = Task.objects.create(
+            household=self.household,
+            name="Archived care",
+            archived_at=timezone.now(),
+        )
+        Completion.objects.create(task=archived, completed_on=self.today)
+        archived_response = self.client.get(reverse("calendar"))
+        self.assertTrue(archived_response.context["has_any_tasks"])
+        archived_html = archived_response.content.decode()
+        self.assertIn("calendar-grid", archived_html)
+        self.assertIn("Archived care", archived_html)
+        self.assertIn("calendar-entry is-completed is-archived", archived_html)
+        self.assertIn("calendar-legend-chip is-archived", archived_html)
+        self.assertIn("calendar-filters", archived_html)
+
+
+class ScheduleAndDetailContextTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(
+            username="schedule-action-user",
+            password="Schedule-pass-42!",
+        )
+        self.household = Household.objects.create()
+        Membership.objects.create(user=self.user, household=self.household)
+        self.task = Task.objects.create(
+            household=self.household,
+            name="Maki bath",
+            target_interval_days=7,
+        )
+        self.today = timezone.localdate()
+        self.client.force_login(self.user)
+
+    def test_empty_schedule_primary_cta_inside_empty_card_and_archived_link_hidden(self):
+        self.task.delete()
+        response = self.client.get(reverse("schedule"))
+        html = response.content.decode()
+        self.assertIn('<h1 id="home-title">Tasks</h1>', html)
+        self.assertNotIn("Your household", html)
+        empty_index = html.index('class="empty-state"')
+        add_index = html.index("Add your first task")
+        self.assertGreater(add_index, empty_index)
+        self.assertNotIn("Archived tasks", html)
+        self.assertNotIn("+ Add task", html)
+
+        archived = Task.objects.create(
+            household=self.household,
+            name="Old task",
+            archived_at=timezone.now(),
+        )
+        response = self.client.get(reverse("schedule"))
+        self.assertContains(response, reverse("archived_tasks"))
+        self.assertContains(response, "Archived tasks")
+        self.assertContains(response, "Add your first task")
+
+    def test_quick_log_success_message_names_task(self):
+        response = self.client.post(
+            reverse("completion_create", args=[self.task.pk]),
+            {
+                "completed_on": self.today.isoformat(),
+                "attributed_to": str(self.user.pk),
+                "log_today": "1",
+                "next": "/",
+            },
+            follow=True,
+        )
+        self.assertContains(response, "Completion recorded for Maki bath.")
+        self.assertContains(response, "Done today")
+        card = response.content.decode().split('class="task-card"', 1)[1]
+        self.assertNotIn("button-primary", card.split('class="task-actions"', 1)[1].split("</article>", 1)[0])
+
+    def test_task_card_title_links_to_detail_and_archive_lives_on_detail(self):
+        response = self.client.get(reverse("schedule"))
+        html = response.content.decode()
+        self.assertIn(
+            f'<h2 id="task-title-{self.task.pk}"><a href="{reverse("task_detail", args=[self.task.pk])}?next=/">Maki bath</a></h2>',
+            html,
+        )
+        self.assertNotContains(response, "Archive task")
+        self.assertNotContains(response, "Edit task")
+        Completion.objects.create(task=self.task, completed_on=self.today)
+        detail = self.client.get(reverse("task_detail", args=[self.task.pk]))
+        detail_html = detail.content.decode()
+        self.assertIn('class="task-interval"', detail_html)
+        self.assertIn('class="task-suggestion"', detail_html)
+        self.assertIn(f'action="{reverse("task_archive", args=[self.task.pk])}"', detail_html)
+        self.assertIn("data-confirm=", detail_html)
+        self.assertIn("button-quiet button-danger", detail_html)
+
+    def test_completion_history_uses_visible_heading_aria_labelledby(self):
+        completion = Completion.objects.create(
+            task=self.task,
+            completed_on=self.today,
+            attributed_to=self.user,
+        )
+        response = self.client.get(reverse("task_detail", args=[self.task.pk]))
+        html = response.content.decode()
+        self.assertIn(
+            f'<article class="history-card" aria-labelledby="completion-title-{completion.pk}">',
+            html,
+        )
+        self.assertNotIn('aria-label="Completion ', html)
+        self.assertIn(
+            f'<h3 id="completion-title-{completion.pk}">Completion <time',
+            html,
+        )
+        self.assertIn("Completed by schedule-action-user", html)
+
+    def test_undone_badge_uses_flex_change_wrapper(self):
+        completion = Completion.objects.create(
+            task=self.task,
+            completed_on=self.today,
+            attributed_to=self.user,
+        )
+        older = self.today - timedelta(days=2)
+        self.client.post(
+            reverse("completion_edit", args=[self.task.pk, completion.pk]),
+            {"completed_on": older.isoformat(), "attributed_to": ""},
+        )
+        revision = CompletionRevision.objects.get(completion=completion)
+        self.client.post(
+            reverse("completion_undo", args=[self.task.pk, completion.pk, revision.pk])
+        )
+        response = self.client.get(reverse("task_detail", args=[self.task.pk]))
+        html = response.content.decode()
+        self.assertIn('<span class="revision-change-text">', html)
+        self.assertIn('<span class="badge revision-undone">Undone</span>', html)
+
+    def test_header_add_task_only_on_calendar(self):
+        self.task.archived_at = timezone.now()
+        self.task.save(update_fields=("archived_at",))
+        for name, kwargs in (
+            ("schedule", {}),
+            ("task_detail", {"task_id": self.task.pk}),
+            ("archived_tasks", {}),
+            ("household_members", {}),
+            ("task_create", {}),
+        ):
+            with self.subTest(route=name):
+                response = self.client.get(reverse(name, kwargs=kwargs))
+                self.assertNotContains(response, "+ Add task")
+        for name, kwargs in (("calendar", {}),):
+            response = self.client.get(reverse(name, kwargs=kwargs))
+            self.assertContains(response, "+ Add task")
+
+    def test_archived_list_shows_last_done_and_muted_card(self):
+        Completion.objects.create(task=self.task, completed_on=self.today)
+        self.client.post(reverse("task_archive", args=[self.task.pk]))
+        response = self.client.get(reverse("archived_tasks"))
+        html = response.content.decode()
+        self.assertIn('class="task-card is-archived"', html)
+        self.assertIn('<span class="tag tag-archived">Archived</span>', html)
+        self.assertIn("Last done", html)
+        self.assertIn(self.today.strftime("%b %-d, %Y"), html)
+
+
+class MembersAndInvitationContextTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(
+            username="members-context-user",
+            password="Members-pass-42!",
+        )
+        self.household = Household.objects.create()
+        Membership.objects.create(user=self.user, household=self.household)
+        self.client.force_login(self.user)
+        self.now = timezone.now()
+
+    def _invitation(self, token, **overrides):
+        values = {
+            "household": self.household,
+            "created_by": self.user,
+            "token_digest": hashlib.sha256(token.encode()).hexdigest(),
+            "expires_at": self.now + timedelta(days=7),
+        }
+        values.update(overrides)
+        return Invitation.objects.create(**values)
+
+    def test_invitation_status_pills_dates_creator_and_unique_revoke_label(self):
+        active = self._invitation("active-token")
+        used = self._invitation(
+            "used-token",
+            consumed_at=self.now - timedelta(hours=2),
+        )
+        expired = self._invitation(
+            "expired-token",
+            expires_at=self.now - timedelta(hours=1),
+        )
+        revoked = self._invitation(
+            "revoked-token",
+            revoked_at=self.now - timedelta(hours=3),
+        )
+        response = self.client.get(reverse("household_members"))
+        html = response.content.decode()
+        for key, label in (
+            ("active", "Active"),
+            ("used", "Used"),
+            ("expired", "Expired"),
+            ("revoked", "Revoked"),
+        ):
+            self.assertIn(f'class="status-pill status-{key}">{label}</span>', html)
+        self.assertIn("Expires <time", html)
+        self.assertIn("Used <time", html)
+        self.assertIn("Expired <time", html)
+        self.assertIn("Revoked <time", html)
+        self.assertIn("Created by members-context-user", html)
+        self.assertIn(
+            f'aria-label="Revoke invitation created {active.created_at.strftime("%b %-d, %Y")}',
+            html,
+        )
+        self.assertIn("expiring", html)
+        self.assertNotIn(
+            reverse("invitation_revoke", args=[used.pk]),
+            html,
+        )
+        self.assertNotIn(
+            reverse("invitation_revoke", args=[expired.pk]),
+            html,
+        )
+        self.assertNotIn(
+            reverse("invitation_revoke", args=[revoked.pk]),
+            html,
+        )
+
+    def test_invitation_accept_uses_auth_card_and_signed_in_context(self):
+        token = "context-token"
+        Invitation.objects.create(
+            household=self.household,
+            created_by=self.user,
+            token_digest=hashlib.sha256(token.encode()).hexdigest(),
+            expires_at=self.now + timedelta(days=7),
+        )
+        memberless = User.objects.create_user(
+            username="signed-in-memberless",
+            password="Memberless-pass-42!",
+        )
+        self.client.force_login(memberless)
+        path = reverse("invitation_accept", kwargs={"token": token})
+        authenticated = self.client.get(path)
+        html = authenticated.content.decode()
+        self.assertIn('class="auth-card"', html)
+        self.assertIn("Signed in as", html)
+        self.assertIn("signed-in-memberless", html)
+        self.assertNotIn("private-nav", html)
+        self.client.logout()
+        anonymous = self.client.get(path)
+        self.assertIn('class="auth-card"', anonymous.content.decode())
+
+    def test_already_member_invitation_unavailable_keeps_single_header_sign_out(self):
+        token = "already-member-token"
+        Invitation.objects.create(
+            household=self.household,
+            created_by=self.user,
+            token_digest=hashlib.sha256(token.encode()).hexdigest(),
+            expires_at=self.now + timedelta(days=7),
+        )
+        response = self.client.get(
+            reverse("invitation_accept", kwargs={"token": token})
+        )
+        self.assertEqual(response.status_code, 410)
+        html = response.content.decode()
+        self.assertEqual(html.count(f'action="{reverse("logout")}"'), 1)
+        self.assertIn("Back to tasks", html)
+        self.assertNotIn("+ Add task", html)
+        self.assertIn("status-state", html)
+
+
+class FormPolishAndStatusPageTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(
+            username="form-polish-user",
+            password="Form-pass-42!",
+        )
+        self.household = Household.objects.create()
+        Membership.objects.create(user=self.user, household=self.household)
+        self.task = Task.objects.create(household=self.household, name="Care")
+        self.client.force_login(self.user)
+
+    def test_field_error_before_help_and_required_markers(self):
+        response = self.client.post(
+            reverse("task_create"),
+            {
+                "name": "Walk dog",
+                "target_interval_days": "",
+                "category_label": "",
+                "subcategory_label": "Morning",
+            },
+        )
+        self.assertEqual(response.status_code, 200)
+        html = response.content.decode()
+        self.assertIn('class="required-mark">Required</span>', html)
+        self.assertLess(
+            html.index('id="id_subcategory_label_error"'),
+            html.index('id="id_subcategory_label_helptext"'),
+        )
+        self.assertIn('<p class="field-error-text">Choose a category before adding a subcategory.</p>', html)
+        self.assertIn('id="id_category_label_helptext"', html)
+        self.assertNotIn(
+            '<ul class="errorlist">\n<li>Choose a category',
+            html,
+        )
+        completion_form = self.client.get(
+            reverse("completion_create", args=[self.task.pk])
+        )
+        self.assertContains(completion_form, 'class="required-mark">Required</span>')
+        self.assertContains(completion_form, "Completed by")
+
+    def test_form_error_summary_and_invalid_focus_css(self):
+        self.client.logout()
+        response = self.client.post(
+            reverse("login"),
+            {"username": "form-polish-user", "password": "Wrong-pass-42!"},
+        )
+        html = response.content.decode()
+        self.assertIn('class="form-errors form-errors-summary"', html)
+        self.assertIn('id="form-non-field-errors"', html)
+        self.assertIn("tabindex=\"-1\"", html)
+        css = (
+            Path(__file__).resolve().parents[2]
+            / "static"
+            / "households"
+            / "app.css"
+        ).read_text(encoding="utf-8")
+        self.assertIn(".form-errors-summary {", css)
+        self.assertIn("background: var(--danger-wash);", css)
+        self.assertIn("outline-color: var(--danger);", css)
+
+    def test_status_pages_have_svg_icons_and_accessible_markup(self):
+        offline = self.client.get(reverse("offline"))
+        offline_html = offline.content.decode()
+        self.assertIn('<svg class="icon icon-offline"', offline_html)
+        self.assertIn('class="skip-link"', offline_html)
+        self.assertIn('class="site-header"', offline_html)
+        self.assertIn('role="status" aria-live="polite"', offline_html)
+        for old_glyph in ("✦", "⌂", "✺"):
+            self.assertNotIn(old_glyph, offline_html)
+
+        memberless = User.objects.create_user(
+            username="status-no-household",
+            password="Status-pass-42!",
+        )
+        self.client.force_login(memberless)
+        no_household = self.client.get(reverse("schedule"))
+        no_household_html = no_household.content.decode()
+        self.assertEqual(no_household.status_code, 403)
+        self.assertIn('<svg class="icon icon-home"', no_household_html)
+        self.assertIn("status-state", no_household_html)
+        self.assertIn("no-household-state", no_household_html)
+        self.assertNotIn("⌂", no_household_html)
+
+        self.client.force_login(self.user)
+        unavailable = self.client.get(
+            reverse("invitation_accept", kwargs={"token": "missing"})
+        )
+        unavailable_html = unavailable.content.decode()
+        self.assertIn('<svg class="icon icon-link-off"', unavailable_html)
+        self.assertIn("status-state", unavailable_html)
+
+
+class TokenContrastAndCssGuardTests(TestCase):
+    def _css(self):
+        return (
+            Path(__file__).resolve().parents[2]
+            / "static"
+            / "households"
+            / "app.css"
+        ).read_text(encoding="utf-8")
+
+    def _token(self, css, name):
+        match = re.search(rf"{re.escape(name)}:\s*(#[0-9a-fA-F]{{6}});", css)
+        self.assertIsNotNone(match, name)
+        return match.group(1)
+
+    def test_muted_text_tokens_meet_contrast_on_tinted_backgrounds(self):
+        css = self._css()
+        ink_muted = self._token(css, "--color-ink-600")
+        for token in (
+            "--color-mint",
+            "--color-lime",
+            "--color-paper",
+            "--color-canvas",
+            "--color-white",
+        ):
+            background = self._token(css, token)
+            with self.subTest(background=token):
+                self.assertGreaterEqual(
+                    _contrast_ratio(ink_muted, background),
+                    4.5,
+                )
+
+    def test_css_guardrails_for_polish_items(self):
+        css = self._css()
+        self.assertIn(".invite-link .invite-warning", css)
+        self.assertIn(".message-info { border: 1px solid var(--line);", css)
+        self.assertIn(".button-quiet { min-height: 44px; padding: 0.4rem 0.65rem; border-color: var(--line-strong);", css)
+        self.assertIn(".auth-switch a { min-height: 24px;", css)
+        self.assertIn("overflow: hidden;", css)
+        self.assertIn("-webkit-line-clamp: 2;", css)
+        self.assertIn(".filter-group a.is-ancestor", css)
+        self.assertIn(".calendar-day.is-today .calendar-date { background: var(--green); color: var(--white);", css)
+        self.assertIn(".calendar-entry.is-suggested .calendar-entry-link", css)
+        self.assertIn("border: 1px dashed var(--green);", css)
+        self.assertIn(".offline-state [data-offline-status]:not(:empty)", css)
+        self.assertIn(".member-list li:last-child, .invitation-list li:last-child { border-bottom: 0; }", css)
+        self.assertIn("min-height: 44px;", css)
+        self.assertIn("padding-left: env(safe-area-inset-left);", css)
+        self.assertIn("padding-right: env(safe-area-inset-right);", css)
+        self.assertNotIn(".calendar-entry-kind", css)
+        self.assertIn(".form-errors-summary", css)
+        self.assertIn(".field input[aria-invalid=\"true\"]:focus-visible", css)
+        self.assertIn(".required-mark", css)
+        self.assertIn(".empty-state {\n    width: 100%;\n    max-width: 34rem;", css)
+        self.assertIn(".auth-card, .form-card {\n    width: min(100%, 560px);", css)

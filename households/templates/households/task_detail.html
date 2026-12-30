@@ -2,13 +2,19 @@
 {% block title %}{{ task.name }} · HomeCycle{% endblock %}
 {% block content %}
 <section class="page-heading" aria-labelledby="task-title">
-    <div>
+    <div class="page-heading-copy">
         <p class="eyebrow">{% if task.archived_at %}Archived task{% else %}Shared care task{% endif %}</p>
         <h1 id="task-title">{{ task.name }}</h1>
     </div>
     <div class="task-actions">
         {% if not task.archived_at %}<a class="button button-primary" href="{% url 'completion_create' task.pk %}{% if next %}?next={{ next|urlencode }}{% endif %}">Log completion</a>{% endif %}
         {% if not task.archived_at %}<a class="button button-quiet" href="{% url 'task_edit' task.pk %}{% if next %}?next={{ next|urlencode }}{% endif %}">Edit task</a>{% endif %}
+        {% if not task.archived_at %}
+            <form method="post" action="{% url 'task_archive' task.pk %}" data-confirm="Archive {{ task.name }}? You can restore it later.">
+                {% csrf_token %}
+                <button class="button button-quiet button-danger" type="submit">Archive task</button>
+            </form>
+        {% endif %}
         {% if task.archived_at %}
             <form method="post" action="{% url 'task_restore' task.pk %}">
                 {% csrf_token %}
@@ -19,8 +25,8 @@
     </div>
 </section>
 
-<section class="task-summary" aria-label="Task summary">
-    {% if task.category %}<p class="task-kind">{{ task.category.display_label }}</p>{% endif %}
+<section class="task-summary{% if task.archived_at %} is-archived{% endif %}" aria-label="Task summary">
+    {% if task.category or task.archived_at %}<p class="task-kind">{% if task.category %}{{ task.category.display_label }}{% endif %}{% if task.category and task.archived_at %} · {% endif %}{% if task.archived_at %}<span class="tag tag-archived">Archived</span>{% endif %}</p>{% endif %}
     {% if task.last_completed_on %}
         <p class="task-status">
             {% if task.days_since_last_completed == 0 %}Done today
@@ -32,7 +38,7 @@
     {% else %}
         <p class="task-status">Not logged yet</p>
     {% endif %}
-    {% if task.target_interval_days %}<p>Target: every {{ task.target_interval_days }} day{{ task.target_interval_days|pluralize }}</p>{% else %}<p>No target interval</p>{% endif %}
+    {% if task.target_interval_days %}<p class="task-interval">Target: every {{ task.target_interval_days }} day{{ task.target_interval_days|pluralize }}</p>{% else %}<p class="task-interval">No target interval</p>{% endif %}
     {% if task.observed_median_days != None %}
         <p class="task-cadence">Usually done every {{ task.observed_median_days|floatformat:"-1" }} days</p>
         <p class="task-cadence-note">Based on {{ task.completion_date_count }} recorded completions</p>
@@ -41,7 +47,7 @@
     {% else %}
         <p class="task-cadence">Not enough history</p>
     {% endif %}
-    {% if task.suggested_date and not task.archived_at %}<p>Suggested next date: <time datetime="{{ task.suggested_date|date:'Y-m-d' }}">{{ task.suggested_date|date:"M j, Y" }}</time> (estimate, not a deadline)</p>{% endif %}
+    {% if task.suggested_date and not task.archived_at %}<p class="task-suggestion">Suggested next date: <time datetime="{{ task.suggested_date|date:'Y-m-d' }}">{{ task.suggested_date|date:"M j, Y" }}</time> (estimate, not a deadline)</p>{% endif %}
 </section>
 
 <section class="history-section" aria-labelledby="history-title">
@@ -49,7 +55,7 @@
     {% if completions %}
         <div class="history-list">
             {% for completion in completions %}
-                <article class="history-card" aria-label="Completion {{ completion.completed_on|date:'Y-m-d' }}">
+                <article class="history-card" aria-labelledby="completion-title-{{ completion.pk }}">
                     <div class="history-card-main">
                         <h3 id="completion-title-{{ completion.pk }}">Completion <time datetime="{{ completion.completed_on|date:'Y-m-d' }}">{{ completion.completed_on|date:"M j, Y" }}</time> {% if completion.has_revisions %}<span class="badge badge-edited">Edited</span>{% endif %}</h3>
                         <p>Completed by {{ completion.attributed_to.username|default:"Unattributed" }}</p>
@@ -60,9 +66,11 @@
                                     {% for revision in completion.visible_revisions %}
                                         <li>
                                             <p class="revision-change">
-                                                {{ revision.previous_completed_on|date:"M j, Y" }} ({{ revision.previous_attributed_to.username|default:"Unattributed" }})
-                                                &rarr;
-                                                {{ revision.new_completed_on|date:"M j, Y" }} ({{ revision.new_attributed_to.username|default:"Unattributed" }})
+                                                <span class="revision-change-text">
+                                                    {{ revision.previous_completed_on|date:"M j, Y" }} ({{ revision.previous_attributed_to.username|default:"Unattributed" }})
+                                                    &rarr;
+                                                    {{ revision.new_completed_on|date:"M j, Y" }} ({{ revision.new_attributed_to.username|default:"Unattributed" }})
+                                                </span>
                                                 {% if revision.undone_at %}<span class="badge revision-undone">Undone</span>{% endif %}
                                             </p>
                                             <p class="revision-meta">Changed by {{ revision.changed_by.username|default:"Unknown" }} · <time datetime="{{ revision.created_at|date:'c' }}">{{ revision.created_at|date:"M j, Y g:i A" }}</time></p>
@@ -87,6 +95,7 @@
         </div>
     {% else %}
         <div class="empty-state history-empty">
+            <div class="empty-icon" aria-hidden="true">{% include "households/_icon.html" with icon="tasks" %}</div>
             <h3>No completions yet</h3>
             <p>Record the first date to start this task's history.</p>
         </div>

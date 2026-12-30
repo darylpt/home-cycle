@@ -20,8 +20,8 @@
         </a>
     </header>
     <main id="main-content" class="page-shell" tabindex="-1">
-        <section class="empty-state no-household-state" aria-labelledby="no-household-title">
-            <div class="empty-icon" aria-hidden="true">⌂</div>
+        <section class="empty-state no-household-state status-state" aria-labelledby="no-household-title">
+            <div class="empty-icon" aria-hidden="true">{% include "households/_icon.html" with icon="home" %}</div>
             <h1 id="no-household-title">No household access</h1>
             <p>Your account is not currently a member of a household. Ask a household member for a new invitation link, then open it to join.</p>
             <form action="{% url 'logout' %}" method="post">

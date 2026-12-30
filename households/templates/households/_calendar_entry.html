@@ -1,0 +1,9 @@
+<li class="calendar-entry is-{{ entry.kind }}{% if entry.archived %} is-archived{% endif %}">
+    <a class="calendar-entry-link" href="{% url 'task_detail' entry.task.pk %}?next={{ calendar_next|urlencode }}">
+        <span class="calendar-entry-icon" aria-hidden="true">{% if entry.kind == "completed" %}{% include "households/_icon.html" with icon="check" %}{% else %}{% include "households/_icon.html" with icon="clock" %}{% endif %}</span>
+        <span class="visually-hidden">{% if entry.kind == "completed" %}Completed{% else %}Suggested estimate{% endif %}: </span>
+        <span class="calendar-entry-title">{{ entry.task.name }}</span>
+    </a>
+    {% if entry.archived %}<span class="calendar-entry-archived">{% include "households/_icon.html" with icon="archive" %}<span>Archived</span></span>{% endif %}
+    {% if entry.meta %}<span class="calendar-entry-meta">{{ entry.meta }}</span>{% endif %}
+</li>

@@ -80,7 +80,7 @@
 
     const filters = document.querySelector("[data-calendar-filters]");
     if (filters && window.matchMedia) {
-        const mediaQuery = window.matchMedia("(max-width: 42.5em)");
+        const mediaQuery = window.matchMedia("(max-width: 60em)");
         const filterActive = filters.dataset.filterActive === "true";
         const syncFilters = () => {
             filters.open = !mediaQuery.matches || filterActive;

@@ -119,17 +119,29 @@ def invitation_is_usable(invitation, now=None):
 
 def household_members_context(household, invitation_url=None):
     now = timezone.now()
-    invitations = list(household.invitations.all())
+    invitations = list(household.invitations.select_related("created_by"))
     for invitation in invitations:
         if invitation.revoked_at:
             invitation.status = "Revoked"
+            invitation.status_key = "revoked"
+            invitation.status_date_label = "Revoked"
+            invitation.status_date = invitation.revoked_at
         elif invitation.consumed_at:
             invitation.status = "Used"
+            invitation.status_key = "used"
+            invitation.status_date_label = "Used"
+            invitation.status_date = invitation.consumed_at
         elif invitation.expires_at <= now:
             invitation.status = "Expired"
+            invitation.status_key = "expired"
+            invitation.status_date_label = "Expired"
+            invitation.status_date = invitation.expires_at
         else:
             invitation.status = "Active"
-        invitation.can_revoke = invitation.status == "Active"
+            invitation.status_key = "active"
+            invitation.status_date_label = "Expires"
+            invitation.status_date = invitation.expires_at
+        invitation.can_revoke = invitation.status_key == "active"
     return {
         "household": household,
         "members": household.members.select_related("user"),
@@ -244,7 +256,7 @@ def render_invitation_unavailable(request, reason="unavailable"):
     return render(
         request,
         "households/invitation_unavailable.html",
-        {"reason": reason},
+        {"reason": reason, "hide_header_add_task": True},
         status=410,
     )
 
@@ -364,6 +376,10 @@ def schedule(request):
             task.pk,
         )
     )
+    has_archived_tasks = Task.objects.filter(
+        household=membership.household,
+        archived_at__isnull=False,
+    ).exists()
     return render(
         request,
         "households/schedule.html",
@@ -372,6 +388,7 @@ def schedule(request):
             "tasks": tasks,
             "today": today,
             "next_path": request.get_full_path(),
+            "has_archived_tasks": has_archived_tasks,
         },
     )
 
@@ -595,6 +612,9 @@ def calendar_context(request, household, selected_month, today):
         used_roots[root.pk] = root
         if node.parent_id:
             used_subcategories[node.pk] = node
+    sorted_roots = sorted(
+        used_roots.values(), key=lambda node: (node.label.casefold(), node.pk)
+    )
     category_links = [
         {
             "label": root.label,
@@ -603,10 +623,11 @@ def calendar_context(request, household, selected_month, today):
             and selected_subcategory is None
             and selected_category is not None
             and root.pk == selected_category.pk,
+            "ancestor": selected_task is None
+            and selected_subcategory is not None
+            and root.pk == selected_subcategory.parent_id,
         }
-        for root in sorted(
-            used_roots.values(), key=lambda node: (node.label.casefold(), node.pk)
-        )
+        for root in sorted_roots
     ]
     subcategory_links = [
         {
@@ -659,6 +680,18 @@ def calendar_context(request, household, selected_month, today):
         jump_month = future_dates[0].replace(day=1)
         jump_url = calendar_query(jump_month, **active_filters)
 
+    has_archived_entries = any(
+        entry.get("archived")
+        for entries in entries_by_date.values()
+        for entry in entries
+    )
+    current_month = today.replace(day=1)
+    current_month_url = (
+        calendar_query(current_month, **active_filters)
+        if selected_month != current_month
+        else None
+    )
+
     previous_month = shift_month(selected_month, -1)
     next_month = shift_month(selected_month, 1)
     return {
@@ -693,9 +726,13 @@ def calendar_context(request, household, selected_month, today):
                 "url": calendar_query(selected_month, task=task.pk),
                 "selected": selected_task is not None
                 and task.pk == selected_task.pk,
+                "archived": task.archived_at is not None,
             }
             for task in tasks
         ],
+        "has_archived_entries": has_archived_entries,
+        "has_any_tasks": bool(tasks),
+        "current_month_url": current_month_url,
     }
 
 
@@ -793,10 +830,19 @@ def task_archive(request, task_id):
 @require_safe
 def archived_tasks(request):
     membership = get_object_or_404(Membership.objects.select_related("household"), user=request.user)
-    tasks = Task.objects.filter(
-        household=membership.household,
-        archived_at__isnull=False,
-    ).select_related("category__parent")
+    tasks = list(
+        Task.objects.filter(
+            household=membership.household,
+            archived_at__isnull=False,
+        )
+        .select_related("category__parent")
+        .prefetch_related("completions")
+    )
+    for task in tasks:
+        add_task_summary(
+            task,
+            (completion.completed_on for completion in task.completions.all()),
+        )
     return render(
         request,
         "households/archived_tasks.html",
@@ -918,7 +964,10 @@ def completion_create(request, task_id):
     result = run_with_sqlite_retry(operation)
     form = result["form"]
     if result["saved"]:
-        messages.success(request, "Completion recorded.")
+        if request.POST.get("log_today") == "1":
+            messages.success(request, f"Completion recorded for {task.name}.")
+        else:
+            messages.success(request, "Completion recorded.")
         return redirect_with_safe_next(
             next_url,
             "task_detail",

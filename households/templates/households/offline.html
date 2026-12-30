@@ -12,13 +12,20 @@
     <title>Offline · HomeCycle</title>
 </head>
 <body>
+    <a class="skip-link" href="#main-content">Skip to main content</a>
+    <header class="site-header">
+        <a class="brand" href="{% url 'schedule' %}" aria-label="HomeCycle home">
+            <span class="brand-mark" aria-hidden="true">H</span>
+            <span>HomeCycle</span>
+        </a>
+    </header>
     <main id="main-content" class="page-shell offline-shell" tabindex="-1" data-offline-state>
-        <section class="empty-state offline-state" aria-labelledby="offline-title">
-            <div class="empty-icon" aria-hidden="true">✺</div>
+        <section class="empty-state status-state offline-state" aria-labelledby="offline-title">
+            <div class="empty-icon" aria-hidden="true">{% include "households/_icon.html" with icon="offline" %}</div>
             <h1 id="offline-title">You are offline</h1>
             <p>HomeCycle needs a connection to load your household schedule. Reconnect and try again.</p>
             <button class="button button-primary" type="button" data-offline-retry>Try again</button>
-            <p class="copy-status" aria-live="polite" data-offline-status></p>
+            <p class="copy-status offline-status" role="status" aria-live="polite" data-offline-status></p>
         </section>
     </main>
     <script src="{% static 'households/app.js' %}" defer></script>
