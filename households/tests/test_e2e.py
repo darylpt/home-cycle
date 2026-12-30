@@ -237,6 +237,8 @@ async def create_task_archive_and_restore(base_url):
             ).to_have_count(1)
             await task.get_by_role("button", name="Log done today").click()
             await expect(page).to_have_url(f"{base_url}/")
+            await expect(page.locator(".messages")).to_be_focused()
+            await expect(page.locator(".messages")).to_contain_text("Completion recorded.")
             task = page.get_by_role("article", name="Maki bath")
             await expect(task).to_contain_text("Done today")
             await expect(task).to_contain_text("Last done")
@@ -251,6 +253,8 @@ async def create_task_archive_and_restore(base_url):
             page.on("dialog", accept_confirmation)
             await task.get_by_role("button", name="Archive task").click()
             await expect(page.get_by_role("heading", name="No tasks yet")).to_be_visible()
+            await expect(page.locator(".messages")).to_be_focused()
+            await expect(page.locator(".messages")).to_contain_text("Task archived.")
             await page.get_by_role("link", name="Archived tasks").click()
             archived_task = page.get_by_role("article", name="Maki bath")
             await expect(archived_task).to_be_visible()
@@ -1087,6 +1091,7 @@ async def invalid_login_focuses_error_summary_and_skip_link(base_url):
             page = await browser.new_page()
             page.set_default_timeout(5000)
             await page.goto(f"{base_url}/signup/")
+            assert await page.evaluate("document.activeElement === document.body")
             skip_link = page.locator(".skip-link")
             await page.keyboard.press("Tab")
             await expect(skip_link).to_be_focused()
@@ -1163,6 +1168,14 @@ async def long_content_does_not_overflow_small_viewports(base_url):
                 "button", name="Log done today"
             ).click()
             await expect(page).to_have_url(f"{base_url}/")
+            task_detail_href = await page.get_by_role(
+                "article", name=long_task
+            ).get_by_role("link", name="View history").get_attribute("href")
+            assert task_detail_href is not None
+            task_detail_path = task_detail_href.split("?", 1)[0]
+            completion_create_path = (
+                task_detail_path.rstrip("/") + "/completions/new/"
+            )
 
             await page.get_by_role("link", name="Household members").click()
             await page.get_by_role("button", name="Create invitation link").click()
@@ -1196,6 +1209,7 @@ async def long_content_does_not_overflow_small_viewports(base_url):
                     f"{base_url}/members/",
                     f"{base_url}/calendar/",
                     f"{base_url}/",
+                    f"{base_url}{completion_create_path}",
                 ):
                     await page.goto(path)
                     await expect(page.locator("#main-content")).to_be_visible()
@@ -1240,6 +1254,12 @@ async def long_content_does_not_overflow_small_viewports(base_url):
                                 assert await container.first.evaluate(
                                     "(el) => el.scrollWidth <= el.clientWidth + 1"
                                 ), (selector, width)
+                    elif path.endswith("/completions/new/"):
+                        eyebrow = page.locator(".eyebrow").first
+                        await expect(eyebrow).to_contain_text(long_task)
+                        assert await eyebrow.evaluate(
+                            "(el) => el.scrollWidth <= el.clientWidth + 1"
+                        ), ("completion eyebrow", width)
                     else:
                         await expect(
                             page.get_by_role("article", name=long_task)
@@ -1247,6 +1267,23 @@ async def long_content_does_not_overflow_small_viewports(base_url):
                         await expect(
                             page.locator(".task-kind").first
                         ).to_contain_text(long_category)
+
+            await page.set_viewport_size({"width": 320, "height": 900})
+            await page.goto(f"{base_url}/members/")
+            page.on("dialog", accept_confirmation)
+            await page.get_by_role(
+                "button", name=f"Remove {long_invitee}"
+            ).click()
+            removal_message = page.locator(".message").first
+            await expect(removal_message).to_contain_text(long_invitee)
+            for width in (320, 390):
+                await page.set_viewport_size({"width": width, "height": 900})
+                assert await page.evaluate(
+                    "document.documentElement.scrollWidth <= window.innerWidth"
+                ), ("removal message", width)
+                assert await removal_message.evaluate(
+                    "(el) => el.scrollWidth <= el.clientWidth + 1"
+                ), ("removal message", width)
         finally:
             await browser.close()
 
@@ -1319,6 +1356,189 @@ async def service_worker_offline_fallback_never_caches_authenticated_html(
             await browser.close()
 
 
+async def text_resize_200_percent_layout_stays_usable(base_url):
+    today = timezone.localdate()
+    yesterday = today - timedelta(days=1)
+    task_name = "Accessibility audit task with a long name for 200 percent resize"
+
+    async with async_playwright() as playwright:
+        browser = await playwright.chromium.launch(headless=True)
+        try:
+            page = await browser.new_page(viewport={"width": 1280, "height": 800})
+            page.set_default_timeout(8000)
+            await page.goto(f"{base_url}/signup/")
+            await page.get_by_label("Username").fill("text-resize-user")
+            await page.get_by_label("Password", exact=True).fill(
+                "Sensible-care-pass-42!"
+            )
+            await page.get_by_label("Confirm password").fill(
+                "Sensible-care-pass-42!"
+            )
+            await page.get_by_role("button", name="Create account").click()
+            await expect(page).to_have_url(f"{base_url}/")
+
+            await page.get_by_role("link", name="Add your first task").click()
+            await page.get_by_label("Task name").fill(task_name)
+            await page.get_by_label("Category", exact=True).fill("Home Care")
+            await page.get_by_label("Target interval in days").fill("7")
+            await page.get_by_role("button", name="Save task").click()
+            await expect(page).to_have_url(f"{base_url}/")
+            await page.get_by_role("article", name=task_name).get_by_role(
+                "button", name="Log done today"
+            ).click()
+            await expect(page).to_have_url(f"{base_url}/")
+
+            task_detail_href = await page.get_by_role(
+                "article", name=task_name
+            ).get_by_role("link", name="View history").get_attribute("href")
+            assert task_detail_href is not None
+            task_detail_path = task_detail_href.split("?", 1)[0]
+
+            await page.get_by_role("article", name=task_name).get_by_role(
+                "link", name="View history"
+            ).click()
+            completion = page.get_by_role(
+                "article", name=f"Completion {today.isoformat()}"
+            )
+            await completion.get_by_role("link", name="Correct completion").click()
+            await page.get_by_label("Completion date").fill(yesterday.isoformat())
+            await page.get_by_role("button", name="Save correction").click()
+            await expect(page).to_have_url(f"{base_url}/")
+            await page.get_by_role("article", name=task_name).get_by_role(
+                "link", name="View history"
+            ).click()
+            await page.get_by_role("link", name="Log completion").click()
+            await page.get_by_label("Completion date").fill(today.isoformat())
+            await page.get_by_role("button", name="Save completion").click()
+            await expect(page).to_have_url(f"{base_url}/")
+
+            async def inspect_200_percent(path):
+                await page.goto(f"{base_url}{path}")
+                await page.evaluate(
+                    """() => {
+                        document.documentElement.style.fontSize = "200%";
+                    }"""
+                )
+                await page.evaluate(
+                    "() => new Promise((resolve) => requestAnimationFrame(() => resolve()))"
+                )
+                return await page.evaluate(
+                    """() => {
+                        const rect = (element) => {
+                            const box = element.getBoundingClientRect();
+                            return {
+                                left: box.left,
+                                right: box.right,
+                                width: box.width,
+                                height: box.height,
+                            };
+                        };
+                        const h1 = document.querySelector("h1");
+                        const monthNav = document.querySelector(".month-navigation");
+                        const monthNavItems = monthNav
+                            ? [...monthNav.querySelectorAll("a, h2, span")].map(rect)
+                            : [];
+                        const cells = [...document.querySelectorAll(".calendar-day")];
+                        const badges = [...document.querySelectorAll(".badge")];
+                        const historyCards = [
+                            ...document.querySelectorAll(".history-card"),
+                        ];
+                        const taskCards = [
+                            ...document.querySelectorAll(".task-card"),
+                        ];
+                        return {
+                            innerWidth: window.innerWidth,
+                            scrollWidth: document.documentElement.scrollWidth,
+                            h1: h1 ? rect(h1) : null,
+                            monthNav: monthNav ? rect(monthNav) : null,
+                            monthNavItems,
+                            cellOverflow: cells.map(
+                                (cell) => cell.scrollWidth - cell.clientWidth
+                            ),
+                            cellRects: cells.map(rect),
+                            badgeCount: badges.length,
+                            badgeOverflow: badges.map(
+                                (badge) => badge.scrollWidth - badge.clientWidth
+                            ),
+                            badgeRects: badges.map(rect),
+                            historyCount: historyCards.length,
+                            historyOverflow: historyCards.map(
+                                (card) => card.scrollWidth - card.clientWidth
+                            ),
+                            historyRects: historyCards.map(rect),
+                            taskOverflow: taskCards.map(
+                                (card) => card.scrollWidth - card.clientWidth
+                            ),
+                            taskRects: taskCards.map(rect),
+                        };
+                    }"""
+                )
+
+            paths = (
+                "/",
+                task_detail_path,
+                "/calendar/",
+                "/calendar/?month=3500-01",
+            )
+            for path in paths:
+                metrics = await inspect_200_percent(path)
+                assert metrics["scrollWidth"] <= metrics["innerWidth"], (path, metrics)
+                assert metrics["h1"] is not None, path
+                assert metrics["h1"]["width"] >= 120, (path, metrics["h1"])
+                assert metrics["h1"]["left"] >= -1, (path, metrics["h1"])
+                assert metrics["h1"]["right"] <= metrics["innerWidth"] + 1, (
+                    path,
+                    metrics["h1"],
+                )
+                if path.startswith("/calendar/"):
+                    assert metrics["monthNav"] is not None, path
+                    assert metrics["monthNav"]["left"] >= -1, (path, metrics["monthNav"])
+                    assert (
+                        metrics["monthNav"]["right"] <= metrics["innerWidth"] + 1
+                    ), (path, metrics["monthNav"])
+                    assert metrics["monthNavItems"], path
+                    for item in metrics["monthNavItems"]:
+                        assert item["width"] > 0, (path, item)
+                        assert item["left"] >= -1, (path, item)
+                        assert item["right"] <= metrics["innerWidth"] + 1, (
+                            path,
+                            item,
+                        )
+                    for overflow in metrics["cellOverflow"]:
+                        assert overflow <= 1, (path, overflow)
+                    for cell_rect in metrics["cellRects"]:
+                        assert cell_rect["left"] >= -1, (path, cell_rect)
+                        assert cell_rect["right"] <= metrics["innerWidth"] + 1, (
+                            path,
+                            cell_rect,
+                        )
+                if path == task_detail_path:
+                    assert metrics["badgeCount"] >= 1, path
+                    assert metrics["historyCount"] >= 1, path
+                    for overflow in metrics["badgeOverflow"]:
+                        assert overflow <= 1, (path, overflow)
+                    for overflow in metrics["historyOverflow"]:
+                        assert overflow <= 1, (path, overflow)
+                    for rect in metrics["badgeRects"] + metrics["historyRects"]:
+                        assert rect["left"] >= -1, (path, rect)
+                        assert rect["right"] <= metrics["innerWidth"] + 1, (
+                            path,
+                            rect,
+                        )
+                if path == "/":
+                    assert metrics["taskRects"], path
+                    for overflow in metrics["taskOverflow"]:
+                        assert overflow <= 1, (path, overflow)
+                    for rect in metrics["taskRects"]:
+                        assert rect["left"] >= -1, (path, rect)
+                        assert rect["right"] <= metrics["innerWidth"] + 1, (
+                            path,
+                            rect,
+                        )
+        finally:
+            await browser.close()
+
+
 class HomeCycleBrowserTests(StaticLiveServerTestCase):
     def test_new_member_can_create_account_and_open_empty_household(self):
         async_to_sync(sign_up_and_open_household)(self.live_server_url)
@@ -1364,3 +1584,8 @@ class HomeCycleBrowserTests(StaticLiveServerTestCase):
         async_to_sync(
             service_worker_offline_fallback_never_caches_authenticated_html
         )(self.live_server_url)
+
+    def test_text_resize_200_percent_layout_stays_usable(self):
+        async_to_sync(text_resize_200_percent_layout_stays_usable)(
+            self.live_server_url
+        )

@@ -9,6 +9,8 @@ import stat
 import subprocess
 import sys
 import tempfile
+import unittest
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from io import StringIO
 from pathlib import Path
@@ -989,6 +991,334 @@ class BackupToolTests(SimpleTestCase):
             connection.close()
         with self.assertRaises(CommandError):
             self.run_backup()
+
+    def test_insecure_or_symlink_lock_files_fail_closed(self):
+        backup_lock = self.backup_dir / backup_module.BACKUP_LOCK_NAME
+        backup_lock.write_text("x", encoding="utf-8")
+        os.chmod(backup_lock, 0o644)
+        with self.assertRaises(CommandError):
+            self.run_backup()
+        self.assertFalse(list(self.backup_dir.glob("*.manifest.json")))
+        backup_lock.unlink()
+
+        dummy = self.root / "dummy-lock-target"
+        dummy.write_text("x", encoding="utf-8")
+        backup_lock.symlink_to(dummy)
+        with self.assertRaises(CommandError):
+            self.run_backup()
+        backup_lock.unlink()
+
+        summary = self.run_backup()
+        self.assertEqual(stat.S_IMODE(backup_lock.stat().st_mode), 0o600)
+
+        target = self.root / "restore-lock-target.sqlite3"
+        restore_lock = self.root / backup_module.RESTORE_LOCK_NAME
+        restore_lock.write_text("x", encoding="utf-8")
+        os.chmod(restore_lock, 0o644)
+        with self.assertRaises(CommandError):
+            self.run_restore(
+                Path(summary["backup_file"]),
+                Path(summary["manifest"]),
+                database=target,
+            )
+        self.assertFalse(target.exists())
+        restore_lock.unlink()
+
+        restored = self.run_restore(
+            Path(summary["backup_file"]),
+            Path(summary["manifest"]),
+            database=target,
+        )
+        self.assertEqual(restored["status"], "restored")
+        self.assertEqual(stat.S_IMODE(restore_lock.stat().st_mode), 0o600)
+
+    def test_concurrent_creates_same_now_do_not_clobber(self):
+        fixed_now = utc_now()
+
+        def create_once():
+            return create_backup(
+                self.db_path,
+                self.backup_dir,
+                self.key_path,
+                now=fixed_now,
+            )
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            futures = [pool.submit(create_once) for _ in range(2)]
+            results = [future.result(timeout=30) for future in futures]
+
+        self.assertEqual(
+            len({Path(result["backup_file"]).name for result in results}),
+            2,
+        )
+        self.assertEqual(
+            len({Path(result["manifest"]).name for result in results}),
+            2,
+        )
+        for result in results:
+            backup_path = Path(result["backup_file"])
+            manifest_path = Path(result["manifest"])
+            self.assertTrue(backup_path.is_file())
+            self.assertTrue(manifest_path.is_file())
+            self.assertEqual(stat.S_IMODE(backup_path.stat().st_mode), 0o600)
+            self.assertEqual(stat.S_IMODE(manifest_path.stat().st_mode), 0o600)
+            load_manifest(manifest_path)
+        self.assertEqual(
+            len(list(self.backup_dir.glob("*.manifest.json"))),
+            2,
+        )
+
+    def test_concurrent_create_and_prune_serialize(self):
+        fixed_now = utc_now()
+
+        def create_once():
+            return create_backup(
+                self.db_path,
+                self.backup_dir,
+                self.key_path,
+                now=fixed_now,
+            )
+
+        def prune_once():
+            return prune_backups(
+                self.backup_dir,
+                keep_count=14,
+                keep_days=28,
+                now=fixed_now,
+            )
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            create_future = pool.submit(create_once)
+            prune_future = pool.submit(prune_once)
+            created = create_future.result(timeout=30)
+            prune_future.result(timeout=30)
+
+        self.assertTrue(Path(created["backup_file"]).exists())
+        self.assertTrue(Path(created["manifest"]).exists())
+        manifests = list(self.backup_dir.glob("*.manifest.json"))
+        self.assertEqual(len(manifests), 1)
+        for manifest_path in manifests:
+            load_manifest(manifest_path)
+
+    def test_concurrent_restores_serialize_without_interleaving(self):
+        summary = self.run_backup()
+        backup_path = Path(summary["backup_file"])
+        manifest_path = Path(summary["manifest"])
+        target = self.root / "concurrent-restore.sqlite3"
+        results = []
+        errors = []
+
+        def restore_once():
+            try:
+                results.append(
+                    backup_module.restore_backup(
+                        backup_path,
+                        manifest_path,
+                        self.key_path,
+                        target,
+                        force=False,
+                    )
+                )
+            except BackupError as exc:
+                errors.append(str(exc))
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            futures = [pool.submit(restore_once) for _ in range(2)]
+            for future in futures:
+                future.result(timeout=30)
+
+        self.assertEqual(len(results), 1)
+        self.assertEqual(len(errors), 1)
+        self.assertIn("exist", errors[0].lower())
+        self.assertTrue(target.is_file())
+        self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o600)
+        connection = sqlite3.connect(target)
+        try:
+            self.assertEqual(
+                connection.execute("SELECT name FROM household").fetchall(),
+                [("Test household",)],
+            )
+        finally:
+            connection.close()
+        self.assertTrue(backup_path.exists())
+        load_manifest(manifest_path)
+        lock_path = self.root / backup_module.RESTORE_LOCK_NAME
+        self.assertEqual(stat.S_IMODE(lock_path.stat().st_mode), 0o600)
+
+    def test_prune_removes_orphan_managed_backups_and_keeps_newest(self):
+        summary = self.run_backup()
+        backup_path = Path(summary["backup_file"])
+        manifest_path = Path(summary["manifest"])
+        orphan_one = self.backup_dir / "homecycle-orphan-one.backup"
+        orphan_two = self.backup_dir / "homecycle-orphan-two.backup"
+        for path in (orphan_one, orphan_two):
+            path.write_bytes(b"orphan")
+            os.chmod(path, 0o600)
+        pruned = prune_backups(self.backup_dir, keep_count=14, keep_days=28)
+        self.assertEqual(
+            pruned["orphans_removed"],
+            [orphan_one.name, orphan_two.name],
+        )
+        self.assertFalse(orphan_one.exists())
+        self.assertFalse(orphan_two.exists())
+        self.assertTrue(backup_path.exists())
+        self.assertTrue(manifest_path.exists())
+
+        symlink_orphan = self.backup_dir / "homecycle-symlink.backup"
+        symlink_orphan.symlink_to(backup_path)
+        with self.assertRaises(BackupError):
+            prune_backups(self.backup_dir, keep_count=14, keep_days=28)
+        symlink_orphan.unlink()
+
+        insecure_orphan = self.backup_dir / "homecycle-insecure.backup"
+        insecure_orphan.write_bytes(b"insecure")
+        os.chmod(insecure_orphan, 0o644)
+        with self.assertRaises(BackupError):
+            prune_backups(self.backup_dir, keep_count=14, keep_days=28)
+        os.chmod(insecure_orphan, 0o600)
+        insecure_orphan.unlink()
+
+        orphan_dir = self.root / "orphan-only"
+        orphan_dir.mkdir(mode=0o700)
+        os.chmod(orphan_dir, 0o700)
+        older = orphan_dir / "homecycle-older.backup"
+        newer = orphan_dir / "homecycle-newer.backup"
+        older.write_bytes(b"older")
+        newer.write_bytes(b"newer")
+        os.chmod(older, 0o600)
+        os.chmod(newer, 0o600)
+        os.utime(older, (1_000_000_000, 1_000_000_000))
+        os.utime(newer, (2_000_000_000, 2_000_000_000))
+        orphan_pruned = prune_backups(orphan_dir, now=utc_now())
+        self.assertEqual(orphan_pruned["orphans_removed"], [older.name])
+        self.assertFalse(older.exists())
+        self.assertTrue(newer.exists())
+
+    def test_create_post_commit_prune_failure_keeps_committed_backup(self):
+        with patch(
+            "households.backup._prune_backups_locked",
+            side_effect=BackupError("prune failed"),
+        ):
+            with self.assertRaises(BackupError):
+                backup_module.create_backup(
+                    self.db_path,
+                    self.backup_dir,
+                    self.key_path,
+                )
+        manifests = list(self.backup_dir.glob("*.manifest.json"))
+        backups = list(self.backup_dir.glob("*.backup"))
+        self.assertEqual(len(manifests), 1)
+        self.assertEqual(len(backups), 1)
+        load_manifest(manifests[0])
+
+    def test_restore_rejects_out_of_range_owner_group_ids_and_chown_overflow(self):
+        summary = self.run_backup()
+        backup_path = Path(summary["backup_file"])
+        manifest_path = Path(summary["manifest"])
+        target = self.root / "bounds-target.sqlite3"
+
+        for owner, group in (
+            ("4294967295", None),
+            ("-1", None),
+            (None, "4294967295"),
+            (None, "-1"),
+        ):
+            with self.subTest(owner=owner, group=group):
+                with self.assertRaises(CommandError):
+                    self.run_restore(
+                        backup_path,
+                        manifest_path,
+                        database=target,
+                        owner=owner,
+                        group=group,
+                    )
+                self.assertFalse(target.exists())
+
+        with self.assertRaises(BackupError):
+            backup_module.restore_backup(
+                backup_path,
+                manifest_path,
+                self.key_path,
+                target,
+                owner=True,
+            )
+        self.assertFalse(target.exists())
+
+        different_uid = "0" if os.geteuid() != 0 else "1"
+        with patch(
+            "households.backup.os.chown",
+            side_effect=OverflowError("overflow"),
+        ):
+            with self.assertRaises(CommandError):
+                self.run_restore(
+                    backup_path,
+                    manifest_path,
+                    database=target,
+                    owner=different_uid,
+                )
+        self.assertFalse(target.exists())
+
+    @unittest.skipIf(os.geteuid() == 0, "requires unprivileged test user")
+    def test_unprivileged_restore_chown_failure_is_clean_and_preserves_target(self):
+        summary = self.run_backup()
+        backup_path = Path(summary["backup_file"])
+        manifest_path = Path(summary["manifest"])
+        target = self.root / "unprivileged-target.sqlite3"
+        other_uid = "0"
+        with self.assertRaises(CommandError):
+            self.run_restore(
+                backup_path,
+                manifest_path,
+                database=target,
+                owner=other_uid,
+                group=other_uid,
+            )
+        self.assertFalse(target.exists())
+
+        target.write_bytes(b"keep-me")
+        with self.assertRaises(CommandError):
+            self.run_restore(
+                backup_path,
+                manifest_path,
+                database=target,
+                owner=other_uid,
+                force=True,
+            )
+        self.assertEqual(target.read_bytes(), b"keep-me")
+
+    @unittest.skipUnless(os.geteuid() == 0, "requires root privileges")
+    def test_root_restore_chowns_to_requested_owner_and_group(self):
+        try:
+            nobody = pwd.getpwnam("nobody")
+        except KeyError:
+            self.skipTest("nobody user unavailable")
+        summary = self.run_backup()
+        target = self.root / "root-owned-restore.sqlite3"
+        restored = self.run_restore(
+            Path(summary["backup_file"]),
+            Path(summary["manifest"]),
+            database=target,
+            owner="nobody",
+            group=str(nobody.pw_gid),
+        )
+        self.assertEqual(restored["owner_uid"], nobody.pw_uid)
+        self.assertEqual(restored["group_gid"], nobody.pw_gid)
+        info = target.lstat()
+        self.assertEqual(info.st_uid, nobody.pw_uid)
+        self.assertEqual(info.st_gid, nobody.pw_gid)
+        self.assertEqual(stat.S_IMODE(info.st_mode), 0o600)
+
+    def test_remove_path_warns_on_cleanup_failure(self):
+        path = self.root / "cleanup-file"
+        path.write_bytes(b"x")
+        with patch.object(Path, "unlink", side_effect=OSError("cleanup denied")):
+            with self.assertLogs("households.backup", level="WARNING") as captured:
+                backup_module._remove_path(path)
+        self.assertTrue(path.exists())
+        self.assertIn(
+            "Could not remove restore temporary path",
+            captured.output[0],
+        )
 
     def test_check_health_invalid_thresholds_raise(self):
         with self.assertRaises(BackupError):

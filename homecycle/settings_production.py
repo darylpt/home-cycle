@@ -1,3 +1,4 @@
+import ipaddress
 import os
 from pathlib import Path
 from urllib.parse import urlparse
@@ -22,6 +23,53 @@ if (
         "SECRET_KEY must be set explicitly to a strong value of at least 50 characters with sufficient character variety."
     )
 
+def _valid_hostname(hostname):
+    if not hostname or hostname.startswith(".") or hostname.endswith("."):
+        return False
+    if any(
+        character.isspace() or ord(character) < 32 or ord(character) == 127
+        for character in hostname
+    ):
+        return False
+    try:
+        ipaddress.ip_address(hostname)
+    except ValueError:
+        pass
+    else:
+        return True
+    labels = hostname.split(".")
+    if any(not label or len(label) > 63 for label in labels):
+        return False
+    for label in labels:
+        if label.startswith("-") or label.endswith("-"):
+            return False
+        if not all(character.isalnum() or character == "-" for character in label):
+            return False
+    return True
+
+
+def _valid_allowed_host(host):
+    if (
+        not host
+        or "*" in host
+        or "/" in host
+        or "://" in host
+        or host.startswith(".")
+        or host.endswith(".")
+        or any(
+            character.isspace() or ord(character) < 32 or ord(character) == 127
+            for character in host
+        )
+    ):
+        return False
+    candidate = host
+    if candidate.startswith("[") or candidate.endswith("]"):
+        if not (candidate.startswith("[") and candidate.endswith("]")):
+            return False
+        candidate = candidate[1:-1]
+    return _valid_hostname(candidate)
+
+
 ALLOWED_HOSTS = [
     host.strip()
     for host in os.environ.get("ALLOWED_HOSTS", "").split(",")
@@ -29,16 +77,9 @@ ALLOWED_HOSTS = [
 ]
 if not ALLOWED_HOSTS:
     raise RuntimeError("ALLOWED_HOSTS must be set explicitly in production.")
-if any(
-    "*" in host
-    or "/" in host
-    or "://" in host
-    or host.startswith(".")
-    or any(character.isspace() for character in host)
-    for host in ALLOWED_HOSTS
-):
+if any(not _valid_allowed_host(host) for host in ALLOWED_HOSTS):
     raise RuntimeError(
-        "ALLOWED_HOSTS must contain explicit hosts without wildcards or whitespace."
+        "ALLOWED_HOSTS must contain explicit hostnames without wildcards, ports, whitespace, or leading/trailing dots."
     )
 
 CSRF_TRUSTED_ORIGINS = [
@@ -51,6 +92,13 @@ if not CSRF_TRUSTED_ORIGINS:
         "CSRF_TRUSTED_ORIGINS must be set explicitly to HTTPS origins in production."
     )
 for origin in CSRF_TRUSTED_ORIGINS:
+    if any(
+        character.isspace() or ord(character) < 32 or ord(character) == 127
+        for character in origin
+    ):
+        raise RuntimeError(
+            "CSRF_TRUSTED_ORIGINS entries must not contain whitespace or control characters."
+        )
     parsed = urlparse(origin)
     try:
         hostname = parsed.hostname
@@ -63,6 +111,7 @@ for origin in CSRF_TRUSTED_ORIGINS:
         parsed.scheme != "https"
         or not parsed.netloc
         or not hostname
+        or not _valid_hostname(hostname)
         or parsed.path
         or parsed.params
         or parsed.query

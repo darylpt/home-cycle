@@ -3,7 +3,6 @@ from django.core.exceptions import ValidationError
 from django.core.validators import MinValueValidator
 from django.db import IntegrityError, models, transaction
 from django.db.models import Q
-from django.db.models.functions import Lower
 
 
 class Household(models.Model):
@@ -30,6 +29,7 @@ class TaskCategory(models.Model):
         related_name="task_categories",
     )
     label = models.CharField(max_length=60)
+    folded_label = models.CharField(max_length=180, editable=False)
     parent = models.ForeignKey(
         "self",
         null=True,
@@ -43,16 +43,14 @@ class TaskCategory(models.Model):
         ordering = ("label", "pk")
         constraints = [
             models.UniqueConstraint(
-                Lower("label"),
-                "household",
+                fields=("household", "folded_label"),
                 condition=Q(parent__isnull=True),
-                name="unique_task_category_label_per_household",
+                name="unique_task_category_folded_label_per_household",
             ),
             models.UniqueConstraint(
-                Lower("label"),
-                "parent",
+                fields=("parent", "folded_label"),
                 condition=Q(parent__isnull=False),
-                name="unique_task_subcategory_label_per_parent",
+                name="unique_task_subcategory_folded_label_per_parent",
             ),
         ]
 
@@ -66,6 +64,7 @@ class TaskCategory(models.Model):
         return self.label
 
     def clean(self):
+        self.folded_label = (self.label or "").casefold()
         if self.parent_id is not None:
             if self.parent.household_id != self.household_id:
                 raise ValidationError(
@@ -78,15 +77,14 @@ class TaskCategory(models.Model):
         siblings = type(self).objects.filter(
             household=self.household,
             parent=self.parent,
+            folded_label=self.folded_label,
         )
         if self.pk:
             siblings = siblings.exclude(pk=self.pk)
-        target_label = (self.label or "").casefold()
-        for sibling in siblings.only("label"):
-            if sibling.label.casefold() == target_label:
-                raise ValidationError(
-                    {"label": "A category with this label already exists."}
-                )
+        if siblings.exists():
+            raise ValidationError(
+                {"label": "A category with this label already exists."}
+            )
         if not self.pk:
             return
         previous_household_id = (
@@ -109,7 +107,14 @@ class TaskCategory(models.Model):
             )
 
     def save(self, *args, **kwargs):
+        self.folded_label = (self.label or "").casefold()
         self.clean()
+        update_fields = kwargs.get("update_fields")
+        if update_fields is not None:
+            update_fields = set(update_fields)
+            if "label" in update_fields:
+                update_fields.add("folded_label")
+                kwargs["update_fields"] = update_fields
         return super().save(*args, **kwargs)
 
     @classmethod
@@ -132,17 +137,14 @@ class TaskCategory(models.Model):
         target_label = label.casefold()
 
         def find_existing():
-            candidates = cls.objects.filter(
-                household=household,
-                parent=parent,
-            ).order_by("label", "pk")
-            return next(
-                (
-                    candidate
-                    for candidate in candidates
-                    if candidate.label.casefold() == target_label
-                ),
-                None,
+            return (
+                cls.objects.filter(
+                    household=household,
+                    parent=parent,
+                    folded_label=target_label,
+                )
+                .order_by("label", "pk")
+                .first()
             )
 
         try:

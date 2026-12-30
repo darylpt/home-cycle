@@ -1,7 +1,7 @@
 import logging
 import re
 
-INVITATION_PATH_PATTERN = re.compile(r"(/invitations/)([^/\s?#&\"']+)")
+INVITATION_PATH_PATTERN = re.compile(r"(/invitations/)([^/\s?#&\"'%]+)")
 ENCODED_INVITATION_PATH_PATTERN = re.compile(
     r"(%2finvitations%2f)([^%/\s?#&\"']+)(?=%2f|[?#\s&\"']|$)",
     re.IGNORECASE,

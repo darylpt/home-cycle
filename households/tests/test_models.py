@@ -1,4 +1,5 @@
 from django.core.exceptions import ValidationError
+from django.db import IntegrityError, transaction
 from django.test import TestCase
 
 from households.forms import TaskForm
@@ -51,6 +52,29 @@ class TaskCategoryTests(TestCase):
 
         other = TaskCategory.resolve(self.other_household, "ä", None)
         self.assertEqual(other.household, self.other_household)
+
+    def test_folded_label_is_stored_and_update_fields_keeps_it_synced(self):
+        category = TaskCategory.resolve(self.household, "Straße", None)
+        self.assertEqual(category.folded_label, "strasse")
+        category.label = "STRASSE"
+        category.save(update_fields=["label"])
+        category.refresh_from_db()
+        self.assertEqual(category.folded_label, "strasse")
+
+    def test_db_unique_constraint_rejects_duplicate_folded_label(self):
+        TaskCategory.objects.create(
+            household=self.household,
+            label="Straße",
+            folded_label="strasse",
+        )
+        duplicate = TaskCategory(
+            household=self.household,
+            label="STRASSE",
+            folded_label="strasse",
+        )
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                super(TaskCategory, duplicate).save(force_insert=True)
 
     def test_resolve_keeps_categories_household_scoped(self):
         dogs = TaskCategory.resolve(self.household, "Dogs", None)

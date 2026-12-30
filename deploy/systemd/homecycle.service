@@ -12,7 +12,7 @@ WorkingDirectory=/opt/homecycle
 Environment=PYTHONDONTWRITEBYTECODE=1
 Environment=PYTHONUNBUFFERED=1
 EnvironmentFile=/etc/homecycle/homecycle.env
-ExecStart=/opt/homecycle/.venv/bin/gunicorn --bind 127.0.0.1:8000 --workers 1 --access-logfile /dev/null --error-logfile - homecycle.wsgi:application
+ExecStart=/opt/homecycle/.venv/bin/gunicorn --config /opt/homecycle/deploy/gunicorn.conf.py homecycle.wsgi:application
 KillSignal=SIGTERM
 # Gunicorn's default graceful timeout is 30s; allow shutdown to finish.
 TimeoutStopSec=35

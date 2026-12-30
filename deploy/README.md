@@ -13,7 +13,8 @@ This document and the templates under `deploy/` are **local artifacts only**. No
 
 | Path | Purpose |
 | --- | --- |
-| `deploy/systemd/homecycle.service` | Gunicorn app service as `homecycle`, sandboxed, read-only code/config, writable only `/var/lib/homecycle`; `TimeoutStopSec=35` for Gunicorn's 30s graceful timeout. |
+| `deploy/gunicorn.conf.py` | Gunicorn config: loopback bind/1 worker, access log disabled, error log stderr rendered through `RedactingFormatter` so invitation tokens/encoded paths/tracebacks are redacted. |
+| `deploy/systemd/homecycle.service` | Gunicorn app service as `homecycle` using `--config /opt/homecycle/deploy/gunicorn.conf.py`, sandboxed, read-only code/config, writable only `/var/lib/homecycle`; `TimeoutStopSec=35` for Gunicorn's 30s graceful timeout. |
 | `deploy/systemd/homecycle-backup.service` + `.timer` | Root-sandboxed daily encrypted backup (`CAP_DAC_READ_SEARCH` only, no env file); writes only `/var/backups/homecycle`; persistent timer with randomized delay. |
 | `deploy/systemd/homecycle-health.service` + `.timer` | Root-sandboxed read-only health check every 15 minutes (`CAP_DAC_READ_SEARCH` only, passes `--key-file`, HMAC verified; DB quick check, backup freshness/hash, disk free). |
 | `deploy/config/homecycle.env.example` | Placeholder-only production environment file. |
@@ -38,7 +39,7 @@ Production settings live in `homecycle/settings_production.py` and fail closed a
 | `/etc/nginx/sites-available/homecycle.conf` (and enabled link) | `root:root` | `0644` | Installed by operator. |
 | `/etc/systemd/journald.conf.d/homecycle.conf` | `root:root` | `0644` | Installed by operator. |
 
-The app commands fail closed if the backup key/backup directory/manifest/backup files are group/world accessible. Backup/health systemd units run as `root` with only `CAP_DAC_READ_SEARCH`, no `EnvironmentFile` (no `SECRET_KEY` exposure), and no write access except backup's `/var/backups/homecycle`; the network-facing `homecycle` app user cannot read the backup key or backup directory.
+The app commands fail closed if the backup key/backup directory/manifest/backup files are group/world accessible. Backup/health systemd units run as `root` with only `CAP_DAC_READ_SEARCH`, no `EnvironmentFile` (no `SECRET_KEY` exposure), and no write access except backup's `/var/backups/homecycle`; the network-facing `homecycle` app user cannot read the backup key or backup directory. Maintenance lock files (`.backup.lock` in `/var/backups/homecycle` and `.homecycle-restore.lock` in the target DB directory) are created mode `0600` and must remain private.
 
 ## Install sequence (operator-only, not executed here)
 
@@ -111,7 +112,9 @@ sudo env DJANGO_SETTINGS_MODULE=homecycle.settings DATABASE_PATH=/var/lib/homecy
 ```
 Run backup/health/restore as root (`sudo env ...`) rather than `sudo -u homecycle`, because the key and backups are root-only and root needs `CAP_DAC_READ_SEARCH` to read the app-owned DB in the sandboxed units. Never load `/etc/homecycle/homecycle.env` into maintenance commands/units.
 - Uses the SQLite online backup API with chunked pages (never copies the live DB file), read-only source with `timeout=20`/`PRAGMA query_only=ON`, verifies `integrity_check` + `foreign_key_check`, records `user_version`, schema SHA-256, and migration count.
-- Encrypts with OpenSSL AES-256-CBC using `-pbkdf2 -iter 200000 -salt` with key material passed via stdin (never `-K`/`-iv` on argv), a per-backup salt from OpenSSL's `Salted__` header, and a separate Python-derived HMAC-SHA256 key over `HOMECYCLE_BACKUP_ENVELOPE_V2` + salt + ciphertext in a v2 manifest/envelope (v1 rejected); writes `0600` files/manifests and prunes to 14 recent backups within a 28-day ceiling (always keeping at least 1).
+- Encrypts with OpenSSL AES-256-CBC using `-pbkdf2 -iter 200000 -salt` with key material passed via stdin (never `-K`/`-iv` on argv), a per-backup salt from OpenSSL's `Salted__` header, and a separate Python-derived HMAC-SHA256 key over `HOMECYCLE_BACKUP_ENVELOPE_V2` + salt + ciphertext in a v2 manifest/envelope (v1 rejected); writes `0600` files/manifests with no-clobber naming and prunes to 14 recent backups within a 28-day ceiling (always keeping at least 1).
+- Create/prune are serialized by a private `0600` `.backup.lock` in `/var/backups/homecycle`; orphan managed `homecycle-*.backup` files not referenced by any manifest are removed fail-closed (symlink/insecure orphans error) while keeping the newest file if no manifests remain. If post-commit pruning fails, the command exits with an error after the newly committed backup/manifest remain in place for inspection/retry.
+- File validation uses `lstat` symlink/permission checks before open; protection against a local root attacker racing replace/read between check and open (`O_NOFOLLOW`/fd-based validation) is accepted as a local-root-private-directory risk.
 - **SQLite journal mode must remain the default Django `DELETE` mode (WAL disabled)** while `/var/lib/homecycle` is mounted `ReadOnlyPaths` in the backup/health units, because read-only SQLite connections cannot create WAL `-wal`/`-shm` sidecars. If you ever enable WAL, update the unit paths and re-test backups/health first.
 
 **Restore drill (stop the service before any real restore; default refuses existing DB/sidecars without `--force`):**
@@ -120,8 +123,9 @@ sudo systemctl stop homecycle.service
 sudo env DJANGO_SETTINGS_MODULE=homecycle.settings DATABASE_PATH=/var/lib/homecycle/homecycle.sqlite3 /opt/homecycle/.venv/bin/python /opt/homecycle/manage.py homecycle_restore --backup-file /var/backups/homecycle/<file>.backup --manifest /var/backups/homecycle/<file>.manifest.json --key-file /etc/homecycle/backup.key --database /var/lib/homecycle/homecycle.sqlite3 --owner homecycle --group homecycle --force
 sudo systemctl start homecycle.service
 ```
-- Verifies manifest/envelope/hash/HMAC/decryption/plaintext SHA-256/SQLite integrity/foreign keys/schema metadata before touching the target, re-checks target/sidecars immediately before the swap, and uses a private temp dir inside the target directory with directory fsync after atomic replacement.
-- Moves existing DB and `-wal`/`-shm`/`-journal` sidecars aside as private `.replaced-<timestamp>` files; writes the restored DB `0600`; applies `--owner`/`--group` (defaults preserve an existing target's owner/group or current user for a fresh target, so production passes `homecycle:homecycle` explicitly); rolls back moved files if the final verification fails.
+- Verifies manifest/envelope/hash/HMAC/decryption/plaintext SHA-256/SQLite integrity/foreign keys/schema metadata before touching the target, serializes with a private `0600` `.homecycle-restore.lock` in the target directory, re-checks target/sidecars immediately before the swap, and uses a private temp dir inside the target directory with directory fsync after atomic replacement.
+- Moves existing DB and `-wal`/`-shm`/`-journal` sidecars aside as private `.replaced-<timestamp>` files; writes the restored DB `0600`; applies `--owner`/`--group` (numeric ids are bounds-checked; defaults preserve an existing target's owner/group or current user for a fresh target, so production passes `homecycle:homecycle` explicitly); rolls back moved files if the final verification fails.
+- Decrypted restore temp files live only in a private `.homecycle-restore-*` directory/`.restore-*` file inside the target parent and are explicitly unlinked after success/failure. If cleanup fails, the command logs a warning with the leftover path; operators should inspect the target directory and remove any leftover private temp files/dirs after a failed restore.
 - For a non-destructive drill, restore to a temp sibling path (for example `/tmp/homecycle-restore-drill/homecycle.sqlite3`) and verify, then remove the temp directory.
 
 **Health check:**

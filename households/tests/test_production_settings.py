@@ -171,7 +171,10 @@ print(json.dumps({
             "wildcard": "*",
             "partial-wildcard": "*.example.test",
             "leading-dot": ".example.test",
+            "trailing-dot": "homecycle.example.test.",
+            "port": "homecycle.example.test:443",
             "internal-whitespace": "bad host.example.test",
+            "control-character": "homecycle.example\x01.test",
             "scheme": "https://homecycle.example.test",
         }
         for label, hosts in host_cases.items():
@@ -194,6 +197,11 @@ print(json.dumps({
             "empty-host": "https://:443",
             "invalid-port": "https://example.com:bad",
             "zero-port": "https://example.com:0",
+            "space-in-host": "https://exa mple.test",
+            "tab-in-host": "https://exa\tmple.test",
+            "control-in-host": "https://example.test\x01",
+            "leading-dot-host": "https://.example.test",
+            "trailing-dot-host": "https://example.test.",
         }
         for label, origin in origin_cases.items():
             with self.subTest(origin=label):
@@ -203,6 +211,65 @@ print(json.dumps({
                 )
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("CSRF_TRUSTED_ORIGINS", result.stderr)
+
+    def test_production_accepts_bracketed_ipv6_allowed_host(self):
+        result = self.run_manage_check(
+            "check",
+            env_overrides={"ALLOWED_HOSTS": "homecycle.example.test,[::1]"},
+        )
+        self.assertEqual(
+            result.returncode,
+            0,
+            msg=f"stdout:\n{result.stdout}\nstderr:\n{result.stderr}",
+        )
+
+    def test_gunicorn_config_redacts_error_logs_and_disables_access_log(self):
+        config_path = BASE_DIR / "deploy" / "gunicorn.conf.py"
+        script = f"""
+import importlib.util
+import json
+import logging
+import logging.config
+
+spec = importlib.util.spec_from_file_location(
+    "homecycle_gunicorn_config", {str(config_path)!r}
+)
+config = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(config)
+logging.config.dictConfig(config.logconfig_dict)
+logging.getLogger("gunicorn.error").error(
+    "failed /invitations/%s/", "gunicorn-secret-token"
+)
+logging.getLogger("gunicorn.error").error(
+    "encoded %s", "%2Finvitations%2Fgunicorn-secret-token%2F"
+)
+logging.getLogger("gunicorn.access").info(
+    "GET /invitations/access-secret-token/"
+)
+print(json.dumps({{
+    "bind": config.bind,
+    "workers": config.workers,
+    "graceful_timeout": config.graceful_timeout,
+    "accesslog": config.accesslog,
+    "errorlog": config.errorlog,
+}}))
+"""
+        result = self.run_python(["-c", script])
+        self.assertEqual(
+            result.returncode,
+            0,
+            msg=f"stdout:\n{result.stdout}\nstderr:\n{result.stderr}",
+        )
+        payload = json.loads(result.stdout)
+        self.assertEqual(payload["bind"], "127.0.0.1:8000")
+        self.assertEqual(payload["workers"], 1)
+        self.assertEqual(payload["graceful_timeout"], 30)
+        self.assertIsNone(payload["accesslog"])
+        self.assertEqual(payload["errorlog"], "-")
+        self.assertNotIn("gunicorn-secret-token", result.stderr)
+        self.assertNotIn("access-secret-token", result.stderr)
+        self.assertIn("/invitations/<redacted>/", result.stderr)
+        self.assertIn("%2Finvitations%2F<redacted>%2F", result.stderr)
 
     def test_production_rejects_missing_relative_or_in_repo_database_path(self):
         cases = {

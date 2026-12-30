@@ -37,6 +37,10 @@ SQLITE_LOCK_RETRIES = 8
 SQLITE_LOCK_RETRY_DELAY = 0.05
 
 
+class LastMemberRemovalError(Exception):
+    pass
+
+
 def household_for_user(user):
     return get_object_or_404(Household, members__user=user)
 
@@ -193,8 +197,30 @@ def member_remove(request, membership_id):
         messages.error(request, "You cannot remove your own household access.")
     else:
         username = membership.user.username
-        membership.delete()
-        messages.success(request, f"{username} no longer has household access.")
+
+        def operation():
+            with transaction.atomic():
+                deleted, _ = Membership.objects.filter(
+                    pk=membership.pk,
+                    household=household,
+                ).delete()
+                if deleted == 0:
+                    return "missing"
+                if not Membership.objects.filter(household=household).exists():
+                    raise LastMemberRemovalError()
+            return "removed"
+
+        try:
+            outcome = run_with_sqlite_retry(operation)
+        except LastMemberRemovalError:
+            messages.error(request, "A household must keep at least one member.")
+        else:
+            if outcome == "removed":
+                messages.success(
+                    request, f"{username} no longer has household access."
+                )
+            else:
+                messages.error(request, "That member is no longer in the household.")
     return redirect("household_members")
 
 
@@ -256,19 +282,26 @@ def invitation_accept(request, token):
 
     form = SignUpForm(request.POST or None)
     if request.method == "POST" and form.is_valid():
-        with transaction.atomic():
-            if not Invitation.objects.filter(
-                pk=invitation.pk,
-                revoked_at__isnull=True,
-                consumed_at__isnull=True,
-                expires_at__gt=timezone.now(),
-            ).update(consumed_at=timezone.now()):
-                return render_invitation_unavailable(request, "unavailable")
-            user = form.save()
-            Membership.objects.create(household=invitation.household, user=user)
-        login(request, user)
-        messages.success(request, "You joined the household.")
-        return redirect("schedule")
+        try:
+            with transaction.atomic():
+                if not Invitation.objects.filter(
+                    pk=invitation.pk,
+                    revoked_at__isnull=True,
+                    consumed_at__isnull=True,
+                    expires_at__gt=timezone.now(),
+                ).update(consumed_at=timezone.now()):
+                    return render_invitation_unavailable(request, "unavailable")
+                user = form.save()
+                Membership.objects.create(household=invitation.household, user=user)
+        except IntegrityError:
+            form.add_error(
+                "username",
+                "A user with that username already exists.",
+            )
+        else:
+            login(request, user)
+            messages.success(request, "You joined the household.")
+            return redirect("schedule")
     return render(
         request,
         "households/invitation_accept.html",
@@ -283,18 +316,26 @@ def signup(request):
 
     form = SignUpForm(request.POST or None)
     if request.method == "POST" and form.is_valid():
-        with transaction.atomic():
-            user = form.save()
-            household = Household.objects.create()
-            Membership.objects.create(household=household, user=user)
-        login(request, user)
-        messages.success(request, "Your household is ready.")
-        return redirect("schedule")
+        try:
+            with transaction.atomic():
+                user = form.save()
+                household = Household.objects.create()
+                Membership.objects.create(household=household, user=user)
+        except IntegrityError:
+            form.add_error(
+                "username",
+                "A user with that username already exists.",
+            )
+        else:
+            login(request, user)
+            messages.success(request, "Your household is ready.")
+            return redirect("schedule")
 
     return render(request, "households/signup.html", {"form": form})
 
 
 @login_required
+@require_safe
 def schedule(request):
     membership = get_object_or_404(Membership.objects.select_related("household"), user=request.user)
     tasks = list(
@@ -659,6 +700,7 @@ def calendar_context(request, household, selected_month, today):
 
 
 @login_required
+@require_safe
 def calendar(request):
     household = household_for_user(request.user)
     today = timezone.localdate()

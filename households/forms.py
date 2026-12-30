@@ -14,7 +14,10 @@ class AccessibleFormMixin:
     def _sync_accessibility_attrs(self):
         for name, field in self.fields.items():
             widget = field.widget
-            field_id = widget.attrs.get("id") or f"id_{name}"
+            bound_field = self[name]
+            field_id = bound_field.auto_id
+            if not field_id:
+                field_id = widget.attrs.get("id") or f"id_{self.add_prefix(name)}"
             described_by = []
             if field.help_text:
                 described_by.append(f"{field_id}_helptext")

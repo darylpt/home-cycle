@@ -1,7 +1,9 @@
+import fcntl
 import grp
 import hashlib
 import hmac
 import json
+import logging
 import os
 import pwd
 import shutil
@@ -9,6 +11,7 @@ import sqlite3
 import stat
 import subprocess
 import tempfile
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import quote
@@ -35,6 +38,11 @@ EXIT_DEGRADED = 2
 CHUNK_SIZE = 1024 * 1024
 SQLITE_TIMEOUT = 20
 SQLITE_BACKUP_PAGES = 256
+MAX_POSIX_ID = 2**32 - 2
+BACKUP_LOCK_NAME = ".backup.lock"
+RESTORE_LOCK_NAME = ".homecycle-restore.lock"
+
+logger = logging.getLogger(__name__)
 
 
 class BackupError(Exception):
@@ -136,6 +144,61 @@ def _require_private_directory(path, label, *, create=False):
             f"{label} permissions must be 0700 (found {stat.S_IMODE(info.st_mode):04o})."
         )
     return path
+
+
+@contextmanager
+def _private_lock(lock_path, label):
+    path = Path(lock_path)
+    flags = os.O_RDWR | os.O_CREAT
+    if hasattr(os, "O_NOFOLLOW"):
+        flags |= os.O_NOFOLLOW
+    try:
+        descriptor = os.open(path, flags, 0o600)
+    except OSError as exc:
+        raise BackupError(f"Cannot open {label.lower()} {path}: {exc}") from exc
+    try:
+        info = os.fstat(descriptor)
+        if not stat.S_ISREG(info.st_mode):
+            raise BackupError(f"{label} must be a regular file.")
+        if stat.S_IMODE(info.st_mode) & 0o077:
+            raise BackupError(
+                f"{label} permissions must be private (mode 0600, found {stat.S_IMODE(info.st_mode):04o})."
+            )
+        if stat.S_IMODE(info.st_mode) != 0o600:
+            try:
+                os.fchmod(descriptor, 0o600)
+            except OSError as exc:
+                raise BackupError(f"Cannot set {label.lower()} mode: {exc}") from exc
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX)
+        except OSError as exc:
+            raise BackupError(f"Cannot acquire {label.lower()}: {exc}") from exc
+        try:
+            yield
+        finally:
+            try:
+                fcntl.flock(descriptor, fcntl.LOCK_UN)
+            except OSError:
+                pass
+    finally:
+        os.close(descriptor)
+
+
+def _publish_no_clobber(source_path, destination_path):
+    source_path = Path(source_path)
+    destination_path = Path(destination_path)
+    try:
+        os.link(source_path, destination_path)
+    except FileExistsError as exc:
+        raise BackupError(
+            f"Refusing to overwrite existing file: {destination_path.name}"
+        ) from exc
+    except OSError as exc:
+        raise BackupError(
+            f"Cannot publish {destination_path.name}: {exc}"
+        ) from exc
+    source_path.unlink(missing_ok=True)
+    _fsync_directory(destination_path.parent)
 
 
 def load_key_material(key_file):
@@ -551,7 +614,7 @@ def extract_openssl_payload(backup_path, destination_path, salt, manifest):
     os.chmod(destination_path, 0o600)
 
 
-def _write_private_json(path, payload):
+def _write_private_json(path, payload, *, no_clobber=False):
     path = Path(path)
     descriptor, temp_name = tempfile.mkstemp(
         prefix=f".{path.name}.",
@@ -567,9 +630,13 @@ def _write_private_json(path, payload):
             handle.flush()
             os.fsync(handle.fileno())
         os.chmod(temp_path, 0o600)
-        os.replace(temp_path, path)
-        temp_path = None
-        _fsync_directory(path.parent)
+        if no_clobber:
+            _publish_no_clobber(temp_path, path)
+            temp_path = None
+        else:
+            os.replace(temp_path, path)
+            temp_path = None
+            _fsync_directory(path.parent)
     finally:
         if temp_path is not None and temp_path.exists():
             temp_path.unlink()
@@ -586,17 +653,63 @@ def _next_available_base(backup_dir, base):
     return candidate
 
 
-def prune_backups(
+def _prune_orphan_backups_locked(backup_dir, referenced_backup_files):
+    orphans = []
+    try:
+        with os.scandir(backup_dir) as entries:
+            for entry in entries:
+                if not (
+                    entry.name.startswith("homecycle-")
+                    and entry.name.endswith(".backup")
+                ):
+                    continue
+                if entry.name in referenced_backup_files:
+                    continue
+                try:
+                    info = entry.stat(follow_symlinks=False)
+                except OSError as exc:
+                    raise BackupError(
+                        f"Cannot inspect orphan backup {entry.name}: {exc}"
+                    ) from exc
+                if stat.S_ISLNK(info.st_mode):
+                    raise BackupError(
+                        f"Orphan backup file must not be a symlink: {entry.name}"
+                    )
+                if not stat.S_ISREG(info.st_mode):
+                    raise BackupError(
+                        f"Orphan backup file must be a regular file: {entry.name}"
+                    )
+                if stat.S_IMODE(info.st_mode) & 0o077:
+                    raise BackupError(
+                        f"Orphan backup file permissions must be private: {entry.name}"
+                    )
+                orphans.append(
+                    (info.st_mtime_ns, entry.name, Path(backup_dir) / entry.name)
+                )
+    except OSError as exc:
+        raise BackupError(f"Cannot inspect backup directory: {exc}") from exc
+    if orphans and not referenced_backup_files:
+        orphans.sort(key=lambda item: (item[0], item[1]), reverse=True)
+        orphans = orphans[1:]
+    removed = []
+    for _, name, path in sorted(orphans, key=lambda item: item[1]):
+        try:
+            path.unlink()
+        except OSError as exc:
+            raise BackupError(
+                f"Cannot remove orphan backup {name}: {exc}"
+            ) from exc
+        removed.append(name)
+    return removed
+
+
+def _prune_backups_locked(
     backup_dir,
     *,
-    keep_count=DEFAULT_RETENTION_COUNT,
-    keep_days=DEFAULT_RETENTION_DAYS,
-    now=None,
+    keep_count,
+    keep_days,
+    now,
 ):
-    if keep_count < 1 or keep_days < 1:
-        raise BackupError("Retention count and days must both be at least 1.")
-    backup_dir = _require_private_directory(backup_dir, "Backup directory")
-    now = now or utc_now()
     entries = []
     for manifest_path in sorted(_list_manifest_paths(backup_dir)):
         manifest = load_manifest(manifest_path)
@@ -637,7 +750,39 @@ def prune_backups(
         if entry["backup_file"] not in kept_backup_files:
             entry["backup_path"].unlink(missing_ok=True)
         removed.append(entry["name"])
-    return {"kept": sorted(keep_names), "removed": sorted(removed)}
+    orphans_removed = _prune_orphan_backups_locked(
+        backup_dir,
+        kept_backup_files,
+    )
+    if removed or orphans_removed:
+        _fsync_directory(backup_dir)
+    return {
+        "kept": sorted(keep_names),
+        "removed": sorted(removed),
+        "orphans_removed": sorted(orphans_removed),
+    }
+
+
+def prune_backups(
+    backup_dir,
+    *,
+    keep_count=DEFAULT_RETENTION_COUNT,
+    keep_days=DEFAULT_RETENTION_DAYS,
+    now=None,
+):
+    if keep_count < 1 or keep_days < 1:
+        raise BackupError("Retention count and days must both be at least 1.")
+    backup_dir = _require_private_directory(backup_dir, "Backup directory")
+    now = now or utc_now()
+    if now.tzinfo is None:
+        raise BackupError("Backup timestamp must be timezone-aware.")
+    with _private_lock(backup_dir / BACKUP_LOCK_NAME, "Backup lock"):
+        return _prune_backups_locked(
+            backup_dir,
+            keep_count=keep_count,
+            keep_days=keep_days,
+            now=now,
+        )
 
 
 def create_backup(
@@ -665,7 +810,28 @@ def create_backup(
     now = now or utc_now()
     if now.tzinfo is None:
         raise BackupError("Backup timestamp must be timezone-aware.")
+    with _private_lock(backup_dir / BACKUP_LOCK_NAME, "Backup lock"):
+        return _create_backup_locked(
+            database_path,
+            backup_dir,
+            key_material,
+            mac_key,
+            retention_count=retention_count,
+            retention_days=retention_days,
+            now=now,
+        )
 
+
+def _create_backup_locked(
+    database_path,
+    backup_dir,
+    key_material,
+    mac_key,
+    *,
+    retention_count,
+    retention_days,
+    now,
+):
     temp_root = Path(
         tempfile.mkdtemp(prefix=".homecycle-backup-", dir=backup_dir)
     )
@@ -734,9 +900,8 @@ def create_backup(
                 output.flush()
                 os.fsync(output.fileno())
             os.chmod(temp_envelope, 0o600)
-            os.replace(temp_envelope, final_backup)
+            _publish_no_clobber(temp_envelope, final_backup)
             temp_envelope = None
-            _fsync_directory(backup_dir)
         finally:
             if temp_envelope is not None and temp_envelope.exists():
                 temp_envelope.unlink(missing_ok=True)
@@ -766,9 +931,11 @@ def create_backup(
             },
             "sqlite": sqlite_meta,
         }
-        _write_private_json(final_manifest, manifest)
+        _write_private_json(final_manifest, manifest, no_clobber=True)
         committed = True
-        pruned = prune_backups(
+        # A failure after commit leaves this new backup/manifest in place and
+        # surfaces an error so the operator can inspect/retry pruning.
+        pruned = _prune_backups_locked(
             backup_dir,
             keep_count=retention_count,
             keep_days=retention_days,
@@ -783,6 +950,7 @@ def create_backup(
             "plaintext_size": plaintext_size,
             "sqlite": sqlite_meta,
             "pruned": pruned["removed"],
+            "orphans_removed": pruned["orphans_removed"],
         }
     except Exception:
         if not committed:
@@ -819,20 +987,26 @@ def _unique_side_path(path, timestamp):
     return candidate
 
 
+def _validate_posix_id(value, label):
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise BackupError(f"{label} must be an integer id.")
+    if not 0 <= value <= MAX_POSIX_ID:
+        raise BackupError(f"{label} must be between 0 and {MAX_POSIX_ID}.")
+    return value
+
+
 def _resolve_owner_id(owner):
     if owner is None:
         return None
-    if isinstance(owner, int) and not isinstance(owner, bool):
-        if owner < 0:
-            raise BackupError("Owner uid must not be negative.")
-        return owner
+    if isinstance(owner, (int, bool)):
+        return _validate_posix_id(owner, "Owner uid")
     value = str(owner).strip()
     if not value:
         raise BackupError("Owner must not be empty.")
-    if value.isdigit():
-        return int(value)
+    if value.lstrip("+-").isdigit():
+        return _validate_posix_id(int(value), "Owner uid")
     try:
-        return pwd.getpwnam(value).pw_uid
+        return _validate_posix_id(pwd.getpwnam(value).pw_uid, "Owner uid")
     except KeyError as exc:
         raise BackupError(f"Unknown owner: {value}") from exc
 
@@ -840,19 +1014,33 @@ def _resolve_owner_id(owner):
 def _resolve_group_id(group):
     if group is None:
         return None
-    if isinstance(group, int) and not isinstance(group, bool):
-        if group < 0:
-            raise BackupError("Group gid must not be negative.")
-        return group
+    if isinstance(group, (int, bool)):
+        return _validate_posix_id(group, "Group gid")
     value = str(group).strip()
     if not value:
         raise BackupError("Group must not be empty.")
-    if value.isdigit():
-        return int(value)
+    if value.lstrip("+-").isdigit():
+        return _validate_posix_id(int(value), "Group gid")
     try:
-        return grp.getgrnam(value).gr_gid
+        return _validate_posix_id(grp.getgrnam(value).gr_gid, "Group gid")
     except KeyError as exc:
         raise BackupError(f"Unknown group: {value}") from exc
+
+
+def _remove_path(path):
+    try:
+        if path.is_symlink() or path.is_file():
+            path.unlink(missing_ok=True)
+        elif path.is_dir():
+            for child in list(path.iterdir()):
+                _remove_path(child)
+            path.rmdir()
+    except OSError as exc:
+        logger.warning(
+            "Could not remove restore temporary path %s: %s",
+            path,
+            exc,
+        )
 
 
 def _collect_existing_target_paths(target):
@@ -898,6 +1086,32 @@ def restore_backup(
 
     if target.parent.is_symlink() or not target.parent.is_dir():
         raise BackupError(f"Target database directory does not exist: {target.parent}")
+    with _private_lock(target.parent / RESTORE_LOCK_NAME, "Restore lock"):
+        return _restore_backup_locked(
+            backup_path=backup_path,
+            manifest_path=manifest_path,
+            target=target,
+            manifest=manifest,
+            key_material=key_material,
+            salt=salt,
+            force=force,
+            requested_uid=requested_uid,
+            requested_gid=requested_gid,
+        )
+
+
+def _restore_backup_locked(
+    *,
+    backup_path,
+    manifest_path,
+    target,
+    manifest,
+    key_material,
+    salt,
+    force,
+    requested_uid,
+    requested_gid,
+):
     existing = _collect_existing_target_paths(target)
     if existing and not force:
         raise BackupError(
@@ -986,7 +1200,7 @@ def restore_backup(
         if temp_stat.st_uid != desired_uid or temp_stat.st_gid != desired_gid:
             try:
                 os.chown(temp_target, desired_uid, desired_gid)
-            except OSError as exc:
+            except (OSError, OverflowError, ValueError) as exc:
                 raise BackupError(
                     f"Cannot set restored database ownership: {exc}"
                 ) from exc
@@ -1042,12 +1256,13 @@ def restore_backup(
                 pass
         raise
     finally:
-        if temp_target is not None and temp_target.exists():
-            temp_target.unlink(missing_ok=True)
-        if temp_root.exists():
-            shutil.rmtree(temp_root, ignore_errors=True)
+        if temp_target is not None:
+            _remove_path(temp_target)
+        _remove_path(temp_root)
 
 
+# Lock ordering: backup create/prune take only the backup-directory lock;
+# restore takes only the target-parent restore lock. They are never nested.
 def _list_manifest_paths(backup_dir):
     manifests = []
     try:

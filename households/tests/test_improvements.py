@@ -515,7 +515,136 @@ class FormAndTemplateImprovementTests(TestCase):
             reverse("task_archive", args=[self.task.pk]),
             follow=True,
         )
+        self.assertContains(response, 'class="messages" aria-live="polite" tabindex="-1"')
         self.assertContains(response, 'class="message message-success"')
+
+    def test_accessibility_mixin_uses_prefixed_field_ids(self):
+        form = SignUpForm(
+            {
+                "join-username": "prefixed-user",
+                "join-password1": "Sensible-care-pass-42!",
+                "join-password2": "Different-care-pass-42!",
+            },
+            prefix="join",
+        )
+        self.assertFalse(form.is_valid())
+        password2 = form["password2"]
+        self.assertEqual(password2.auto_id, "id_join-password2")
+        self.assertEqual(password2.id_for_label, "id_join-password2")
+        self.assertEqual(
+            password2.field.widget.attrs.get("aria-invalid"),
+            "true",
+        )
+        described_by = password2.field.widget.attrs.get("aria-describedby", "")
+        self.assertIn("id_join-password2_error", described_by)
+        self.assertNotIn("id_password2_error", described_by)
+
+    def test_duplicate_username_race_returns_form_error_without_household(self):
+        existing = User.objects.create_user(
+            username="raced-signup",
+            password="Raced-pass-42!",
+        )
+        self.client.logout()
+
+        def skip_uniqueness_check(form):
+            return form.cleaned_data["username"]
+
+        with patch.object(
+            SignUpForm,
+            "clean_username",
+            skip_uniqueness_check,
+        ):
+            response = self.client.post(
+                reverse("signup"),
+                {
+                    "username": "raced-signup",
+                    "password1": "Sensible-care-pass-42!",
+                    "password2": "Sensible-care-pass-42!",
+                },
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "A user with that username already exists.")
+        self.assertEqual(Household.objects.count(), 1)
+        self.assertEqual(
+            User.objects.filter(username="raced-signup").count(),
+            1,
+        )
+        self.assertEqual(existing.username, "raced-signup")
+
+    def test_member_remove_rolls_back_if_last_member_guard_fails(self):
+        other = User.objects.create_user(
+            username="last-member-race",
+            password="Raced-pass-42!",
+        )
+        membership = Membership.objects.create(
+            user=other,
+            household=self.household,
+        )
+        original_exists = QuerySet.exists
+
+        def exists_without_remaining_member(queryset):
+            if (
+                queryset.model is Membership
+                and "Membership.household" in str(queryset.query.where)
+            ):
+                return False
+            return original_exists(queryset)
+
+        with patch.object(
+            QuerySet,
+            "exists",
+            exists_without_remaining_member,
+        ):
+            response = self.client.post(
+                reverse("member_remove", args=[membership.pk]),
+                follow=True,
+            )
+        self.assertContains(response, "A household must keep at least one member.")
+        self.assertTrue(Membership.objects.filter(pk=membership.pk).exists())
+        self.assertEqual(
+            Membership.objects.filter(household=self.household).count(),
+            2,
+        )
+
+    def test_anonymous_invitation_duplicate_username_race_keeps_invitation_unused(self):
+        token = "race-invitation-token"
+        invitation = Invitation.objects.create(
+            household=self.household,
+            created_by=self.user,
+            token_digest=hashlib.sha256(token.encode()).hexdigest(),
+            expires_at=timezone.now() + timedelta(days=7),
+        )
+        User.objects.create_user(
+            username="raced-invitee",
+            password="Raced-pass-42!",
+        )
+        self.client.logout()
+
+        with patch.object(
+            SignUpForm,
+            "clean_username",
+            lambda form: form.cleaned_data["username"],
+        ):
+            response = self.client.post(
+                reverse("invitation_accept", kwargs={"token": token}),
+                {
+                    "username": "raced-invitee",
+                    "password1": "Sensible-care-pass-42!",
+                    "password2": "Sensible-care-pass-42!",
+                },
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "A user with that username already exists.")
+        invitation.refresh_from_db()
+        self.assertIsNone(invitation.consumed_at)
+        self.assertEqual(
+            Membership.objects.filter(household=self.household).count(),
+            1,
+        )
+        self.assertEqual(
+            User.objects.filter(username="raced-invitee").count(),
+            1,
+        )
 
     def test_membership_invitation_link_is_readonly_input_with_copy_controls(self):
         response = self.client.post(reverse("invitation_create"), follow=True)
@@ -567,6 +696,8 @@ class FormAndTemplateImprovementTests(TestCase):
             ("household_members", {}),
             ("archived_tasks", {}),
             ("task_detail", {"task_id": self.task.pk}),
+            ("schedule", {}),
+            ("calendar", {}),
         ):
             with self.subTest(view=name):
                 response = self.client.post(reverse(name, kwargs=kwargs))
@@ -608,6 +739,8 @@ class FormAndTemplateImprovementTests(TestCase):
         self.assertIn("form-errors[role=\"alert\"], .form-errors", app_js)
         self.assertIn("data-offline-status", app_js)
         self.assertIn("Still offline. Reconnect and try again.", app_js)
+        self.assertIn('window.matchMedia("(max-width: 42.5em)")', app_js)
+        self.assertIn('document.querySelector(".messages")', app_js)
         app_css = (static_dir / "app.css").read_text(encoding="utf-8")
         self.assertNotIn("--panel-radius", app_css)
         self.assertIn('[tabindex]:not([tabindex="-1"]):focus-visible', app_css)
@@ -617,7 +750,16 @@ class FormAndTemplateImprovementTests(TestCase):
         self.assertIn(".auth-switch a { white-space: nowrap; }", app_css)
         self.assertIn(".revision-history > summary:hover", app_css)
         self.assertIn(".calendar-filters > summary:hover", app_css)
-        self.assertIn("@media (max-width: 420px)", app_css)
+        for breakpoint in ("60em", "42.5em", "26.25em", "22.5em"):
+            self.assertIn(f"@media (max-width: {breakpoint})", app_css)
+        for old_breakpoint in ("960px", "680px", "420px", "360px"):
+            self.assertNotIn(f"@media (max-width: {old_breakpoint})", app_css)
+        self.assertIn("flex-wrap: wrap", app_css)
+        self.assertIn(".page-heading > div { min-width: 0; flex: 1 1 16rem; }", app_css)
+        self.assertIn(".history-card-main { min-width: 0; flex: 1 1 14rem; }", app_css)
+        self.assertIn(".eyebrow {", app_css)
+        self.assertRegex(app_css, r"\.eyebrow \{[^}]*overflow-wrap: anywhere;")
+        self.assertRegex(app_css, r"\.message \{[^}]*overflow-wrap: anywhere;")
 
     def test_invalid_login_renders_focusable_error_summary(self):
         self.client.logout()

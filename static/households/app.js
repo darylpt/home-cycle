@@ -44,6 +44,11 @@
         );
         if (formErrors) {
             formErrors.focus();
+        } else {
+            const messages = document.querySelector(".messages");
+            if (messages) {
+                messages.focus();
+            }
         }
     }
 
@@ -75,7 +80,7 @@
 
     const filters = document.querySelector("[data-calendar-filters]");
     if (filters && window.matchMedia) {
-        const mediaQuery = window.matchMedia("(max-width: 680px)");
+        const mediaQuery = window.matchMedia("(max-width: 42.5em)");
         const filterActive = filters.dataset.filterActive === "true";
         const syncFilters = () => {
             filters.open = !mediaQuery.matches || filterActive;

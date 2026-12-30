@@ -44,7 +44,7 @@
     </header>
     <main id="main-content" class="{% block main_class %}page-shell{% endblock %}" tabindex="-1">
         {% if messages %}
-            <div class="messages" aria-live="polite">
+            <div class="messages" aria-live="polite" tabindex="-1">
                 {% for message in messages %}<p class="message message-{{ message.tags }}">{{ message }}</p>{% endfor %}
             </div>
         {% endif %}
