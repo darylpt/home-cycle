@@ -4691,6 +4691,15 @@ async def care_tasks_landing_redesign_responsive_and_accessible(base_url):
             }"""
         )
         assert not overlaps, (label, overlaps)
+        rhythm_sizes = await page.locator(".task-rhythm-line").evaluate_all(
+            """(els) => els
+                .filter((el) => el.offsetParent !== null)
+                .map((el) => parseFloat(getComputedStyle(el).fontSize))"""
+        )
+        assert rhythm_sizes and all(size >= 12 for size in rhythm_sizes), (
+            label,
+            rhythm_sizes,
+        )
 
     async def card_metrics(page):
         return await page.evaluate(
@@ -4747,8 +4756,8 @@ async def care_tasks_landing_redesign_responsive_and_accessible(base_url):
         bad = await page.evaluate(
             """(threshold) => {
                 const bad = [];
-                const selector = "main .button, main .card-action-link, main .archive-link a, main button";
-                for (const el of document.querySelectorAll(selector)) {
+                for (const el of document.querySelectorAll("main a, main button, header a, header button")) {
+                    if (el.classList.contains("skip-link")) continue;
                     if (el.offsetParent === null) continue;
                     const r = el.getBoundingClientRect();
                     if (r.width <= 0 || r.height <= 0) continue;
@@ -4763,6 +4772,42 @@ async def care_tasks_landing_redesign_responsive_and_accessible(base_url):
                 return bad;
             }""",
             threshold,
+        )
+        assert not bad, (label, bad)
+
+    async def assert_card_target_spacing(page, label, minimum_gap=7.5):
+        bad = await page.evaluate(
+            """(minimumGap) => {
+                const controls = (card) => [...card.querySelectorAll("a, button")].filter((el) => {
+                    if (el.offsetParent === null) return false;
+                    const r = el.getBoundingClientRect();
+                    return r.width > 0 && r.height > 0;
+                });
+                const bad = [];
+                for (const card of document.querySelectorAll(".task-card")) {
+                    const elements = controls(card);
+                    const title = card.querySelector("h3");
+                    for (let i = 0; i < elements.length; i += 1) {
+                        for (let j = i + 1; j < elements.length; j += 1) {
+                            const a = elements[i].getBoundingClientRect();
+                            const b = elements[j].getBoundingClientRect();
+                            const dx = Math.max(0, Math.max(a.left, b.left) - Math.min(a.right, b.right));
+                            const dy = Math.max(0, Math.max(a.top, b.top) - Math.min(a.bottom, b.bottom));
+                            const gap = dx > 0 && dy > 0 ? Math.hypot(dx, dy) : Math.max(dx, dy);
+                            if (gap < minimumGap) {
+                                bad.push({
+                                    title: title ? title.textContent.trim() : "",
+                                    first: (elements[i].getAttribute("aria-label") || elements[i].textContent || "").trim().slice(0, 50),
+                                    second: (elements[j].getAttribute("aria-label") || elements[j].textContent || "").trim().slice(0, 50),
+                                    gap,
+                                });
+                            }
+                        }
+                    }
+                }
+                return bad;
+            }""",
+            minimum_gap,
         )
         assert not bad, (label, bad)
 
@@ -5186,6 +5231,7 @@ async def care_tasks_landing_redesign_responsive_and_accessible(base_url):
             assert coarse_sparse["height"] <= 255, coarse_sparse
             await assert_layout(coarse_page, "coarse 390px")
             await assert_coarse_targets(coarse_page, "coarse 390px", 44)
+            await assert_card_target_spacing(coarse_page, "coarse 390px", 7.5)
             coarse_link_styles = await coarse_page.locator(
                 ".card-action-link"
             ).evaluate_all(
@@ -5206,6 +5252,7 @@ async def care_tasks_landing_redesign_responsive_and_accessible(base_url):
             await wait_for_layout(coarse_page)
             await assert_layout(coarse_page, "coarse 320px")
             await assert_coarse_targets(coarse_page, "coarse 320px", 44)
+            await assert_card_target_spacing(coarse_page, "coarse 320px", 7.5)
             await coarse_context.close()
 
             # Accessibility, contrast, and CSP on the mixed landing page.

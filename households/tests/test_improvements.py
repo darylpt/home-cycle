@@ -1455,18 +1455,39 @@ class TokenContrastAndCssGuardTests(TestCase):
             ".task-card h2 a,\n    .task-card .task-card-title a { min-height: 44px; display: inline-flex; align-items: center;",
             css,
         )
+        base_title_link_rule = self._rule(css, ".task-card .task-card-title a")
+        self.assertIn("min-height: 24px;", base_title_link_rule)
+        self.assertIn("display: inline-flex;", base_title_link_rule)
+        self.assertIn("align-items: center;", base_title_link_rule)
         self.assertIn(".card-action-link {", css)
         self.assertIn("min-height: 28px;", self._rule(css, ".card-action-link"))
         coarse_block = css.split("@media (any-pointer: coarse)", 1)[1].split(
             "@media (max-width: 60em)", 1
         )[0]
         self.assertIn(".card-action-link { min-height: 44px;", coarse_block)
+        self.assertIn(
+            ".task-card .task-card-side .task-actions { gap: 0.5rem 0.75rem; }",
+            coarse_block,
+        )
         self.assertIn(".date-chip.is-scheduled", css)
         self.assertIn("border-left: 4px double var(--scheduled-border);", css)
         self.assertIn(".date-chip.is-suggested", css)
         self.assertIn("border: 1px dashed var(--green);", self._rule(css, ".date-chip.is-suggested"))
         self.assertIn(".date-chip.is-unset", css)
         self.assertIn(".status-done-today", css)
+        status_done_rule = self._rule(css, ".status-pill.status-done-today")
+        self.assertIn("font-size: 0.78rem;", status_done_rule)
+        self.assertIn("border-color: var(--green);", status_done_rule)
+        self.assertIn("background: var(--mint);", status_done_rule)
+        self.assertNotIn(
+            ".status-pill.status-done-today { border-color: var(--green); }",
+            css,
+        )
+        self.assertIn(
+            ".task-rhythm-line { gap: 0.15rem 0.3rem; font-size: 0.78rem; line-height: 1.25; }",
+            css,
+        )
+        self.assertIn("padding: 0.65rem 0.95rem;", css)
         self.assertIn(".task-card.is-done-today { border-left-color: var(--green); }", css)
         self.assertIn(".calendar-entry-icon { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; margin-top: 0.12em;", css)
         self.assertIn(".offline-state [data-offline-status]:not(:empty)", css)
