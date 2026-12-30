@@ -278,7 +278,30 @@ h3 { letter-spacing: -0.02em; }
 .badge-edited { color: var(--green-dark); background: var(--mint); }
 .revision-undone { color: var(--danger); background: var(--danger-wash); }
 .revision-history { margin-top: 0.45rem; color: var(--ink-muted); font-size: 0.82rem; }
-.revision-history > summary { min-height: 24px; display: inline-flex; align-items: center; cursor: pointer; font-weight: 650; }
+.revision-history > summary {
+    position: relative;
+    min-height: 24px;
+    display: inline-flex;
+    align-items: center;
+    padding-right: 1.2rem;
+    list-style: none;
+    cursor: pointer;
+    font-weight: 650;
+}
+.revision-history > summary::-webkit-details-marker { display: none; }
+.revision-history > summary::after {
+    content: "";
+    position: absolute;
+    right: 0.3rem;
+    top: 50%;
+    width: 0.4rem;
+    height: 0.4rem;
+    border-right: 2px solid var(--ink-muted);
+    border-bottom: 2px solid var(--ink-muted);
+    transform: translateY(-70%) rotate(45deg);
+    transition: transform var(--transition-fast);
+}
+.revision-history[open] > summary::after { transform: translateY(-30%) rotate(-135deg); }
 .revision-list { margin: 0.45rem 0 0; padding-left: 1.15rem; display: grid; gap: 0.45rem; }
 .revision-change { margin-bottom: 0.1rem; color: var(--ink); }
 .revision-meta { margin-bottom: 0; }
@@ -475,7 +498,8 @@ h3 { letter-spacing: -0.02em; }
     .undated-task-list a,
     .calendar-agenda-list ul a,
     .calendar-entries a,
-    .archive-link a { min-height: 44px; }
+    .archive-link a,
+    .revision-history > summary { min-height: 44px; }
     .calendar-entries a { display: flex; align-items: center; }
     .auth-switch a { min-height: 44px; display: inline-flex; align-items: center; }
 }

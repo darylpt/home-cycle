@@ -32,7 +32,7 @@ Open `http://127.0.0.1:8000/` and create the first account. The app uses SQLite 
 
 Set `HOUSEHOLD_TIMEZONE` to any valid IANA time zone (for example, `HOUSEHOLD_TIMEZONE=Asia/Manila`) to choose the local calendar day used for elapsed time, suggested dates, and future-date validation. It defaults to `UTC`; an invalid zone name fails at startup.
 
-The app serves its service worker at `/service-worker.js` with `/` scope. The worker precaches the context-free public `/offline/` page plus static CSS, JavaScript, and icons using credential-free requests, uses network-first navigation and static asset loading with an offline fallback (including a Try again button and automatic reload when back online), and never caches authenticated HTML. Offline editing remains out of scope.
+The app serves its service worker at `/service-worker.js` with `/` scope. The worker precaches the context-free public `/offline/` page plus static CSS, JavaScript, and icons using credential-free requests, uses network-first navigation and static asset loading with an offline fallback (including a Try again button that opens the app home and automatic reload when back online), and never caches authenticated HTML. Offline editing remains out of scope.
 
 ## Browser tests
 

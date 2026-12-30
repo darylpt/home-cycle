@@ -11,8 +11,7 @@ from .models import Completion, Task, TaskCategory
 class AccessibleFormMixin:
     """Keep widget accessibility attributes in sync with server-side errors."""
 
-    def full_clean(self):
-        super().full_clean()
+    def _sync_accessibility_attrs(self):
         for name, field in self.fields.items():
             widget = field.widget
             field_id = widget.attrs.get("id") or f"id_{name}"
@@ -28,6 +27,15 @@ class AccessibleFormMixin:
                 widget.attrs["aria-describedby"] = " ".join(described_by)
             else:
                 widget.attrs.pop("aria-describedby", None)
+
+    def full_clean(self):
+        super().full_clean()
+        self._sync_accessibility_attrs()
+
+    def add_error(self, field, error):
+        super().add_error(field, error)
+        if self.fields:
+            self._sync_accessibility_attrs()
 
 
 class SignUpForm(AccessibleFormMixin, UserCreationForm):

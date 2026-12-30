@@ -157,6 +157,13 @@ async def signup_exposes_installable_pwa(base_url):
             assert "You are offline" in offline_html
             assert "Try again" in offline_html
             assert "data-offline-retry" in offline_html
+            offline_page = await browser.new_page()
+            await offline_page.goto(f"{base_url}/offline/")
+            await offline_page.get_by_role("button", name="Try again").click()
+            await expect(
+                offline_page.get_by_role("heading", name="Sign in to HomeCycle")
+            ).to_be_visible()
+            await offline_page.close()
 
             await page.wait_for_function(
                 "navigator.serviceWorker && navigator.serviceWorker.getRegistration()"
@@ -882,6 +889,7 @@ async def global_calendar_filters_classified_tasks_and_keeps_undated_tasks(base_
                 and 0 <= calendar_box["x"]
                 and calendar_box["x"] + calendar_box["width"] <= 390
             )
+            await expect(page.get_by_role("link", name="+ Add task")).to_be_visible()
             await page.set_viewport_size({"width": 320, "height": 700})
             assert await page.evaluate(
                 "document.documentElement.scrollWidth <= window.innerWidth"

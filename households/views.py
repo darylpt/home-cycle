@@ -14,7 +14,7 @@ from django.contrib.auth import login
 from django.contrib.auth.decorators import login_required
 from django.db import IntegrityError, OperationalError, transaction
 from django.db.models import F
-from django.http import HttpResponse
+from django.http import HttpResponse, HttpResponseRedirect
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
@@ -59,6 +59,12 @@ def safe_next_url(request):
     candidate = request.POST.get("next") or request.GET.get("next")
     if not candidate:
         return None
+    if candidate != candidate.strip():
+        return None
+    if not candidate.startswith("/") or candidate.startswith("//"):
+        return None
+    if "\\" in candidate:
+        return None
     if url_has_allowed_host_and_scheme(
         candidate,
         allowed_hosts={request.get_host()},
@@ -66,6 +72,12 @@ def safe_next_url(request):
     ):
         return candidate
     return None
+
+
+def redirect_with_safe_next(next_url, fallback_view, **kwargs):
+    if next_url:
+        return HttpResponseRedirect(next_url)
+    return redirect(fallback_view, **kwargs)
 
 
 def add_task_summary(task, completion_dates):
@@ -298,7 +310,10 @@ def schedule(request):
             task,
             (completion.completed_on for completion in task.completions.all()),
         )
-        task.completed_today = task.last_completed_on == today
+        task.completed_today = any(
+            completion.completed_on == today
+            for completion in task.completions.all()
+        )
     tasks.sort(
         key=lambda task: (
             0 if task.last_completed_on is None else 1 if task.suggested_date else 2,
@@ -521,8 +536,10 @@ def calendar_context(request, household, selected_month, today):
         {
             "label": root.label,
             "url": calendar_query(selected_month, category=root.pk),
-            "selected": selected_subcategory is None
-            and root.pk == category_filter_id,
+            "selected": selected_task is None
+            and selected_subcategory is None
+            and selected_category is not None
+            and root.pk == selected_category.pk,
         }
         for root in sorted(
             used_roots.values(), key=lambda node: (node.label.casefold(), node.pk)
@@ -536,7 +553,9 @@ def calendar_context(request, household, selected_month, today):
                 category=node.parent_id,
                 subcategory=node.pk,
             ),
-            "selected": node.pk == subcategory_filter_id,
+            "selected": selected_task is None
+            and selected_subcategory is not None
+            and node.pk == selected_subcategory.pk,
         }
         for node in sorted(
             (
@@ -629,6 +648,8 @@ def task_create(request):
             "page_title": "Add a recurring task",
             "intro": "Add a shared record of when this household task was last done.",
             "submit_label": "Save task",
+            "next": "",
+            "cancel_url": reverse("schedule"),
         },
     )
 
@@ -643,6 +664,7 @@ def task_edit(request, task_id):
         household=membership.household,
         archived_at__isnull=True,
     )
+    next_url = safe_next_url(request)
     form = TaskForm(
         request.POST or None,
         instance=task,
@@ -651,7 +673,7 @@ def task_edit(request, task_id):
     if request.method == "POST" and form.is_valid():
         form.save()
         messages.success(request, "Task updated.")
-        return redirect("schedule")
+        return redirect_with_safe_next(next_url, "schedule")
     return render(
         request,
         "households/task_form.html",
@@ -660,6 +682,8 @@ def task_edit(request, task_id):
             "page_title": "Edit task",
             "intro": "Update how this task is named, targeted, or classified.",
             "submit_label": "Save changes",
+            "next": next_url or "",
+            "cancel_url": next_url or reverse("schedule"),
         },
     )
 
@@ -776,8 +800,12 @@ def completion_create(request, task_id):
     next_url = safe_next_url(request)
 
     def operation():
+        post_data = request.POST
+        if request.method == "POST" and request.POST.get("log_today") == "1":
+            post_data = request.POST.copy()
+            post_data["completed_on"] = timezone.localdate().isoformat()
         form = CompletionForm(
-            request.POST or None,
+            post_data or None,
             task=task,
             household=household,
             current_user=request.user,
@@ -804,10 +832,10 @@ def completion_create(request, task_id):
     form = result["form"]
     if result["saved"]:
         messages.success(request, "Completion recorded.")
-        return (
-            redirect(next_url)
-            if next_url
-            else redirect("task_detail", task_id=task.pk)
+        return redirect_with_safe_next(
+            next_url,
+            "task_detail",
+            task_id=task.pk,
         )
     return render(
         request,
@@ -894,10 +922,10 @@ def completion_edit(request, task_id, completion_id):
             messages.success(request, "Completion corrected.")
         else:
             messages.info(request, "No changes to save.")
-        return (
-            redirect(next_url)
-            if next_url
-            else redirect("task_detail", task_id=task.pk)
+        return redirect_with_safe_next(
+            next_url,
+            "task_detail",
+            task_id=task.pk,
         )
     return render(
         request,
@@ -973,10 +1001,10 @@ def completion_undo(request, task_id, completion_id, revision_id):
         messages.success(request, message)
     else:
         messages.error(request, message)
-    return (
-        redirect(next_url)
-        if next_url
-        else redirect("task_detail", task_id=task.pk)
+    return redirect_with_safe_next(
+        next_url,
+        "task_detail",
+        task_id=task.pk,
     )
 
 

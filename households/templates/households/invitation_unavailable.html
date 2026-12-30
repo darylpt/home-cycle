@@ -15,8 +15,13 @@
         </div>
     {% else %}
         <p>This link has expired, was revoked, or has already been used.</p>
-        {% if request.user.is_authenticated %}
+        {% if request.user.is_authenticated and request.has_household %}
             <a class="button button-primary" href="{% url 'schedule' %}">Back to tasks</a>
+        {% elif request.user.is_authenticated %}
+            <form method="post" action="{% url 'logout' %}">
+                {% csrf_token %}
+                <button class="button button-primary" type="submit">Sign out</button>
+            </form>
         {% else %}
             <a class="button button-primary" href="{% url 'login' %}">Sign in</a>
         {% endif %}

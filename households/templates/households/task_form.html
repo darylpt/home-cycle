@@ -7,6 +7,7 @@
     <p class="intro">{{ intro }}</p>
     <form method="post" class="form-stack">
         {% csrf_token %}
+        {% if next %}<input type="hidden" name="next" value="{{ next }}">{% endif %}
         {% if form.non_field_errors %}<div class="form-errors" role="alert">{{ form.non_field_errors }}</div>{% endif %}
         {% for field in form %}
             <div class="field">
@@ -24,7 +25,7 @@
         </datalist>
         <div class="form-actions">
             <button class="button button-primary" type="submit">{{ submit_label }}</button>
-            <a class="button button-quiet" href="{% url 'schedule' %}">Cancel</a>
+            <a class="button button-quiet" href="{{ cancel_url }}">Cancel</a>
         </div>
     </form>
 </section>

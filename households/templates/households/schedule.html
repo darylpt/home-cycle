@@ -48,6 +48,7 @@
                             {% csrf_token %}
                             <input type="hidden" name="completed_on" value="{{ today|date:'Y-m-d' }}">
                             <input type="hidden" name="attributed_to" value="{{ request.user.pk }}">
+                            <input type="hidden" name="log_today" value="1">
                             <input type="hidden" name="next" value="{{ next_path }}">
                             <button class="button button-primary" type="submit">Log done today</button>
                         </form>

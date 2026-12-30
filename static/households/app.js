@@ -42,11 +42,18 @@
 
     const offlineState = document.querySelector("[data-offline-state]");
     if (offlineState) {
+        const retry = () => {
+            if (window.location.pathname === "/offline/") {
+                window.location.assign("/");
+            } else {
+                window.location.reload();
+            }
+        };
         const retryButton = document.querySelector("[data-offline-retry]");
         if (retryButton) {
-            retryButton.addEventListener("click", () => window.location.reload());
+            retryButton.addEventListener("click", retry);
         }
-        window.addEventListener("online", () => window.location.reload());
+        window.addEventListener("online", retry);
     }
 
     const filters = document.querySelector("[data-calendar-filters]");

@@ -8,7 +8,7 @@
     </div>
     <div class="task-actions">
         {% if not task.archived_at %}<a class="button button-primary" href="{% url 'completion_create' task.pk %}{% if next %}?next={{ next|urlencode }}{% endif %}">Log completion</a>{% endif %}
-        {% if not task.archived_at %}<a class="button button-quiet" href="{% url 'task_edit' task.pk %}">Edit task</a>{% endif %}
+        {% if not task.archived_at %}<a class="button button-quiet" href="{% url 'task_edit' task.pk %}{% if next %}?next={{ next|urlencode }}{% endif %}">Edit task</a>{% endif %}
         {% if task.archived_at %}
             <form method="post" action="{% url 'task_restore' task.pk %}">
                 {% csrf_token %}
@@ -51,7 +51,7 @@
             {% for completion in completions %}
                 <article class="history-card" aria-label="Completion {{ completion.completed_on|date:'Y-m-d' }}">
                     <div class="history-card-main">
-                        <h3 id="completion-title-{{ completion.pk }}">Completion <time datetime="{{ completion.completed_on|date:'Y-m-d' }}">{{ completion.completed_on|date:"M j, Y" }}</time>{% if completion.has_revisions %}<span class="badge badge-edited">Edited</span>{% endif %}</h3>
+                        <h3 id="completion-title-{{ completion.pk }}">Completion <time datetime="{{ completion.completed_on|date:'Y-m-d' }}">{{ completion.completed_on|date:"M j, Y" }}</time> {% if completion.has_revisions %}<span class="badge badge-edited">Edited</span>{% endif %}</h3>
                         <p>Completed by {{ completion.attributed_to.username|default:"Unattributed" }}</p>
                         {% if completion.has_revisions %}
                             <details class="revision-history">
