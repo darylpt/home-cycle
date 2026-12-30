@@ -2472,6 +2472,7 @@ class TaskDetailDesignOverhaulTests(TestCase):
         )
         strip_rule = re.search(r"\.rhythm-strip\s*\{([^}]*)\}", css, re.S)
         self.assertIsNotNone(strip_rule)
+        self.assertIn("position: relative;", strip_rule.group(1))
         self.assertIn("max-width: 100%;", strip_rule.group(1))
         self.assertIn("overflow-x: auto;", strip_rule.group(1))
         item_rule = re.search(r"\.rhythm-item\s*\{([^}]*)\}", css, re.S)

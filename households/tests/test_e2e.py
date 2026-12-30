@@ -4010,6 +4010,17 @@ async def task_detail_design_overhaul_responsive_and_accessible(base_url):
                     attributed_to=user,
                     next_date=scheduled_next if offset == 0 else None,
                 )
+            dense_task = await sync_to_async(Task.objects.create)(
+                household=household,
+                name="Dense multi-year care",
+                target_interval_days=120,
+            )
+            for offset in (2000, 1750, 1500, 1250, 1000, 750, 500, 250, 1):
+                await sync_to_async(Completion.objects.create)(
+                    task=dense_task,
+                    completed_on=today - timedelta(days=offset),
+                    attributed_to=user,
+                )
 
             deep_path = f"/tasks/{deep_task.pk}/"
             await page.goto(f"{base_url}{deep_path}")
@@ -4082,7 +4093,12 @@ async def task_detail_design_overhaul_responsive_and_accessible(base_url):
                 for index in range(3)
             ), stat_boxes
 
-            async def assert_rhythm_geometry(label, horizontal):
+            async def assert_rhythm_geometry(
+                label,
+                horizontal,
+                allow_internal_scroll=False,
+                expected_last_pill="7d",
+            ):
                 metrics = await page.evaluate(
                     """() => {
                         const rect = (el) => {
@@ -4120,17 +4136,27 @@ async def task_detail_design_overhaul_responsive_and_accessible(base_url):
                         };
                     }"""
                 )
-                assert metrics["scrollWidth"] <= metrics["clientWidth"] + 1, (
-                    label,
-                    metrics["scrollWidth"],
-                    metrics["clientWidth"],
-                )
+                if allow_internal_scroll:
+                    assert metrics["scrollWidth"] >= metrics["clientWidth"], (
+                        label,
+                        metrics["scrollWidth"],
+                        metrics["clientWidth"],
+                    )
+                else:
+                    assert metrics["scrollWidth"] <= metrics["clientWidth"] + 1, (
+                        label,
+                        metrics["scrollWidth"],
+                        metrics["clientWidth"],
+                    )
                 assert metrics["strip"]["left"] >= metrics["section"]["left"] - 1, label
                 assert metrics["strip"]["right"] <= metrics["section"]["right"] + 1, label
                 assert metrics["pillOverlaps"] == [], (label, metrics["pillOverlaps"])
                 if horizontal:
                     assert metrics["pills"] == 8, (label, metrics["pills"])
-                    assert metrics["pillTexts"][-1] == "7d", (label, metrics["pillTexts"])
+                    assert metrics["pillTexts"][-1] == expected_last_pill, (
+                        label,
+                        metrics["pillTexts"],
+                    )
                     assert metrics["dotCenters"] and metrics["lineCenters"], (label, metrics)
                     for dot_y in metrics["dotCenters"]:
                         for line_y in metrics["lineCenters"]:
@@ -4422,6 +4448,30 @@ async def task_detail_design_overhaul_responsive_and_accessible(base_url):
             await check_detail_viewport(390, 844)
             await check_detail_viewport(320, 568)
             await check_detail_viewport(1280, 800, at_200_percent=True)
+
+            dense_path = f"/tasks/{dense_task.pk}/"
+            for width in (1024, 920):
+                await page.set_viewport_size({"width": width, "height": 800})
+                await page.goto(f"{base_url}{dense_path}")
+                await page.evaluate(
+                    "() => new Promise((resolve) => requestAnimationFrame(() => resolve()))"
+                )
+                await assert_no_document_overflow(page, ("dense", width))
+                strip_style = await page.locator(".rhythm-strip").evaluate(
+                    "(el) => getComputedStyle(el).display"
+                )
+                assert strip_style == "flex", (width, strip_style)
+                dense_metrics = await assert_rhythm_geometry(
+                    ("dense", width),
+                    horizontal=True,
+                    allow_internal_scroll=True,
+                    expected_last_pill="120d",
+                )
+                assert dense_metrics["scrollWidth"] > dense_metrics["clientWidth"], (
+                    width,
+                    dense_metrics["scrollWidth"],
+                    dense_metrics["clientWidth"],
+                )
 
             touch_context = await browser.new_context(
                 viewport={"width": 390, "height": 844}, has_touch=True

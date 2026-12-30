@@ -637,6 +637,7 @@ h3 { letter-spacing: -0.02em; }
     max-width: var(--prose-measure);
 }
 .rhythm-strip {
+    position: relative;
     display: flex;
     align-items: flex-start;
     max-width: 100%;
