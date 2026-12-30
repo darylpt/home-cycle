@@ -225,7 +225,7 @@ h3 { letter-spacing: -0.02em; }
 .task-list { display: grid; gap: 0.75rem; }
 .task-card {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-columns: minmax(18rem, 1fr) minmax(0, 26rem);
     align-items: center;
     gap: 1.5rem;
     padding: 1.2rem 1.35rem;
@@ -234,6 +234,7 @@ h3 { letter-spacing: -0.02em; }
     border-radius: var(--card-radius);
     background: var(--paper);
 }
+.task-card .task-actions { justify-content: flex-end; }
 .task-card-copy { min-width: 0; }
 .task-kind { margin-bottom: 0.35rem; color: var(--green); font-size: 0.78rem; font-weight: 680; }
 .task-card h2 { margin-bottom: 0.35rem; font-size: 1.35rem; font-weight: 750; overflow-wrap: anywhere; }
@@ -261,9 +262,11 @@ h3 { letter-spacing: -0.02em; }
 .task-summary p:last-child { margin-bottom: 0; }
 .history-section h2, .member-section h2, .invite-link h2 { margin-bottom: 0.75rem; font-size: 1.2rem; }
 .history-list { display: grid; gap: 0; }
-.history-card { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 1rem 0; border-bottom: 1px solid var(--line); }
+.history-card { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; padding: 1rem 0; border-bottom: 1px solid var(--line); }
 .history-card:first-child { padding-top: 0; }
 .history-card:last-child { padding-bottom: 0; border-bottom: 0; }
+.history-card-main { min-width: 0; flex: 1; }
+.history-card .task-actions { flex-shrink: 0; }
 .history-card h3 { margin-bottom: 0.35rem; font-size: 1rem; }
 .history-card p { margin-bottom: 0; color: var(--ink-muted); font-size: 0.88rem; }
 .badge {
@@ -508,6 +511,8 @@ h3 { letter-spacing: -0.02em; }
     .calendar-layout { grid-template-columns: minmax(0, 1fr); }
     .weekday-long { display: none; }
     .weekday-short { display: inline; }
+    .task-card { grid-template-columns: minmax(0, 1fr); gap: 0.9rem; }
+    .task-card .task-actions { justify-content: flex-start; width: 100%; }
 }
 
 @media (max-width: 680px) {
@@ -529,7 +534,6 @@ h3 { letter-spacing: -0.02em; }
     .page-shell { width: min(100% - 2rem, 960px); padding-top: 2.25rem; }
     .page-heading { align-items: flex-start; flex-direction: column; }
     .page-heading .button { align-self: flex-start; }
-    .task-card { grid-template-columns: minmax(0, 1fr); gap: 0.8rem; }
     .task-actions { width: 100%; flex-wrap: wrap; justify-content: flex-start; }
     .history-card, .section-heading, .member-list li, .invitation-list li { align-items: flex-start; flex-direction: column; }
     .section-heading form, .section-heading .button { width: 100%; }
@@ -550,6 +554,19 @@ h3 { letter-spacing: -0.02em; }
     .calendar-layout { grid-template-columns: minmax(0, 1fr); }
     .archive-link { text-align: left; }
 }
+
+@media (max-width: 360px) {
+    .site-header {
+        gap: 0.3rem 0.35rem;
+        padding: max(0.5rem, env(safe-area-inset-top)) max(0.75rem, env(safe-area-inset-right)) 0.5rem max(0.75rem, env(safe-area-inset-left));
+    }
+    .brand { gap: 0.45rem; flex-shrink: 0; font-size: 0.9rem; white-space: nowrap; }
+    .brand-mark { width: 1.7rem; height: 1.7rem; font-size: 0.9rem; }
+    .account-menu { gap: 0.3rem; flex-wrap: nowrap; }
+    .account-menu .button { padding-inline: 0.35rem; font-size: 0.78rem; }
+}
+
+.empty-state .task-actions { justify-content: center; margin-top: 0.5rem; }
 
 @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after {

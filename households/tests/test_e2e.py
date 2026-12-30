@@ -205,6 +205,22 @@ async def create_task_archive_and_restore(base_url):
             await page.get_by_role("button", name="Save changes").click()
             task = page.get_by_role("article", name="Maki bath")
             await expect(task).to_contain_text("Target: every 10 days")
+            for width in (1280, 768, 390):
+                await page.set_viewport_size({"width": width, "height": 900})
+                task = page.get_by_role("article", name="Maki bath")
+                copy_box = await task.locator(".task-card-copy").bounding_box()
+                card_box = await task.bounding_box()
+                assert copy_box is not None and card_box is not None
+                assert copy_box["width"] >= 220
+                assert card_box["x"] >= 0 and card_box["x"] + card_box["width"] <= width + 1
+                assert await task.evaluate(
+                    "(el) => el.scrollWidth <= el.clientWidth + 1"
+                )
+                assert await page.evaluate(
+                    "document.documentElement.scrollWidth <= window.innerWidth"
+                )
+            await page.set_viewport_size({"width": 1280, "height": 800})
+            task = page.get_by_role("article", name="Maki bath")
             await expect(
                 task.locator('form.quick-log-form input[name="csrfmiddlewaretoken"]')
             ).to_have_count(1)
@@ -894,6 +910,28 @@ async def global_calendar_filters_classified_tasks_and_keeps_undated_tasks(base_
             assert await page.evaluate(
                 "document.documentElement.scrollWidth <= window.innerWidth"
             )
+            brand_box = await page.locator(".brand").bounding_box()
+            account_box = await page.locator(".account-menu").bounding_box()
+            add_task_box = await page.get_by_role("link", name="+ Add task").bounding_box()
+            signout_box = await page.get_by_role("button", name="Sign out").bounding_box()
+            nav_box = await page.locator(".mobile-nav").bounding_box()
+            header_box = await page.locator(".site-header").bounding_box()
+            assert all(
+                box is not None
+                for box in (
+                    brand_box,
+                    account_box,
+                    add_task_box,
+                    signout_box,
+                    nav_box,
+                    header_box,
+                )
+            )
+            assert abs(brand_box["y"] - account_box["y"]) <= 6
+            assert account_box["height"] <= 48
+            assert abs(add_task_box["y"] - signout_box["y"]) <= 2
+            assert nav_box["y"] > account_box["y"]
+            assert header_box["height"] <= 120
         finally:
             await browser.close()
 
