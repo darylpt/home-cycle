@@ -2585,6 +2585,53 @@ async def completion_notes_create_edit_undo_and_calendar_indicator(base_url):
             assert await page.evaluate("() => window.__noteInjected") is None
             await expect(page.locator(".history-note script")).to_have_count(0)
             await expect(page.locator(".history-note b")).to_have_count(0)
+            persisted_notes = await sync_to_async(
+                lambda: list(
+                    Completion.objects.filter(
+                        task__name="Maki bath",
+                        task__household__members__user__username="notes-caregiver",
+                    ).values_list("note", flat=True)
+                )
+            )()
+            assert persisted_notes == [initial_note], persisted_notes
+            assert all("\r" not in note for note in persisted_notes)
+
+            multiline_entry = page.get_by_role(
+                "article", name=f"Completion {today.strftime('%b %-d, %Y')}"
+            )
+            await multiline_entry.get_by_role(
+                "link", name="Correct completion"
+            ).click()
+            await expect(
+                page.get_by_role("heading", name="Correct completion")
+            ).to_be_visible()
+            await expect(page.get_by_label("Note (optional)")).to_have_value(
+                initial_note
+            )
+            await page.get_by_role("button", name="Save correction").click()
+            await expect(page).to_have_url(f"{base_url}/")
+            await expect(page.locator(".messages")).to_contain_text(
+                "No changes to save."
+            )
+            await expect(page.locator(".message-info")).to_be_visible()
+            revision_count = await sync_to_async(CompletionRevision.objects.count)()
+            assert revision_count == 0, revision_count
+            await page.get_by_role("article", name="Maki bath").get_by_role(
+                "link", name="View history"
+            ).click()
+            await expect(
+                page.get_by_role("heading", name="Maki bath", exact=True)
+            ).to_be_visible()
+            multiline_entry = page.get_by_role(
+                "article", name=f"Completion {today.strftime('%b %-d, %Y')}"
+            )
+            await expect(multiline_entry.locator(".badge-edited")).to_have_count(0)
+            await expect(
+                multiline_entry.get_by_text("Correction history")
+            ).to_have_count(0)
+            assert await multiline_entry.locator(
+                ".history-note-text"
+            ).text_content() == initial_note
 
             await page.get_by_role("link", name="Log completion").click()
             await page.get_by_label("Completion date").fill(older.isoformat())

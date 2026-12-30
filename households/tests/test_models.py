@@ -193,6 +193,32 @@ class CompletionNoteModelTests(TestCase):
         blank.refresh_from_db()
         self.assertEqual(blank.note, "")
 
+    def test_clean_and_save_normalize_crlf_and_cr_line_endings(self):
+        completion = Completion(
+            task=self.task,
+            completed_on=date(2026, 1, 1),
+            note="  Line one\r\nLine two\rLine three  ",
+        )
+        completion.clean()
+        self.assertEqual(completion.note, "Line one\nLine two\nLine three")
+        completion.save()
+        completion.refresh_from_db()
+        self.assertEqual(completion.note, "Line one\nLine two\nLine three")
+
+        normalized = "\n".join(["x" * 19] * 100) + "y"
+        self.assertEqual(len(normalized), 2000)
+        raw_crlf = normalized.replace("\n", "\r\n")
+        self.assertGreater(len(raw_crlf), 2000)
+        near_limit = Completion(
+            task=self.task,
+            completed_on=date(2026, 1, 2),
+            note=raw_crlf,
+        )
+        near_limit.save()
+        near_limit.refresh_from_db()
+        self.assertEqual(near_limit.note, normalized)
+        self.assertNotIn("\r", near_limit.note)
+
     def test_full_clean_allows_max_length_and_rejects_over_limit(self):
         max_note = Completion(
             task=self.task,

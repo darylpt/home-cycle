@@ -30,6 +30,7 @@ from .models import (
     Invitation,
     Membership,
     Task,
+    normalize_completion_note,
 )
 
 
@@ -1017,7 +1018,7 @@ def completion_edit(request, task_id, completion_id):
             previous_completed_on = completion.completed_on
             previous_attributed_to = completion.attributed_to
             previous_attributed_to_id = completion.attributed_to_id
-            previous_note = completion.note
+            previous_note = normalize_completion_note(completion.note)
             form = CompletionForm(
                 request.POST or None,
                 instance=completion,

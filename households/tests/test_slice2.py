@@ -18,6 +18,7 @@ from households.models import (
     Membership,
     Task,
     TaskCategory,
+    normalize_completion_note,
 )
 from households.views import add_task_summary, calendar_query, month_from_query
 
@@ -883,6 +884,326 @@ class CompletionNoteFormAndHistoryTests(Slice2BaseTestCase):
                 self.assertNotIn("calendar-entry-note", html)
                 self.assertNotIn("calendar-legend-chip is-note", html)
                 self.assertEqual(html.count('aria-current="true"'), 1)
+
+    def test_crlf_multiline_create_at_normalized_limit_and_over_limit_rejected(self):
+        normalized = "\n".join(["x" * 19] * 100) + "y"
+        self.assertEqual(len(normalized), 2000)
+        raw_crlf = normalized.replace("\n", "\r\n")
+        self.assertGreater(len(raw_crlf), 2000)
+
+        older = self.today - timedelta(days=1)
+        response = self.client.post(
+            self.create_url,
+            {
+                "completed_on": older.isoformat(),
+                "attributed_to": "",
+                "note": raw_crlf,
+            },
+        )
+        self.assertRedirects(
+            response,
+            reverse("task_detail", args=[self.task.pk]),
+        )
+        completion = Completion.objects.get(task=self.task, completed_on=older)
+        self.assertEqual(completion.note, normalized)
+        self.assertNotIn("\r", completion.note)
+        self.assertEqual(len(completion.note), 2000)
+
+        too_long_normalized = normalized + "z"
+        self.assertEqual(len(too_long_normalized), 2001)
+        older_two = self.today - timedelta(days=2)
+        rejected = self.client.post(
+            self.create_url,
+            {
+                "completed_on": older_two.isoformat(),
+                "attributed_to": "",
+                "note": too_long_normalized.replace("\n", "\r\n"),
+            },
+        )
+        self.assertEqual(rejected.status_code, 200)
+        self.assertIn("at most 2000 characters", rejected.context["form"].errors["note"][0])
+        self.assertFalse(
+            Completion.objects.filter(
+                task=self.task, completed_on=older_two
+            ).exists()
+        )
+
+    def test_crlf_noop_edit_against_lf_note_and_legacy_crlf_row_creates_no_revision(self):
+        completion = Completion.objects.create(
+            task=self.task,
+            completed_on=self.today,
+            attributed_to=self.user,
+            note="Line one\nLine two",
+        )
+        edit_url = reverse("completion_edit", args=[self.task.pk, completion.pk])
+        noop = self.client.post(
+            edit_url,
+            {
+                "completed_on": self.today.isoformat(),
+                "attributed_to": str(self.user.pk),
+                "note": "  Line one\r\nLine two  ",
+            },
+            follow=True,
+        )
+        self.assertContains(noop, 'class="message message-info"')
+        self.assertContains(noop, "No changes to save.")
+        self.assertFalse(CompletionRevision.objects.exists())
+        completion.refresh_from_db()
+        self.assertEqual(completion.note, "Line one\nLine two")
+
+        Completion.objects.filter(pk=completion.pk).update(
+            note="Line one\r\nLine two"
+        )
+        legacy_noop = self.client.post(
+            edit_url,
+            {
+                "completed_on": self.today.isoformat(),
+                "attributed_to": str(self.user.pk),
+                "note": "Line one\nLine two",
+            },
+            follow=True,
+        )
+        self.assertContains(legacy_noop, "No changes to save.")
+        self.assertFalse(CompletionRevision.objects.exists())
+
+        older = self.today - timedelta(days=1)
+        self.client.post(
+            edit_url,
+            {
+                "completed_on": older.isoformat(),
+                "attributed_to": str(self.user.pk),
+                "note": "Line one\r\nLine two",
+            },
+        )
+        revision = CompletionRevision.objects.get(completion=completion)
+        self.assertEqual(revision.previous_note, "Line one\nLine two")
+        self.assertEqual(revision.new_note, "Line one\nLine two")
+        self.assertFalse(revision.note_changed)
+        completion.refresh_from_db()
+        self.assertEqual(completion.note, "Line one\nLine two")
+        self.assertEqual(completion.completed_on, older)
+
+    def test_note_add_and_clear_edits_render_all_no_note_template_branches(self):
+        long_note = "Long line one\n" + "word " * 40 + "END"
+        scenarios = (
+            ("blank-short", "", "Added", False),
+            ("short-blank", "Old", "  \n ", False),
+            ("blank-long", "", long_note, True),
+            ("long-blank", long_note, " \r\n ", True),
+        )
+        for name, initial_note, posted_note, expect_full in scenarios:
+            with self.subTest(scenario=name):
+                task = Task.objects.create(
+                    household=self.household,
+                    name=f"Note branch {name}",
+                )
+                completion = Completion.objects.create(
+                    task=task,
+                    completed_on=self.today,
+                    attributed_to=self.user,
+                    note=initial_note,
+                )
+                response = self.client.post(
+                    reverse("completion_edit", args=[task.pk, completion.pk]),
+                    {
+                        "completed_on": self.today.isoformat(),
+                        "attributed_to": str(self.user.pk),
+                        "note": posted_note,
+                    },
+                )
+                self.assertRedirects(
+                    response,
+                    reverse("task_detail", args=[task.pk]),
+                )
+                expected_previous = normalize_completion_note(initial_note)
+                expected_new = normalize_completion_note(posted_note)
+                revision = CompletionRevision.objects.get(completion=completion)
+                self.assertEqual(revision.previous_note, expected_previous)
+                self.assertEqual(revision.new_note, expected_new)
+                self.assertTrue(revision.note_changed)
+                self.assertEqual(revision.has_long_note_change, expect_full)
+                completion.refresh_from_db()
+                self.assertEqual(completion.note, expected_new)
+
+                detail = self.client.get(
+                    reverse("task_detail", args=[task.pk])
+                ).content.decode()
+                change_snippet = detail.split(
+                    'class="revision-note-change"', 1
+                )[1].split("</p>", 1)[0]
+                if expected_previous:
+                    self.assertIn("revision-note-preview", change_snippet)
+                else:
+                    self.assertIn(
+                        '<span class="revision-note-empty">No note</span>',
+                        change_snippet,
+                    )
+                if expected_new:
+                    self.assertIn("revision-note-preview", change_snippet)
+                else:
+                    self.assertIn(
+                        '<span class="revision-note-empty">No note</span>',
+                        change_snippet,
+                    )
+                if expect_full:
+                    self.assertIn('<details class="revision-note-full">', detail)
+                    full_snippet = detail.split(
+                        '<details class="revision-note-full">', 1
+                    )[1]
+                    self.assertEqual(
+                        full_snippet.count(
+                            '<p class="revision-note-full-empty">No note</p>'
+                        ),
+                        1,
+                    )
+                    self.assertEqual(
+                        full_snippet.count('class="revision-note-full-text"'),
+                        1,
+                    )
+                    self.assertIn(long_note, full_snippet)
+                else:
+                    self.assertNotIn('class="revision-note-full"', detail)
+
+    def test_revision_note_preview_and_full_text_escape_html(self):
+        task = Task.objects.create(household=self.household, name="Escaped revisions")
+        completion = Completion.objects.create(
+            task=task,
+            completed_on=self.today,
+            attributed_to=self.user,
+            note="<i>old tag</i>",
+        )
+        new_note = (
+            "<b>new tag</b>\n"
+            + "long text " * 20
+            + "<script>alert(1)</script>"
+        )
+        self.client.post(
+            reverse("completion_edit", args=[task.pk, completion.pk]),
+            {
+                "completed_on": self.today.isoformat(),
+                "attributed_to": str(self.user.pk),
+                "note": new_note,
+            },
+        )
+        detail = self.client.get(reverse("task_detail", args=[task.pk])).content.decode()
+        change_snippet = detail.split(
+            'class="revision-note-change"', 1
+        )[1].split("</p>", 1)[0]
+        full_snippet = detail.split(
+            '<details class="revision-note-full">', 1
+        )[1]
+        for escaped in (
+            "&lt;i&gt;old tag&lt;/i&gt;",
+            "&lt;b&gt;new tag&lt;/b&gt;",
+            "&lt;script&gt;alert(1)&lt;/script&gt;",
+        ):
+            self.assertIn(escaped, full_snippet)
+        self.assertIn("&lt;i&gt;old tag&lt;/i&gt;", change_snippet)
+        self.assertIn("&lt;b&gt;new tag&lt;/b&gt;", change_snippet)
+        for snippet in (change_snippet, full_snippet):
+            self.assertNotIn("<i>old tag</i>", snippet)
+            self.assertNotIn("<b>new tag</b>", snippet)
+            self.assertNotIn("<script>alert(1)</script>", snippet)
+
+    def test_multi_step_note_undo_and_clearing_note_undo_restore(self):
+        completion = Completion.objects.create(
+            task=self.task,
+            completed_on=self.today,
+            attributed_to=self.user,
+            note="Note A",
+        )
+        edit_url = reverse("completion_edit", args=[self.task.pk, completion.pk])
+        self.client.post(
+            edit_url,
+            {
+                "completed_on": self.today.isoformat(),
+                "attributed_to": str(self.user.pk),
+                "note": "Note B",
+            },
+        )
+        revision_b = CompletionRevision.objects.get(
+            completion=completion, new_note="Note B"
+        )
+        self.client.post(
+            edit_url,
+            {
+                "completed_on": self.today.isoformat(),
+                "attributed_to": str(self.user.pk),
+                "note": "Note C",
+            },
+        )
+        revision_c = CompletionRevision.objects.get(
+            completion=completion, new_note="Note C"
+        )
+        self.client.post(
+            reverse(
+                "completion_undo",
+                args=[self.task.pk, completion.pk, revision_c.pk],
+            )
+        )
+        completion.refresh_from_db()
+        revision_c.refresh_from_db()
+        revision_b.refresh_from_db()
+        self.assertEqual(completion.note, "Note B")
+        self.assertIsNotNone(revision_c.undone_at)
+        self.assertIsNone(revision_b.undone_at)
+
+        self.client.post(
+            reverse(
+                "completion_undo",
+                args=[self.task.pk, completion.pk, revision_b.pk],
+            )
+        )
+        completion.refresh_from_db()
+        revision_b.refresh_from_db()
+        self.assertEqual(completion.note, "Note A")
+        self.assertIsNotNone(revision_b.undone_at)
+
+        clear_task = Task.objects.create(
+            household=self.household,
+            name="Clearing note task",
+        )
+        clear_completion = Completion.objects.create(
+            task=clear_task,
+            completed_on=self.today,
+            attributed_to=self.user,
+            note="Keep this note",
+        )
+        self.client.post(
+            reverse("completion_edit", args=[clear_task.pk, clear_completion.pk]),
+            {
+                "completed_on": self.today.isoformat(),
+                "attributed_to": str(self.user.pk),
+                "note": " \r\n\t ",
+            },
+        )
+        clear_completion.refresh_from_db()
+        self.assertEqual(clear_completion.note, "")
+        clear_revision = CompletionRevision.objects.get(completion=clear_completion)
+        self.assertEqual(clear_revision.previous_note, "Keep this note")
+        self.assertEqual(clear_revision.new_note, "")
+        cleared_detail = self.client.get(
+            reverse("task_detail", args=[clear_task.pk])
+        ).content.decode()
+        self.assertNotIn('class="history-note"', cleared_detail)
+        self.assertIn(
+            '<span class="revision-note-empty">No note</span>',
+            cleared_detail,
+        )
+        self.client.post(
+            reverse(
+                "completion_undo",
+                args=[clear_task.pk, clear_completion.pk, clear_revision.pk],
+            )
+        )
+        clear_completion.refresh_from_db()
+        clear_revision.refresh_from_db()
+        self.assertEqual(clear_completion.note, "Keep this note")
+        self.assertIsNotNone(clear_revision.undone_at)
+        restored_detail = self.client.get(
+            reverse("task_detail", args=[clear_task.pk])
+        )
+        self.assertContains(restored_detail, "Keep this note")
 
 
 class SafeNextTests(Slice2BaseTestCase):

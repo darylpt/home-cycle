@@ -9,6 +9,15 @@ COMPLETION_NOTE_MAX_LENGTH = 2000
 COMPLETION_NOTE_PREVIEW_LENGTH = 80
 
 
+def normalize_completion_note(value):
+    return (
+        (value or "")
+        .replace("\r\n", "\n")
+        .replace("\r", "\n")
+        .strip()
+    )
+
+
 class Household(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
 
@@ -235,7 +244,7 @@ class Completion(models.Model):
         ]
 
     def clean(self):
-        self.note = (self.note or "").strip()
+        self.note = normalize_completion_note(self.note)
         if len(self.note) > COMPLETION_NOTE_MAX_LENGTH:
             raise ValidationError(
                 {

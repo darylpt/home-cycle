@@ -5,7 +5,13 @@ from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.utils import timezone
 
-from .models import COMPLETION_NOTE_MAX_LENGTH, Completion, Task, TaskCategory
+from .models import (
+    COMPLETION_NOTE_MAX_LENGTH,
+    Completion,
+    Task,
+    TaskCategory,
+    normalize_completion_note,
+)
 
 
 class AccessibleFormMixin:
@@ -175,6 +181,11 @@ class TaskForm(AccessibleFormMixin, forms.ModelForm):
         return task
 
 
+class CompletionNoteField(forms.CharField):
+    def to_python(self, value):
+        return normalize_completion_note(super().to_python(value))
+
+
 class CompletionForm(AccessibleFormMixin, forms.ModelForm):
     attributed_to = forms.ModelChoiceField(
         queryset=User.objects.none(),
@@ -182,7 +193,7 @@ class CompletionForm(AccessibleFormMixin, forms.ModelForm):
         label="Completed by",
         empty_label="Unattributed",
     )
-    note = forms.CharField(
+    note = CompletionNoteField(
         label="Note (optional)",
         required=False,
         max_length=COMPLETION_NOTE_MAX_LENGTH,
@@ -224,7 +235,7 @@ class CompletionForm(AccessibleFormMixin, forms.ModelForm):
         return completed_on
 
     def clean_note(self):
-        return (self.cleaned_data.get("note") or "").strip()
+        return normalize_completion_note(self.cleaned_data.get("note"))
 
     def clean(self):
         cleaned_data = super().clean()
