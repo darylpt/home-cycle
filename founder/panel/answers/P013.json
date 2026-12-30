@@ -1,0 +1,13 @@
+{
+  "id": "P013",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "habit",
+  "reason": "We already handle things when they get noticeable, and neither of us keeps a log, so a shared record only works if we both suddenly start typing in entries every time we clean or restock. Free doesn't fix that, it just adds one more thing I'd feel behind on.",
+  "objection": "Seeing who logged what turns a missed entry into evidence in an argument, and I'd rather have the vague arrangement we have now than a record that makes me look like the one who did less.",
+  "would_change_my_mind": "If it recorded completions without either of us entering them, or kept the log private and only nudged us when something was actually overdue, so it could never be used as proof of who did what.",
+  "price_too_cheap": 49,
+  "price_cheap": 99,
+  "price_expensive": 299,
+  "price_too_expensive": 499
+}

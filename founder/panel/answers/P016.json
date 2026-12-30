@@ -1,0 +1,13 @@
+{
+  "id": "P016",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "habit",
+  "reason": "We already have a wall calendar by the kitchen and a notebook, and everyone in the house can see it without opening anything. Another app only works if my partner and roommates remember to log things, and I can already hear myself being the only one typing.",
+  "objection": "My partner or roommates may not keep using it after the first week, and then I am the only one logging and it becomes one more chore for me.",
+  "would_change_my_mind": "If it worked on a shared calendar or chat that they already open, so logging took one tap and nobody had to install or remember a new app.",
+  "price_too_cheap": 20,
+  "price_cheap": 50,
+  "price_expensive": 150,
+  "price_too_expensive": 300
+}

@@ -1,0 +1,20 @@
+skills:
+  customDirectories:
+    - /home/user/projects/home-cycle/.omp/skills/founder-skill-pack/skills
+modelRoleStorage: project
+modelRoles:
+  default: openai-codex/gpt-6-luna:high
+  smol: opencode-go/deepseek-v4.1-flash
+  slow: openai-codex/gpt-6.1-sol:high
+  plan: openai-codex/gpt-6-luna
+  commit: opencode-go/deepseek-v4.1-flash
+  tiny: opencode-go/deepseek-v4.1-flash
+  task: opencode-go/deepseek-v4.1-flash:high
+  advisor: openai-codex/gpt-6.1-sol
+advisor:
+  enabled: false
+task:
+  agentModelOverrides:
+    reviewer: "@default"
+    security-reviewer: "@default"
+    seance: "@default"

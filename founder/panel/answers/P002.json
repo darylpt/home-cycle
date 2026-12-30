@@ -1,0 +1,13 @@
+{
+  "id": "P002",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "habit",
+  "reason": "I deal with chores when they get noticeable and I almost never log anything after, so an app whose whole value is a log I have to keep updated is asking me to become a different person. One shared task is less intimidating than a whole system, but it still only works if my partner and our roommate tap it too.",
+  "objection": "My partner or roommates will use it for the first week and then go back to memory and group chat, and I'll be the only one staring at a record that's half empty and can't be trusted.",
+  "would_change_my_mind": "Seeing one real household where both people kept logging for a month without being nagged, and the app needing nothing from me beyond one tap by whoever actually did the task.",
+  "price_too_cheap": 25,
+  "price_cheap": 49,
+  "price_expensive": 99,
+  "price_too_expensive": 199
+}

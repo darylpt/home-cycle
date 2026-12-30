@@ -1,0 +1,13 @@
+{
+  "id": "P006",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "habit",
+  "reason": "We already sort out the housework by chatting, and typing tasks in and ticking them off is extra work I would not keep up with. Even for free, I would open it once and then go back to our group chat.",
+  "objection": "It is another thing to remember to update. If nobody logs that they washed the dishes, the record is wrong and the app has made my life harder, not easier.",
+  "would_change_my_mind": "If it worked from the messages we already send, or if it told us what needs doing without anyone entering it, I would try it properly.",
+  "price_too_cheap": 0,
+  "price_cheap": 25,
+  "price_expensive": 75,
+  "price_too_expensive": 149
+}

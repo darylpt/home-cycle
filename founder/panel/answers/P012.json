@@ -1,0 +1,13 @@
+{
+  "id": "P012",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "need",
+  "reason": "We already sort out who does what by messaging each other, and there is a calendar on the fridge; a separate app asking us to type in tasks and tap done is extra steps for a problem we do not really feel. Even free, it is one more thing to keep updated, and the one who cares most ends up doing the updating.",
+  "objection": "It only works if everyone logs what they did, and I already know my partner and my cousin will stop after a few days, so I will be the one maintaining a record nobody checks.",
+  "would_change_my_mind": "If it read from the group chat we already use and logged a completion without anyone opening a new app, or if it clearly stopped the same argument we have every month about who last cleaned the bathroom.",
+  "price_too_cheap": 15,
+  "price_cheap": 49,
+  "price_expensive": 99,
+  "price_too_expensive": 199
+}

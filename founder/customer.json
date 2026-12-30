@@ -1,0 +1,30 @@
+{
+  "business": "HomeCycle, an early-stage shared-household care tracker",
+  "target": "Couples and roommates in the Philippines who share responsibility for recurring household tasks",
+  "age": [25, 45],
+  "income_currency": "₱",
+  "income_subject": "Your individual annual income is about",
+  "segments": [
+    {"name": "Lower-income household decision-maker (assumption)", "share": 0.4, "income": [200000, 353000]},
+    {"name": "Mid-income household decision-maker (assumption)", "share": 0.4, "income": [353000, 514000]},
+    {"name": "Higher-income household decision-maker (assumption)", "share": 0.2, "income": [514000, 1200000]}
+  ],
+  "behaviours": [
+    {"name": "Paper or calendar tracker", "share": 0.3, "how": "Uses a notebook, wall calendar, or phone calendar to remember recurring home tasks."},
+    {"name": "Informal shared coordination", "share": 0.25, "how": "Relies on conversations or chat messages to agree who will handle household work."},
+    {"name": "Existing app user", "share": 0.2, "how": "Already uses a chores, cleaning, or shared-list app and compares alternatives carefully."},
+    {"name": "Ad hoc task-doer", "share": 0.25, "how": "Handles tasks when they become noticeable and rarely logs completion."}
+  ],
+  "objections": [
+    "Entering and updating tasks sounds like more work than using a calendar or chat.",
+    "My partner or roommates may not keep using it after the first week.",
+    "A shared calendar or existing chores app already covers this well enough.",
+    "Logging who did a task could feel like monitoring or cause arguments.",
+    "A list of past completions does not guarantee that household work will be shared fairly.",
+    "I would need to try it with the other people in my home before deciding whether it helps."
+  ],
+  "habits": [
+    "You share a home with a partner or roommates and coordinate routine care tasks.",
+    "Some tasks are remembered from when they were last done, while responsibility is discussed informally."
+  ]
+}
