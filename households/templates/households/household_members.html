@@ -1,11 +1,17 @@
 {% extends "households/base.html" %}
 {% block title %}Household members · HomeCycle{% endblock %}
 {% block content %}
-<section class="page-heading" aria-labelledby="members-title">
-    <div class="page-heading-copy">
-        <h1 id="members-title">Household members</h1>
-        <p class="intro">Everyone shares the same tasks and completion history.</p>
+<section class="page-context-header" aria-labelledby="members-title">
+    <div class="page-context-copy">
+        <h1 id="members-title" class="visually-hidden">Household members</h1>
+        <p class="context-title">{{ members|length }} household member{{ members|length|pluralize }}</p>
+        {% if active_invitation_count %}<p class="context-summary">{{ active_invitation_count }} active invitation link{{ active_invitation_count|pluralize }}</p>{% endif %}
+        <p class="context-note">Everyone shares the same care tasks and completion history.</p>
     </div>
+    <form method="post" action="{% url 'invitation_create' %}">
+        {% csrf_token %}
+        <button class="button button-primary" type="submit">Create invitation link</button>
+    </form>
 </section>
 
 {% if invitation_url %}
@@ -23,13 +29,7 @@
 {% endif %}
 
 <section class="member-section" aria-labelledby="member-list-title">
-    <div class="section-heading">
-        <h2 id="member-list-title">Members</h2>
-        <form method="post" action="{% url 'invitation_create' %}">
-            {% csrf_token %}
-            <button class="button button-primary" type="submit">Create invitation link</button>
-        </form>
-    </div>
+    <h2 id="member-list-title">Members</h2>
     <ul class="member-list">
         {% for member in members %}
             <li>

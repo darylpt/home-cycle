@@ -2010,8 +2010,9 @@ class FormErrorAndCopyTests(Slice2BaseTestCase):
 
     def test_copy_pass_for_history_and_forms(self):
         schedule = self.client.get(reverse("schedule"))
-        self.assertContains(schedule, "Not enough history")
+        self.assertNotContains(schedule, "Not enough history")
         self.assertNotContains(schedule, "Not enough history (0 dates)")
+        self.assertContains(schedule, "No target set")
         detail = self.client.get(reverse("task_detail", args=[self.task.pk]))
         self.assertContains(detail, "Not enough history")
         self.assertNotContains(detail, "Not enough history (0 dates)")
@@ -2085,7 +2086,10 @@ class FormErrorAndCopyTests(Slice2BaseTestCase):
     def test_service_worker_cache_version_bumped(self):
         response = self.client.get("/service-worker.js")
         self.assertEqual(response.status_code, 200)
-        self.assertIn("homecycle-static-v4", response.content.decode())
+        body = response.content.decode()
+        self.assertIn("homecycle-static-v5", body)
+        self.assertIn("instrument-sans-latin-wght.woff2", body)
+        self.assertIn("instrument-sans-latin-ext-wght.woff2", body)
 
     def test_client_script_and_css_slice2_hooks(self):
         static_dir = Path(__file__).resolve().parents[2] / "static" / "households"
@@ -2875,11 +2879,17 @@ class ScheduleAndDetailNextDateTests(Slice2BaseTestCase):
             scheduling_mode=Task.SchedulingMode.NEXT_DATE,
         )
         response = self.client.get(reverse("schedule"))
-        self.assertContains(
-            response,
-            "See how long it has been since each care task was last done. Suggested dates are estimates, not deadlines; next-date tasks show the next date you recorded.",
-        )
         html = response.content.decode()
+        self.assertNotContains(
+            response,
+            "See how long it has been since each care task was last done.",
+        )
+        self.assertIn(
+            f'<p class="context-title"><time datetime="{self.today.isoformat()}">',
+            html,
+        )
+        self.assertIn('<p class="context-summary">2 tasks up next</p>', html)
+        self.assertNotIn("Suggested dates are estimates, not deadlines.", html)
 
         def card_for(task):
             return html.split(f'id="task-title-{task.pk}"', 1)[1].split(
@@ -2887,11 +2897,12 @@ class ScheduleAndDetailNextDateTests(Slice2BaseTestCase):
             )[0]
 
         next_card = card_for(next_task)
-        self.assertIn("Next-date schedule", next_card)
+        self.assertIn("Next date set each time", next_card)
+        self.assertNotIn("Next-date schedule", next_card)
         self.assertIn("No next date set", next_card)
         self.assertIn("date-chip is-unset task-next-date", next_card)
         self.assertNotIn("Suggested", next_card)
-        self.assertNotIn("Target: every", next_card)
+        self.assertNotIn("Target", next_card)
         self.assertIn("Log completion", next_card)
         self.assertIn(
             f'href="{reverse("completion_create", args=[next_task.pk])}?next=/"',
@@ -2906,7 +2917,8 @@ class ScheduleAndDetailNextDateTests(Slice2BaseTestCase):
         interval_card = card_for(interval_task)
         self.assertIn("Log done today", interval_card)
         self.assertIn("quick-log-form", interval_card)
-        self.assertIn("Target: every 7 days", interval_card)
+        self.assertIn("Target every 7 days", interval_card)
+        self.assertNotIn("Target: every", interval_card)
 
         next_date = self.today + timedelta(days=4)
         Completion.objects.create(

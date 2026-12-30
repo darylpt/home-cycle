@@ -116,6 +116,16 @@ def format_day_count(days):
     return f"{days:.1f} days"
 
 
+def format_schedule_overview(done_count, remaining_count):
+    if done_count == 0 and remaining_count == 0:
+        return ""
+    if done_count == 0:
+        return f"{remaining_count} {'task' if remaining_count == 1 else 'tasks'} up next"
+    if remaining_count == 0:
+        return "1 task done today" if done_count == 1 else f"All {done_count} done today"
+    return f"{done_count} done today · {remaining_count} up next"
+
+
 def format_target_comparison(gap_days, target_interval_days):
     if gap_days is None or not target_interval_days:
         return ""
@@ -410,11 +420,15 @@ def household_members_context(household, invitation_url=None):
             invitation.status_date_label = "Expires"
             invitation.status_date = invitation.expires_at
         invitation.can_revoke = invitation.status_key == "active"
+    members = list(household.members.select_related("user"))
     return {
         "household": household,
-        "members": household.members.select_related("user"),
+        "members": members,
         "invitations": invitations,
         "invitation_url": invitation_url,
+        "active_invitation_count": sum(
+            1 for invitation in invitations if invitation.can_revoke
+        ),
     }
 
 
@@ -524,7 +538,7 @@ def render_invitation_unavailable(request, reason="unavailable"):
     return render(
         request,
         "households/invitation_unavailable.html",
-        {"reason": reason, "hide_header_add_task": True},
+        {"reason": reason},
         status=410,
     )
 
@@ -682,6 +696,12 @@ def schedule(request):
             "today": today,
             "next_path": request.get_full_path(),
             "has_archived_tasks": has_archived_tasks,
+            "schedule_overview": format_schedule_overview(
+                len(done_today_tasks), len(remaining_tasks)
+            ),
+            "has_suggested_tasks": any(
+                task.suggested_date is not None for task in tasks
+            ),
         },
     )
 
@@ -1067,7 +1087,6 @@ def calendar(request):
             "selected_month": selected_month,
             "weekdays": WEEKDAYS,
             "calendar_next": request.get_full_path(),
-            "hide_header_add_task": not context["has_any_tasks"],
         }
     )
     return render(request, "households/calendar.html", context)

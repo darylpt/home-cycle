@@ -5,20 +5,18 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <meta name="description" content="HomeCycle is a shared household progressive web app for seeing how long it has been since a care task was last done, and who optionally logged it.">
-    <meta name="theme-color" content="#f1f4ee">
+    <meta name="theme-color" content="#f5f4ef">
     <link rel="manifest" href="{% static 'households/manifest.json' %}">
     <link rel="icon" href="{% static 'households/icon.svg' %}" type="image/svg+xml">
     <link rel="apple-touch-icon" href="{% static 'households/apple-touch-icon.png' %}">
+    <link rel="preload" href="{% static 'households/fonts/instrument-sans-latin-wght.woff2' %}" as="font" type="font/woff2" crossorigin>
     <link rel="stylesheet" href="{% static 'households/app.css' %}">
     <title>{% block title %}HomeCycle{% endblock %}</title>
 </head>
 <body>
     <a class="skip-link" href="#main-content">Skip to main content</a>
     <header class="site-header">
-        <a class="brand" href="{% url 'schedule' %}" aria-label="HomeCycle home">
-            <span class="brand-mark" aria-hidden="true">H</span>
-            <span>HomeCycle</span>
-        </a>
+        {% include "households/_brand.html" %}
         {% if request.user.is_authenticated %}
             {% with current=request.resolver_match.url_name %}
                 {% if request.has_household %}
@@ -27,7 +25,6 @@
                     </nav>
                 {% endif %}
                 <div class="account-menu">
-                    {% if request.has_household and not hide_header_add_task and current == 'calendar' %}<a class="button button-primary nav-add-task" href="{% url 'task_create' %}">+ Add task</a>{% endif %}
                     <span class="account-name">{{ request.user.username }}</span>
                     <form action="{% url 'logout' %}" method="post">
                         {% csrf_token %}

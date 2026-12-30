@@ -17,19 +17,18 @@
         </p>
         <p class="task-rhythm-line">
             {% if task.uses_next_date_scheduling %}
-                <span class="task-interval">Next-date schedule</span>
+                <span class="task-interval">Next date set each time</span>
             {% elif task.target_interval_days %}
-                <span class="task-interval">Target: every {{ task.target_interval_display }}</span>
+                <span class="task-interval">Target every {{ task.target_interval_display }}</span>
             {% else %}
-                <span class="task-interval">No target interval</span>
+                <span class="task-interval">No target set</span>
             {% endif %}
-            <span class="meta-sep" aria-hidden="true">·</span>
             {% if task.observed_median_days != None %}
-                <span class="task-cadence">Median {{ task.observed_median_display }} ({{ task.completion_date_count }} logs)</span>
+                <span class="meta-sep" aria-hidden="true">·</span>
+                <span class="task-cadence">Usually every {{ task.observed_median_display }} <span class="meta-sep" aria-hidden="true">·</span> {{ task.completion_date_count }} recorded</span>
             {% elif task.completion_date_count %}
-                <span class="task-cadence">Not enough history ({{ task.completion_date_count }} date{{ task.completion_date_count|pluralize }})</span>
-            {% else %}
-                <span class="task-cadence">Not enough history</span>
+                <span class="meta-sep" aria-hidden="true">·</span>
+                <span class="task-cadence">{{ task.completion_date_count }} recorded</span>
             {% endif %}
         </p>
     </div>

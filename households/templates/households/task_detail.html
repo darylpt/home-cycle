@@ -125,10 +125,10 @@
     <div class="rhythm-header">
         <h2 id="rhythm-title">Completion rhythm</h2>
         <p class="rhythm-header-meta">
-            <span>Median: {{ rhythm_strip.median_display }}</span>
+            <span>Usually every {{ rhythm_strip.median_display }}</span>
             {% if rhythm_strip.has_target %}
                 <span aria-hidden="true">·</span>
-                <span>Target: every {{ rhythm_strip.target_interval_display }}</span>
+                <span>Target every {{ rhythm_strip.target_interval_display }}</span>
             {% endif %}
         </p>
     </div>

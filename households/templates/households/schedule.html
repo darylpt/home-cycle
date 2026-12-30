@@ -1,10 +1,12 @@
 {% extends "households/base.html" %}
 {% block title %}Care tasks · HomeCycle{% endblock %}
 {% block content %}
-<section class="page-heading schedule-heading" aria-labelledby="home-title">
-    <div class="page-heading-copy">
-        <h1 id="home-title">Care tasks</h1>
-        <p class="intro">See how long it has been since each care task was last done. Suggested dates are estimates, not deadlines; next-date tasks show the next date you recorded.</p>
+<section class="page-context-header" aria-labelledby="home-title">
+    <div class="page-context-copy">
+        <h1 id="home-title" class="visually-hidden">Care tasks</h1>
+        <p class="context-title"><time datetime="{{ today|date:'Y-m-d' }}">{{ today|date:"l, F j" }}</time></p>
+        {% if schedule_overview %}<p class="context-summary">{{ schedule_overview }}</p>{% endif %}
+        {% if has_suggested_tasks %}<p class="context-note">Suggested dates are estimates, not deadlines.</p>{% endif %}
     </div>
     {% if tasks %}<a class="button button-primary" href="{% url 'task_create' %}">Add a task</a>{% endif %}
 </section>

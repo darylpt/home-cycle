@@ -2,11 +2,17 @@
 {% block title %}Calendar · HomeCycle{% endblock %}
 {% block main_class %}page-shell page-shell-wide{% endblock %}
 {% block content %}
-<section class="page-heading" aria-labelledby="calendar-title">
-    <div class="page-heading-copy">
-        <h1 id="calendar-title">Calendar</h1>
-        <p class="intro">See what was completed, what is scheduled, and what is suggested next. Suggested dates are estimates, not deadlines.</p>
+<section class="page-context-header" aria-labelledby="calendar-title">
+    <div class="page-context-copy">
+        <h1 id="calendar-title" class="visually-hidden">Calendar</h1>
+        <p class="context-title">Schedule &amp; history</p>
+        {% if has_any_tasks %}
+            <p class="context-note">Completed, scheduled, and suggested dates. Suggested dates are estimates, not deadlines.</p>
+        {% else %}
+            <p class="context-note">Completed, scheduled, and suggested dates.</p>
+        {% endif %}
     </div>
+    {% if has_any_tasks %}<a class="button button-primary" href="{% url 'task_create' %}">Add a task</a>{% endif %}
 </section>
 
 {% if not has_any_tasks %}
@@ -20,7 +26,7 @@
 {% if next_dates %}
     <section class="next-dates" aria-labelledby="next-dates-title">
         <h2 id="next-dates-title">Upcoming dates</h2>
-        <p class="next-dates-note">Recorded next dates and target-interval suggestions (estimates, not deadlines).</p>
+        <p class="next-dates-note">Recorded next dates and target-interval suggestions.</p>
         <ol class="next-date-list">
             {% for next_date in next_dates %}
                 <li class="next-date-card">

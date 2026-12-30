@@ -38,6 +38,7 @@ from households.views import (
     add_task_summary,
     build_rhythm_strip,
     format_day_count,
+    format_schedule_overview,
 )
 
 
@@ -403,10 +404,96 @@ class PublicPwaAndAssetTests(TestCase):
             # PNG IHDR color type 2 means opaque RGB with no alpha channel.
             self.assertEqual(data[25], 2)
 
+        self.assertEqual(manifest["background_color"], "#f5f4ef")
+        self.assertEqual(manifest["theme_color"], "#f5f4ef")
         page = self.client.get(reverse("signup"))
         self.assertContains(page, 'name="description"')
         self.assertContains(page, "apple-touch-icon")
         self.assertContains(page, "households/app.js")
+        self.assertContains(page, '<meta name="theme-color" content="#f5f4ef">')
+        self.assertContains(
+            page,
+            "households/fonts/instrument-sans-latin-wght.woff2",
+        )
+        self.assertNotIn(
+            "instrument-sans-latin-ext-wght.woff2",
+            page.content.decode(),
+        )
+
+    def test_self_hosted_fonts_and_csp_guards(self):
+        static_dir = Path(__file__).resolve().parents[2] / "static" / "households"
+        for name, min_bytes in (
+            ("instrument-sans-latin-wght.woff2", 20000),
+            ("instrument-sans-latin-ext-wght.woff2", 8000),
+            ("OFL.txt", 3000),
+        ):
+            asset = static_dir / "fonts" / name
+            self.assertTrue(asset.is_file(), name)
+            self.assertGreaterEqual(asset.stat().st_size, min_bytes, name)
+
+        css = (static_dir / "app.css").read_text(encoding="utf-8")
+        self.assertEqual(css.count("@font-face"), 2)
+        self.assertIn('font-family: "Instrument Sans";', css)
+        self.assertIn("font-display: swap;", css)
+        self.assertIn("unicode-range:", css)
+        self.assertIn("fonts/instrument-sans-latin-wght.woff2", css)
+        self.assertIn("fonts/instrument-sans-latin-ext-wght.woff2", css)
+        self.assertNotIn("https://fonts.", css)
+
+        sw = (static_dir / "service-worker.js").read_text(encoding="utf-8")
+        self.assertIn('const CACHE_NAME = "homecycle-static-v5";', sw)
+        for url in (
+            "/static/households/fonts/instrument-sans-latin-wght.woff2",
+            "/static/households/fonts/instrument-sans-latin-ext-wght.woff2",
+        ):
+            self.assertIn(url, sw)
+
+        manifest = json.loads(
+            (static_dir / "manifest.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(manifest["background_color"], "#f5f4ef")
+        self.assertEqual(manifest["theme_color"], "#f5f4ef")
+
+        templates_dir = (
+            Path(__file__).resolve().parents[1] / "templates" / "households"
+        )
+        for name in ("base.html", "no_household.html", "offline.html"):
+            markup = (templates_dir / name).read_text(encoding="utf-8")
+            with self.subTest(template=name):
+                self.assertIn('<meta name="theme-color" content="#f5f4ef">', markup)
+                self.assertIn(
+                    "<link rel=\"preload\" href=\"{% static 'households/fonts/instrument-sans-latin-wght.woff2' %}\" as=\"font\" type=\"font/woff2\" crossorigin>",
+                    markup,
+                )
+                self.assertNotIn(
+                    "instrument-sans-latin-ext-wght.woff2", markup
+                )
+                self.assertIn('{% include "households/_brand.html" %}', markup)
+
+        for template in sorted(templates_dir.glob("*.html")):
+            markup = template.read_text(encoding="utf-8")
+            with self.subTest(template=template.name):
+                self.assertNotIn("style=", markup)
+                self.assertIsNone(
+                    re.search(r"<script(?![^>]*\bsrc=)", markup),
+                    template.name,
+                )
+                self.assertIsNone(
+                    re.search(r"\son[a-z]+\s*=", markup), template.name
+                )
+                self.assertNotIn("https://fonts.", markup)
+                self.assertNotIn("cdn.", markup)
+                self.assertNotIn("unpkg.", markup)
+                self.assertNotIn("jsdelivr", markup)
+        self.assertNotIn("https://fonts.", css)
+
+        nginx = (
+            Path(__file__).resolve().parents[2]
+            / "deploy"
+            / "nginx"
+            / "homecycle.conf.example"
+        ).read_text(encoding="utf-8")
+        self.assertIn("font-src 'self';", nginx)
 
 
 class FormAndTemplateImprovementTests(TestCase):
@@ -483,9 +570,22 @@ class FormAndTemplateImprovementTests(TestCase):
         self.assertNotIn("data-confirm=", html)
         self.assertNotIn("Archive task", html)
         self.assertContains(schedule, "Log another date")
-        self.assertContains(
-            schedule,
-            "Suggested dates are estimates, not deadlines; next-date tasks show the next date you recorded.",
+        self.assertNotContains(schedule, "See how long it has been since")
+        self.assertNotIn(
+            "Suggested dates are estimates, not deadlines.", html
+        )
+        self.task.target_interval_days = 7
+        self.task.save(update_fields=["target_interval_days"])
+        Completion.objects.create(
+            task=self.task,
+            completed_on=timezone.localdate() - timedelta(days=2),
+        )
+        suggested = self.client.get(reverse("schedule"))
+        self.assertEqual(
+            suggested.content.decode().count(
+                "Suggested dates are estimates, not deadlines."
+            ),
+            1,
         )
         detail = self.client.get(reverse("task_detail", args=[self.task.pk]))
         detail_html = detail.content.decode()
@@ -712,7 +812,13 @@ class FormAndTemplateImprovementTests(TestCase):
         detail = self.client.get(reverse("task_detail", args=[self.task.pk]))
         self.assertNotContains(detail, "+ Add task")
         calendar = self.client.get(reverse("calendar"))
-        self.assertContains(calendar, "+ Add task")
+        calendar_html = calendar.content.decode()
+        self.assertNotIn("+ Add task", calendar_html)
+        self.assertNotIn("nav-add-task", calendar_html)
+        header = calendar_html.split('class="page-context-header"', 1)[1].split(
+            "</section>", 1
+        )[0]
+        self.assertIn(">Add a task</a>", header)
 
     def test_read_only_views_reject_post_and_signup_rejects_other_methods(self):
         self.task.archived_at = timezone.now()
@@ -1006,6 +1112,12 @@ class CalendarEncodingAndContextTests(TestCase):
         self.assertIn("No active tasks yet.", html)
         self.assertIn(f'href="{reverse("task_create")}">Add a task</a>', html)
         self.assertNotIn("+ Add task", html)
+        context_header = html.split('class="page-context-header"', 1)[1].split(
+            "</section>", 1
+        )[0]
+        self.assertNotIn("Add a task</a>", context_header)
+        self.assertIn("Completed, scheduled, and suggested dates.", context_header)
+        self.assertNotIn("estimates, not deadlines", context_header)
         self.assertNotIn("calendar-grid-wrap", html)
         self.assertNotIn("Clear filter", html)
 
@@ -1022,8 +1134,22 @@ class CalendarEncodingAndContextTests(TestCase):
         self.assertIn("Archived care", archived_html)
         self.assertIn("calendar-entry is-completed is-archived", archived_html)
         self.assertIn("calendar-legend-chip is-archived", archived_html)
-        self.assertIn("+ Add task", archived_html)
+        self.assertNotIn("+ Add task", archived_html)
         self.assertIn("calendar-filters", archived_html)
+        archived_header = archived_html.split(
+            'class="page-context-header"', 1
+        )[1].split("</section>", 1)[0]
+        self.assertIn(">Add a task</a>", archived_header)
+        self.assertEqual(
+            archived_html.count(
+                "Suggested dates are estimates, not deadlines."
+            ),
+            1,
+        )
+        self.assertNotIn(
+            "Recorded next dates and target-interval suggestions (estimates, not deadlines).",
+            archived_html,
+        )
 
 
 class ScheduleAndDetailContextTests(TestCase):
@@ -1047,7 +1173,13 @@ class ScheduleAndDetailContextTests(TestCase):
         response = self.client.get(reverse("schedule"))
         html = response.content.decode()
         self.assertIn("<title>Care tasks · HomeCycle</title>", html)
-        self.assertIn('<h1 id="home-title">Care tasks</h1>', html)
+        self.assertIn('<h1 id="home-title" class="visually-hidden">Care tasks</h1>', html)
+        self.assertIn(
+            f'<p class="context-title"><time datetime="{self.today.isoformat()}">',
+            html,
+        )
+        self.assertNotIn("context-summary", html)
+        self.assertNotIn("Suggested dates are estimates, not deadlines.", html)
         self.assertIn("No care tasks yet", html)
         self.assertIn('<a href="/" aria-current="page">Care tasks</a>', html)
         self.assertNotIn("Your household", html)
@@ -1152,13 +1284,19 @@ class ScheduleAndDetailContextTests(TestCase):
             ("archived_tasks", {}),
             ("household_members", {}),
             ("task_create", {}),
+            ("calendar", {}),
         ):
             with self.subTest(route=name):
                 response = self.client.get(reverse(name, kwargs=kwargs))
-                self.assertNotContains(response, "+ Add task")
-        for name, kwargs in (("calendar", {}),):
-            response = self.client.get(reverse(name, kwargs=kwargs))
-            self.assertContains(response, "+ Add task")
+                html = response.content.decode()
+                self.assertNotIn("+ Add task", html)
+                self.assertNotIn("nav-add-task", html)
+        calendar = self.client.get(reverse("calendar")).content.decode()
+        header = calendar.split('class="page-context-header"', 1)[1].split(
+            "</section>", 1
+        )[0]
+        self.assertIn(">Add a task</a>", header)
+        self.assertNotIn(">Add a task</a>", calendar.split("</section>", 1)[1])
 
     def test_archived_list_shows_last_done_and_muted_card(self):
         Completion.objects.create(task=self.task, completed_on=self.today)
@@ -1398,22 +1536,166 @@ class TokenContrastAndCssGuardTests(TestCase):
         self.assertIsNotNone(match, selector)
         return match.group(1)
 
-    def test_muted_text_tokens_meet_contrast_on_tinted_backgrounds(self):
+    def _hex_rule(self, css, name):
+        match = re.search(rf"{re.escape(name)}:\s*(#[0-9a-fA-F]{{6}});", css)
+        self.assertIsNotNone(match, name)
+        return match.group(1)
+
+    def test_exhaustive_token_contrast_matrix(self):
         css = self._css()
-        ink_muted = self._token(css, "--color-ink-600")
-        for token in (
-            "--color-mint",
-            "--color-lime",
+        token = lambda name: self._hex_rule(css, name)
+
+        def ratio(fg_token, bg_token):
+            return _contrast_ratio(token(fg_token), token(bg_token))
+
+        text_pairs = [
+            ("--color-ink-900", "--color-white"),
+            ("--color-ink-900", "--color-bone-100"),
+            ("--color-ink-900", "--color-bone-200"),
+            ("--color-ink-900", "--color-bone-300"),
+            ("--color-ink-900", "--color-forest-wash"),
+            ("--color-ink-900", "--color-amber-wash"),
+            ("--color-ink-900", "--color-row-hover"),
+            ("--color-ink-600", "--color-white"),
+            ("--color-ink-600", "--color-bone-100"),
+            ("--color-ink-600", "--color-bone-200"),
+            ("--color-ink-600", "--color-bone-300"),
+            ("--color-ink-600", "--color-forest-wash"),
+            ("--color-ink-600", "--color-amber-wash"),
+            ("--color-ink-600", "--color-row-hover"),
+            ("--color-white", "--color-forest-700"),
+            ("--color-white", "--color-forest-800"),
+            ("--color-forest-700", "--color-white"),
+            ("--color-forest-700", "--color-bone-100"),
+            ("--color-forest-800", "--color-white"),
+            ("--color-forest-800", "--color-bone-100"),
+            ("--color-forest-800", "--color-bone-300"),
+            ("--color-forest-800", "--color-forest-wash"),
+            ("--color-amber-800", "--color-amber-wash"),
+            ("--color-amber-800", "--color-white"),
+            ("--color-white", "--color-danger-700"),
+            ("--color-white", "--color-danger-800"),
+            ("--color-danger-700", "--color-white"),
+            ("--color-danger-700", "--color-danger-wash"),
+            ("--color-danger-700", "--color-bone-100"),
+            ("--color-forest-800", "--color-white"),
+            ("--color-ink-600", "--color-white"),
+        ]
+        for fg, bg in text_pairs:
+            with self.subTest(foreground=fg, background=bg):
+                self.assertGreaterEqual(ratio(fg, bg), 4.5)
+
+        ui_pairs = [
+            ("--color-amber-700", "--color-white"),
+            ("--color-amber-700", "--color-amber-wash"),
+            ("--color-line-strong", "--color-white"),
+            ("--color-line-strong", "--color-bone-100"),
+            ("--color-line-strong", "--color-bone-200"),
+            ("--color-forest-700", "--color-white"),
+            ("--color-forest-700", "--color-bone-100"),
+            ("--color-forest-700", "--color-bone-200"),
+            ("--color-forest-700", "--color-forest-wash"),
+            ("--color-danger-700", "--color-white"),
+            ("--color-danger-700", "--color-danger-wash"),
+        ]
+        for fg, bg in ui_pairs:
+            with self.subTest(ui_foreground=fg, ui_background=bg):
+                self.assertGreaterEqual(ratio(fg, bg), 3.0)
+
+        self.assertEqual(token("--color-ink-600"), "#53625b")
+        self.assertEqual(token("--color-ink-900"), "#1d2a25")
+        self.assertEqual(token("--color-bone-100"), "#f5f4ef")
+        self.assertEqual(token("--color-bone-200"), "#efede6")
+        self.assertEqual(token("--color-white"), "#ffffff")
+        self.assertEqual(token("--color-forest-700"), "#28634f")
+        self.assertEqual(token("--color-forest-800"), "#1f4f3f")
+        self.assertEqual(token("--color-forest-wash"), "#ebf3ef")
+        self.assertEqual(token("--color-amber-800"), "#4a3510")
+        self.assertEqual(token("--color-amber-700"), "#7d5a1c")
+        self.assertEqual(token("--color-amber-wash"), "#f5eedc")
+        self.assertEqual(token("--color-danger-700"), "#9b3831")
+        self.assertEqual(token("--color-danger-800"), "#7c2a24")
+        self.assertEqual(token("--color-danger-wash"), "#f8ebe9")
+        self.assertEqual(token("--color-line-strong"), "#737f78")
+
+    def test_visual_refresh_token_and_breakpoint_guards(self):
+        css = self._css()
+        for retired in (
             "--color-paper",
             "--color-canvas",
-            "--color-white",
+            "--color-green-700",
+            "--color-green-800",
+            "--color-mint",
+            "--color-lime",
+            "--color-scheduled-wash",
+            "--color-hover-wash",
+            "--color-outside-month",
+            "--color-card-accent",
+            "--color-shadow",
+            "--radius-lg",
+            "--radius-xl",
+            "--mint",
+            "--lime",
+            "--card-accent",
+            "--outside-month",
+            "--card-radius",
+            "--nav-add-task",
+            ".section-heading",
         ):
-            background = self._token(css, token)
-            with self.subTest(background=token):
-                self.assertGreaterEqual(
-                    _contrast_ratio(ink_muted, background),
-                    4.5,
-                )
+            with self.subTest(retired=retired):
+                self.assertNotIn(retired, css)
+        self.assertNotIn("--shadow:", css)
+        self.assertIsNone(re.search(r"font-weight:\s*7\d\d", css))
+        mobile_nav = self._rule(css, ".mobile-nav")
+        self.assertIn("flex-wrap: wrap;", mobile_nav)
+        task_list = self._rule(css, ".task-list")
+        self.assertIn("background: var(--paper);", task_list)
+        self.assertIn("border: 1px solid var(--surface-border);", task_list)
+        self.assertIn("border-radius: var(--surface-radius);", task_list)
+        self.assertNotIn("overflow: hidden", task_list)
+        task_card = self._rule(css, ".task-card")
+        self.assertIn("background: var(--paper);", task_card)
+        self.assertNotIn("border-left", task_card)
+        self.assertIn("border-top: 1px solid var(--line-soft);", css)
+        self.assertIn(
+            ".task-card.is-archived { background: var(--surface-subtle); }", css
+        )
+        container_44 = css.split("@container (max-width: 44rem)", 1)[1].split(
+            "@container (max-width: 42.5rem)", 1
+        )[0]
+        for snippet in (
+            ".task-card {",
+            ".task-card-copy { gap: 0.12rem; }",
+            ".task-card-side { justify-items: start; width: 100%; gap: 0.25rem; }",
+            ".page-context-header { flex-direction: column; align-items: flex-start; gap: 0.75rem; }",
+        ):
+            self.assertIn(snippet, container_44)
+        container_52 = css.split("@container (max-width: 52rem)", 1)[1].split(
+            "@container (max-width: 44rem)", 1
+        )[0]
+        media_60 = css.split("@media (max-width: 60em)", 1)[1].split(
+            "@media (max-width: 42.5em)", 1
+        )[0]
+        self.assertNotIn(".task-card", container_52)
+        self.assertNotIn(".task-card", media_60)
+        h1_rule = self._rule(css, "h1")
+        self.assertIn("overflow-wrap: break-word;", h1_rule)
+        self.assertIn("word-break: normal;", h1_rule)
+        self.assertNotIn("overflow-wrap: anywhere;", h1_rule)
+        title_rule = self._rule(css, ".task-card .task-card-title")
+        self.assertIn("overflow-wrap: break-word;", title_rule)
+        self.assertIn("word-break: normal;", title_rule)
+        self.assertNotIn("overflow-wrap: anywhere;", title_rule)
+        self.assertIn(
+            "background: var(--surface-subtle);", self._rule(css, ".history-note")
+        )
+        self.assertIn(
+            ".task-rhythm-line { gap: 0.15rem 0.3rem; font-size: 0.78rem; line-height: 1.25; }",
+            css,
+        )
+        self.assertIn("padding: 0.65rem 0.95rem;", css)
+        self.assertNotIn(".nav-add-task", css)
+        self.assertNotIn(".task-card.is-done-today", css)
 
     def test_css_guardrails_for_polish_items(self):
         css = self._css()
@@ -1444,7 +1726,7 @@ class TokenContrastAndCssGuardTests(TestCase):
             r"\.calendar-legend-chip\.is-archived \{[^}]*"
             r"border: 1px solid var\(--line-strong\);[^}]*"
             r"border-left: 3px solid var\(--line-strong\);[^}]*"
-            r"background: var\(--outside-month\);",
+            r"background: var\(--surface-subtle\);",
         )
         archived_rule = self._rule(css, ".calendar-entry-archived")
         self.assertIn("white-space: nowrap;", archived_rule)
@@ -1461,7 +1743,7 @@ class TokenContrastAndCssGuardTests(TestCase):
         self.assertIn("align-items: center;", base_title_link_rule)
         self.assertIn(".card-action-link {", css)
         self.assertIn("min-height: 28px;", self._rule(css, ".card-action-link"))
-        self.assertIn("gap: 0.5rem;", self._rule(css, ".task-card .task-actions"))
+        self.assertIn("gap: 0.45rem;", self._rule(css, ".task-card .task-actions"))
         coarse_block = css.split("@media (any-pointer: coarse)", 1)[1].split(
             "@media (max-width: 60em)", 1
         )[0]
@@ -1479,7 +1761,7 @@ class TokenContrastAndCssGuardTests(TestCase):
         status_done_rule = self._rule(css, ".status-pill.status-done-today")
         self.assertIn("font-size: 0.78rem;", status_done_rule)
         self.assertIn("border-color: var(--green);", status_done_rule)
-        self.assertIn("background: var(--mint);", status_done_rule)
+        self.assertIn("background: var(--forest-wash);", status_done_rule)
         self.assertNotIn(
             ".status-pill.status-done-today { border-color: var(--green); }",
             css,
@@ -1489,7 +1771,6 @@ class TokenContrastAndCssGuardTests(TestCase):
             css,
         )
         self.assertIn("padding: 0.65rem 0.95rem;", css)
-        self.assertIn(".task-card.is-done-today { border-left-color: var(--green); }", css)
         self.assertIn(".calendar-entry-icon { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; margin-top: 0.12em;", css)
         self.assertIn(".offline-state [data-offline-status]:not(:empty)", css)
         self.assertIn(".member-list li:last-child, .invitation-list li:last-child { border-bottom: 0; }", css)
@@ -1514,7 +1795,7 @@ class TokenContrastAndCssGuardTests(TestCase):
         self.assertIn("overflow-wrap: anywhere;", note_text_rule)
         self.assertIn("min-width: 0;", note_text_rule)
         self.assertIn(
-            "background: var(--canvas);",
+            "background: var(--surface-subtle);",
             self._rule(css, ".history-note"),
         )
         note_change_rule = self._rule(css, ".revision-note-change")
@@ -1588,8 +1869,8 @@ class ScheduledCssAndMarkupGuardTests(TestCase):
         css = self._css()
         amber_800 = self._token(css, "--color-amber-800")
         amber_700 = self._token(css, "--color-amber-700")
-        wash = self._token(css, "--color-scheduled-wash")
-        paper = self._token(css, "--color-paper")
+        wash = self._token(css, "--color-amber-wash")
+        paper = self._token(css, "--color-white")
         ink_900 = self._token(css, "--color-ink-900")
         ink_600 = self._token(css, "--color-ink-600")
         self.assertEqual(amber_800, "#4a3510")
@@ -1597,7 +1878,7 @@ class ScheduledCssAndMarkupGuardTests(TestCase):
         self.assertEqual(wash, "#f5eedc")
         self.assertIn("--scheduled-ink: var(--color-amber-800);", css)
         self.assertIn("--scheduled-border: var(--color-amber-700);", css)
-        self.assertIn("--scheduled-wash: var(--color-scheduled-wash);", css)
+        self.assertIn("--scheduled-wash: var(--color-amber-wash);", css)
         for foreground in (amber_800, ink_900, ink_600):
             with self.subTest(foreground=foreground, background="scheduled-wash"):
                 self.assertGreaterEqual(_contrast_ratio(foreground, wash), 4.5)
@@ -1854,11 +2135,12 @@ class TaskDetailDesignOverhaulTests(TestCase):
         empty_schedule = self.client.get(reverse("schedule"))
         empty_html = empty_schedule.content.decode()
         self.assertIn("<title>Care tasks · HomeCycle</title>", empty_html)
-        self.assertIn('<h1 id="home-title">Care tasks</h1>', empty_html)
+        self.assertIn('<h1 id="home-title" class="visually-hidden">Care tasks</h1>', empty_html)
         self.assertIn(
-            "See how long it has been since each care task was last done.",
+            f'<p class="context-title"><time datetime="{self.today.isoformat()}">',
             empty_html,
         )
+        self.assertNotIn("See how long it has been since", empty_html)
         self.assertIn("No care tasks yet", empty_html)
         self.assertIn(
             "Add a care task to start a shared last-done record.", empty_html
@@ -2617,7 +2899,7 @@ class TaskDetailDesignOverhaulTests(TestCase):
         note_rule = re.search(r"\.history-note\s*\{([^}]*)\}", css, re.S)
         self.assertIsNotNone(note_rule)
         self.assertIn("max-width: var(--prose-measure);", note_rule.group(1))
-        self.assertIn("background: var(--canvas);", note_rule.group(1))
+        self.assertIn("background: var(--surface-subtle);", note_rule.group(1))
         empty_rule = re.search(r"\.history-empty\s*\{([^}]*)\}", css, re.S)
         self.assertIsNotNone(empty_rule)
         self.assertIn("margin: 0.5rem auto 0;", empty_rule.group(1))
@@ -2653,7 +2935,7 @@ class TaskDetailDesignOverhaulTests(TestCase):
             ".rhythm-dot.is-suggested { width: 14px; height: 14px; border: 2px dashed var(--green); background: var(--paper); }",
             ".rhythm-dot.is-scheduled { width: 14px; height: 14px; border: 2px solid var(--scheduled-border); background: var(--scheduled-wash);",
             ".rhythm-gap-pill {",
-            ".stat-label { color: var(--ink-muted); font-size: 0.8rem; font-weight: 650; }",
+            ".stat-label { color: var(--ink-muted); font-size: 0.8rem; font-weight: 500; }",
             ".archive-confirm-panel {",
             "border-left: 4px solid var(--danger);",
             "background: var(--danger-wash);",
@@ -2700,10 +2982,10 @@ class TaskDetailDesignOverhaulTests(TestCase):
                 rf"{re.escape(name)}:\s*(#[0-9a-fA-F]{{6}});", css
             ).group(1)
             for name in (
-                "--color-paper",
-                "--color-canvas",
-                "--color-green-700",
-                "--color-green-800",
+                "--color-white",
+                "--color-bone-100",
+                "--color-forest-700",
+                "--color-forest-800",
                 "--color-ink-900",
                 "--color-ink-600",
                 "--color-line-strong",
@@ -2712,27 +2994,27 @@ class TaskDetailDesignOverhaulTests(TestCase):
             )
         }
         self.assertGreaterEqual(
-            _contrast_ratio(tokens["--color-ink-600"], tokens["--color-paper"]),
+            _contrast_ratio(tokens["--color-ink-600"], tokens["--color-white"]),
             4.5,
         )
         self.assertGreaterEqual(
-            _contrast_ratio(tokens["--color-ink-900"], tokens["--color-canvas"]),
+            _contrast_ratio(tokens["--color-ink-900"], tokens["--color-bone-100"]),
             4.5,
         )
         self.assertGreaterEqual(
-            _contrast_ratio(tokens["--color-green-700"], tokens["--color-paper"]),
+            _contrast_ratio(tokens["--color-forest-700"], tokens["--color-white"]),
             3.0,
         )
         self.assertGreaterEqual(
-            _contrast_ratio(tokens["--color-line-strong"], tokens["--color-paper"]),
+            _contrast_ratio(tokens["--color-line-strong"], tokens["--color-white"]),
             3.0,
         )
         self.assertGreaterEqual(
-            _contrast_ratio(tokens["--color-amber-800"], tokens["--color-paper"]),
+            _contrast_ratio(tokens["--color-amber-800"], tokens["--color-white"]),
             4.5,
         )
         self.assertGreaterEqual(
-            _contrast_ratio(tokens["--color-amber-700"], tokens["--color-paper"]),
+            _contrast_ratio(tokens["--color-amber-700"], tokens["--color-white"]),
             4.5,
         )
 
@@ -2761,6 +3043,19 @@ class CareTasksLandingRedesignTests(TestCase):
         )
         self.assertIsNotNone(match, task.name)
         return match.group(0)
+
+    def test_format_schedule_overview_helper(self):
+        self.assertEqual(format_schedule_overview(0, 0), "")
+        self.assertEqual(format_schedule_overview(0, 1), "1 task up next")
+        self.assertEqual(format_schedule_overview(0, 5), "5 tasks up next")
+        self.assertEqual(format_schedule_overview(1, 0), "1 task done today")
+        self.assertEqual(format_schedule_overview(3, 0), "All 3 done today")
+        self.assertEqual(
+            format_schedule_overview(1, 1), "1 done today · 1 up next"
+        )
+        self.assertEqual(
+            format_schedule_overview(2, 5), "2 done today · 5 up next"
+        )
 
     def test_format_day_count_helper(self):
         self.assertEqual(format_day_count(1), "1 day")
@@ -3048,19 +3343,27 @@ class CareTasksLandingRedesignTests(TestCase):
         def card(task):
             return self._card(html, task)
 
-        self.assertIn("Target: every 1 day", card(one))
-        self.assertIn("Median 1 day (3 logs)", card(one))
+        self.assertIn("Target every 1 day", card(one))
+        self.assertIn("Usually every 1 day", card(one))
+        self.assertIn("3 recorded", card(one))
         self.assertNotIn("1 days", card(one))
-        self.assertNotIn("Usually every", html)
-        self.assertIn("Target: every 4 days", card(fractional))
-        self.assertIn("Median 3.5 days (3 logs)", card(fractional))
-        self.assertIn("Target: every 45 days", card(long_running))
-        self.assertIn("Median 45 days (3 logs)", card(long_running))
-        self.assertIn("Not enough history (1 date)", card(one_date))
+        self.assertNotIn("logs)", card(one))
+        self.assertIn("Target every 4 days", card(fractional))
+        self.assertIn("Usually every 3.5 days", card(fractional))
+        self.assertIn("3 recorded", card(fractional))
+        self.assertIn("Target every 45 days", card(long_running))
+        self.assertIn("Usually every 45 days", card(long_running))
+        self.assertIn("3 recorded", card(long_running))
+        self.assertIn("1 recorded", card(one_date))
+        self.assertNotIn("Not enough history", card(one_date))
         self.assertNotIn("(1 dates)", card(one_date))
-        self.assertIn("Not enough history (2 dates)", card(two_dates))
-        self.assertIn("Not enough history", card(zero))
-        self.assertNotIn("(0 dates)", card(zero))
+        self.assertIn("2 recorded", card(two_dates))
+        self.assertNotIn("Not enough history", card(two_dates))
+        self.assertIn("No target set", card(zero))
+        self.assertNotIn("Not enough history", card(zero))
+        self.assertNotIn("No target interval", card(zero))
+        self.assertNotIn("Not enough history", html)
+        self.assertNotIn("Not enough history", card(zero).replace("Not logged yet", ""))
         self.assertNotIn("1 days", html)
 
         detail = self.client.get(reverse("task_detail", args=[one.pk]))
@@ -3069,11 +3372,11 @@ class CareTasksLandingRedesignTests(TestCase):
         self.assertIn(
             '<p class="stat-value task-interval">Every 1 day</p>', detail_html
         )
-        self.assertIn("<span>Median: 1 day</span>", detail_html)
-        self.assertIn("<span>Target: every 1 day</span>", detail_html)
+        self.assertIn("<span>Usually every 1 day</span>", detail_html)
+        self.assertIn("<span>Target every 1 day</span>", detail_html)
         self.assertNotIn("Every 1 days", detail_html)
-        self.assertNotIn("Median: 1 days", detail_html)
-        self.assertNotIn("Target: every 1 days", detail_html)
+        self.assertNotIn("Usually every 1 days", detail_html)
+        self.assertNotIn("Target every 1 days", detail_html)
         strip = detail.context["rhythm_strip"]
         self.assertEqual(strip["median_display"], "1 day")
         self.assertEqual(strip["target_interval_display"], "1 day")
@@ -3091,8 +3394,8 @@ class CareTasksLandingRedesignTests(TestCase):
         self.assertIn(
             '<p class="stat-value task-interval">Every 4 days</p>', fractional_html
         )
-        self.assertIn("<span>Median: 3.5 days</span>", fractional_html)
-        self.assertIn("<span>Target: every 4 days</span>", fractional_html)
+        self.assertIn("<span>Usually every 3.5 days</span>", fractional_html)
+        self.assertIn("<span>Target every 4 days</span>", fractional_html)
         self.assertEqual(
             fractional_detail.context["rhythm_strip"]["target_interval_display"],
             "4 days",
@@ -3167,9 +3470,7 @@ class CareTasksLandingRedesignTests(TestCase):
         response = self.client.get(reverse("schedule"))
         html = response.content.decode()
         self.assertEqual(
-            html.count(
-                "Suggested dates are estimates, not deadlines; next-date tasks show the next date you recorded."
-            ),
+            html.count("Suggested dates are estimates, not deadlines."),
             1,
         )
         self.assertNotIn("Private note should stay on detail only", html)
@@ -3200,8 +3501,9 @@ class CareTasksLandingRedesignTests(TestCase):
         self.assertIn("icon-clock", suggested_card)
         self.assertIn("Suggested:", suggested_card)
         self.assertIn('<span class="visually-hidden"> (estimate)</span>', suggested_card)
-        self.assertIn("Target: every 3 days", suggested_card)
-        self.assertIn("Median 2.5 days (3 logs)", suggested_card)
+        self.assertIn("Target every 3 days", suggested_card)
+        self.assertIn("Usually every 2.5 days", suggested_card)
+        self.assertIn("3 recorded", suggested_card)
         self.assertIn('class="quick-log-form"', suggested_card)
         for hidden in (
             f'name="completed_on" value="{self.today.isoformat()}"',
@@ -3218,8 +3520,9 @@ class CareTasksLandingRedesignTests(TestCase):
         never_card = self._card(html, never)
         self.assertNotIn("date-chip", never_card)
         self.assertIn("Not logged yet", never_card)
-        self.assertIn("No target interval", never_card)
-        self.assertIn("Not enough history", never_card)
+        self.assertIn("No target set", never_card)
+        self.assertNotIn("Not enough history", never_card)
+        self.assertNotIn("No target interval", never_card)
         self.assertIn('class="quick-log-form"', never_card)
         self.assertIn('aria-label="Log done today for Never no target"', never_card)
         self.assertIn('aria-label="Log another date for Never no target"', never_card)
@@ -3250,3 +3553,197 @@ class CareTasksLandingRedesignTests(TestCase):
         self.assertIn(
             f'<time datetime="{next_date.isoformat()}">', restored_card
         )
+
+
+class TopLevelHeaderDeDuplicationTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(
+            username="header-dedup-user",
+            password="Header-pass-42!",
+        )
+        self.household = Household.objects.create()
+        Membership.objects.create(user=self.user, household=self.household)
+        self.today = timezone.localdate()
+        self.client.force_login(self.user)
+
+    def test_schedule_context_header_overview_and_single_disclaimer(self):
+        empty = self.client.get(reverse("schedule")).content.decode()
+        self.assertIn(
+            '<h1 id="home-title" class="visually-hidden">Care tasks</h1>',
+            empty,
+        )
+        self.assertIn(
+            f'<p class="context-title"><time datetime="{self.today.isoformat()}">',
+            empty,
+        )
+        self.assertNotIn("context-summary", empty)
+        self.assertNotIn("Suggested dates are estimates, not deadlines.", empty)
+
+        first = Task.objects.create(
+            household=self.household,
+            name="First care",
+            target_interval_days=7,
+        )
+        second = Task.objects.create(
+            household=self.household,
+            name="Second care",
+            target_interval_days=3,
+        )
+        response = self.client.get(reverse("schedule"))
+        html = response.content.decode()
+        self.assertIn('<p class="context-summary">2 tasks up next</p>', html)
+        self.assertNotIn("Suggested dates are estimates, not deadlines.", html)
+        self.assertEqual(response.content.decode().count('class="task-list"'), 1)
+
+        Completion.objects.create(
+            task=first, completed_on=self.today - timedelta(days=2)
+        )
+        suggested = self.client.get(reverse("schedule")).content.decode()
+        self.assertIn('<p class="context-summary">2 tasks up next</p>', suggested)
+        self.assertEqual(
+            suggested.count("Suggested dates are estimates, not deadlines."), 1
+        )
+        self.assertIn('<div class="task-list">', suggested)
+
+        Completion.objects.create(task=first, completed_on=self.today)
+        mixed = self.client.get(reverse("schedule")).content.decode()
+        self.assertIn(
+            '<p class="context-summary">1 done today · 1 up next</p>', mixed
+        )
+        self.assertEqual(mixed.count('class="task-list"'), 2)
+        self.assertEqual(
+            mixed.count("Suggested dates are estimates, not deadlines."), 1
+        )
+
+        Completion.objects.create(task=second, completed_on=self.today)
+        all_done = self.client.get(reverse("schedule")).content.decode()
+        self.assertIn(
+            '<p class="context-summary">All 2 done today</p>', all_done
+        )
+
+    def test_calendar_members_archived_context_headers(self):
+        task = Task.objects.create(
+            household=self.household,
+            name="Context care",
+            target_interval_days=7,
+        )
+        Completion.objects.create(
+            task=task, completed_on=self.today - timedelta(days=2)
+        )
+        calendar = self.client.get(reverse("calendar"))
+        html = calendar.content.decode()
+        self.assertIn(
+            '<h1 id="calendar-title" class="visually-hidden">Calendar</h1>',
+            html,
+        )
+        header = html.split('class="page-context-header"', 1)[1].split(
+            "</section>", 1
+        )[0]
+        self.assertIn('<p class="context-title">Schedule &amp; history</p>', header)
+        self.assertIn(
+            "Completed, scheduled, and suggested dates. Suggested dates are estimates, not deadlines.",
+            header,
+        )
+        self.assertIn(">Add a task</a>", header)
+        self.assertEqual(
+            html.count("Suggested dates are estimates, not deadlines."), 1
+        )
+        self.assertIn(
+            "Recorded next dates and target-interval suggestions.",
+            html,
+        )
+        self.assertNotIn(
+            "Recorded next dates and target-interval suggestions (estimates, not deadlines).",
+            html,
+        )
+        self.assertNotIn("+ Add task", html)
+
+        member = self.client.get(reverse("household_members")).content.decode()
+        self.assertIn(
+            '<h1 id="members-title" class="visually-hidden">Household members</h1>',
+            member,
+        )
+        member_header = member.split('class="page-context-header"', 1)[1].split(
+            "</section>", 1
+        )[0]
+        self.assertIn(
+            '<p class="context-title">1 household member</p>', member_header
+        )
+        self.assertNotIn("active invitation link", member_header)
+        self.assertIn(
+            "Everyone shares the same care tasks and completion history.",
+            member_header,
+        )
+        self.assertIn(reverse("invitation_create"), member_header)
+        self.assertIn("Create invitation link", member_header)
+        self.assertNotIn(
+            "Create invitation link",
+            member.split('class="member-section"', 1)[1].split("</section>", 1)[0],
+        )
+
+        other = User.objects.create_user(
+            username="header-dedup-second",
+            password="Header-pass-42!",
+        )
+        Membership.objects.create(user=other, household=self.household)
+        Invitation.objects.create(
+            household=self.household,
+            created_by=self.user,
+            token_digest=hashlib.sha256(b"active-header-token").hexdigest(),
+            expires_at=timezone.now() + timedelta(days=7),
+        )
+        member_two = self.client.get(reverse("household_members")).content.decode()
+        member_header_two = member_two.split(
+            'class="page-context-header"', 1
+        )[1].split("</section>", 1)[0]
+        self.assertIn(
+            '<p class="context-title">2 household members</p>', member_header_two
+        )
+        self.assertIn(
+            '<p class="context-summary">1 active invitation link</p>',
+            member_header_two,
+        )
+
+        self.client.post(reverse("task_archive", args=[task.pk]))
+        archived = self.client.get(reverse("archived_tasks")).content.decode()
+        self.assertNotIn('class="eyebrow"', archived)
+        self.assertIn('<nav class="detail-back-nav" aria-label="Back navigation">', archived)
+        self.assertIn("Back to care tasks", archived)
+        self.assertIn('<h1 id="archive-title">Archived tasks</h1>', archived)
+
+    def test_brand_partial_renders_across_public_and_error_surfaces(self):
+        self.client.logout()
+        offline = self.client.get(reverse("offline"))
+        offline_html = offline.content.decode()
+        self.assertIn('aria-label="HomeCycle home"', offline_html)
+        self.assertIn('class="brand-mark"', offline_html)
+        self.assertIn('translate="no">HomeCycle</span>', offline_html)
+        self.assertNotIn("csrfmiddlewaretoken", offline_html)
+        self.assertNotIn("Cookie", offline.get("Vary", ""))
+        self.assertIn('<meta name="theme-color" content="#f5f4ef">', offline_html)
+
+        self.client.force_login(self.user)
+        schedule = self.client.get(reverse("schedule")).content.decode()
+        self.assertIn('aria-label="HomeCycle home"', schedule)
+        self.assertIn('class="brand-mark"', schedule)
+
+        memberless = User.objects.create_user(
+            username="brand-no-household",
+            password="Brand-pass-42!",
+        )
+        self.client.force_login(memberless)
+        no_household = self.client.get(reverse("schedule"))
+        self.assertEqual(no_household.status_code, 403)
+        no_household_html = no_household.content.decode()
+        self.assertIn('aria-label="HomeCycle home"', no_household_html)
+        self.assertIn('class="brand-mark"', no_household_html)
+        self.assertIn('<meta name="theme-color" content="#f5f4ef">', no_household_html)
+
+    def test_design_decisions_register_includes_dd017_and_dd018(self):
+        decisions = (
+            Path(__file__).resolve().parents[2] / "DESIGN_DECISIONS.md"
+        ).read_text(encoding="utf-8")
+        self.assertIn("`DD-017`", decisions)
+        self.assertIn("`DD-018`", decisions)
+        self.assertIn("Superseded by DD-017", decisions)
+        self.assertIn("amended by DD-018", decisions)

@@ -1,13 +1,17 @@
 {% extends "households/base.html" %}
 {% block title %}Archived tasks · HomeCycle{% endblock %}
 {% block content %}
+<nav class="detail-back-nav" aria-label="Back navigation">
+    <a class="back-link" href="{% url 'schedule' %}">
+        {% include "households/_icon.html" with icon="arrow-left" %}
+        <span>Back to care tasks</span>
+    </a>
+</nav>
 <section class="page-heading" aria-labelledby="archive-title">
     <div class="page-heading-copy">
-        <p class="eyebrow">Archived</p>
         <h1 id="archive-title">Archived tasks</h1>
         <p class="intro">Archived tasks keep their completion history and can be restored.</p>
     </div>
-    <a class="button button-quiet" href="{% url 'schedule' %}">Back to care tasks</a>
 </section>
 {% if tasks %}
     <section class="task-list" aria-label="Archived tasks">

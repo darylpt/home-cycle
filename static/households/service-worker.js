@@ -1,9 +1,11 @@
-const CACHE_NAME = "homecycle-static-v4";
+const CACHE_NAME = "homecycle-static-v5";
 const OFFLINE_URL = "/offline/";
 const PRECACHE_URLS = [
     OFFLINE_URL,
     "/static/households/app.css",
     "/static/households/app.js",
+    "/static/households/fonts/instrument-sans-latin-wght.woff2",
+    "/static/households/fonts/instrument-sans-latin-ext-wght.woff2",
     "/static/households/icon.svg",
     "/static/households/icon-192.png",
     "/static/households/icon-512.png",
