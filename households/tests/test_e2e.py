@@ -6,7 +6,14 @@ from asgiref.sync import async_to_sync, sync_to_async
 from django.contrib.auth.models import User
 from django.contrib.staticfiles.testing import StaticLiveServerTestCase
 from django.utils import timezone
-from households.models import Completion, Household, Invitation, Membership, Task
+from households.models import (
+    Completion,
+    CompletionRevision,
+    Household,
+    Invitation,
+    Membership,
+    Task,
+)
 from playwright.async_api import expect, async_playwright
 
 
@@ -2441,6 +2448,593 @@ async def coarse_pointer_task_title_target(base_url):
             await browser.close()
 
 
+async def assert_no_document_overflow(page, label):
+    assert await page.evaluate(
+        "document.documentElement.scrollWidth <= window.innerWidth"
+    ), label
+
+
+async def assert_containers_no_overflow(page, selectors, label):
+    for selector in selectors:
+        matching = page.locator(selector)
+        count = await matching.count()
+        for index in range(count):
+            overflow = await matching.nth(index).evaluate(
+                "(el) => el.scrollWidth - el.clientWidth"
+            )
+            assert overflow <= 1, (label, selector, index, overflow)
+
+
+async def completion_notes_create_edit_undo_and_calendar_indicator(base_url):
+    today = timezone.localdate()
+    older = today - timedelta(days=5)
+    phrase = "note-phrase-zq7"
+    initial_note = (
+        "Vet said: rest 2 days\n"
+        "<script>window.__noteInjected = true</script> "
+        f"<b>not bold</b>\n{phrase}"
+    )
+    async with async_playwright() as playwright:
+        browser = await playwright.chromium.launch(headless=True)
+        try:
+            page = await browser.new_page(viewport={"width": 1280, "height": 900})
+            page.set_default_timeout(8000)
+            await page.goto(f"{base_url}/signup/")
+            await page.get_by_label("Username").fill("notes-caregiver")
+            await page.get_by_label("Password", exact=True).fill("Sensible-care-pass-42!")
+            await page.get_by_label("Confirm password").fill("Sensible-care-pass-42!")
+            await page.get_by_role("button", name="Create account").click()
+            await expect(page).to_have_url(f"{base_url}/")
+
+            await page.get_by_role("link", name="Add your first task").click()
+            await page.get_by_label("Task name").fill("Maki bath")
+            await page.get_by_label("Target interval in days").fill("7")
+            await page.get_by_role("button", name="Save task").click()
+            await expect(page).to_have_url(f"{base_url}/")
+
+            await page.get_by_role("link", name="Add a task").click()
+            await page.get_by_label("Task name").fill("Other task")
+            await page.get_by_role("button", name="Save task").click()
+            await expect(page).to_have_url(f"{base_url}/")
+
+            await page.get_by_role("article", name="Maki bath").get_by_role(
+                "link", name="Maki bath", exact=True
+            ).click()
+            await expect(
+                page.get_by_role("heading", name="Maki bath", exact=True)
+            ).to_be_visible()
+            await page.get_by_role("link", name="Log completion").click()
+            await expect(
+                page.get_by_role("heading", name="Log completion")
+            ).to_be_visible()
+            await expect(page).to_have_url(
+                re.compile(rf"{re.escape(base_url)}/tasks/\d+/completions/new/")
+            )
+            note_factory = page.get_by_label("Note (optional)")
+            await expect(note_factory).to_be_visible()
+            await expect(note_factory).to_have_attribute("rows", "3")
+            await expect(note_factory).to_have_attribute("maxlength", "2000")
+            await expect(note_factory).to_have_attribute(
+                "aria-describedby", "id_note_helptext"
+            )
+            await expect(page.locator("#id_note_helptext")).to_contain_text(
+                "Optional context to remember"
+            )
+            note_field_div = note_factory.locator(
+                "xpath=ancestor::div[contains(@class,'field')]"
+            )
+            await expect(note_field_div.locator(".required-mark")).to_have_count(0)
+            date_field_div = page.get_by_label("Completion date").locator(
+                "xpath=ancestor::div[contains(@class,'field')]"
+            )
+            await expect(date_field_div.locator(".required-mark")).to_have_text(
+                "Required"
+            )
+
+            for width in (1280, 390, 320):
+                await page.set_viewport_size({"width": width, "height": 900})
+                await assert_no_document_overflow(page, ("completion form", width))
+                await assert_containers_no_overflow(
+                    page,
+                    [".form-card", ".field"],
+                    ("completion form", width),
+                )
+            await page.set_viewport_size({"width": 1280, "height": 900})
+
+            await note_factory.evaluate("(el) => el.removeAttribute('maxlength')")
+            await note_factory.fill("x" * 2001)
+            await page.get_by_role("button", name="Save completion").click()
+            await expect(page.locator("#id_note_error")).to_contain_text(
+                "at most 2000 characters"
+            )
+            invalid_note = page.get_by_label("Note (optional)")
+            await expect(invalid_note).to_have_attribute("aria-invalid", "true")
+            await expect(invalid_note).to_have_attribute(
+                "aria-describedby", "id_note_helptext id_note_error"
+            )
+
+            await invalid_note.fill(initial_note)
+            await page.get_by_role("button", name="Save completion").click()
+            await expect(page).to_have_url(f"{base_url}/")
+            await expect(page.locator(".messages")).to_contain_text(
+                "Completion recorded."
+            )
+            await page.get_by_role("article", name="Maki bath").get_by_role(
+                "link", name="View history"
+            ).click()
+            await expect(
+                page.get_by_role("heading", name="Maki bath", exact=True)
+            ).to_be_visible()
+            await expect(page.locator(".history-card .badge-edited")).to_have_count(0)
+            note_text = page.locator(".history-note-text")
+            await expect(note_text).to_be_visible()
+            assert await note_text.text_content() == initial_note
+            note_styles = await note_text.evaluate(
+                """(el) => {
+                    const style = getComputedStyle(el);
+                    return {
+                        whiteSpace: style.whiteSpace,
+                        overflowWrap: style.overflowWrap,
+                    };
+                }"""
+            )
+            assert note_styles == {
+                "whiteSpace": "pre-wrap",
+                "overflowWrap": "anywhere",
+            }, note_styles
+            assert await page.evaluate("() => window.__noteInjected") is None
+            await expect(page.locator(".history-note script")).to_have_count(0)
+            await expect(page.locator(".history-note b")).to_have_count(0)
+
+            await page.get_by_role("link", name="Log completion").click()
+            await page.get_by_label("Completion date").fill(older.isoformat())
+            await page.get_by_label("Note (optional)").fill("First short note")
+            await page.get_by_role("button", name="Save completion").click()
+            await expect(page).to_have_url(f"{base_url}/")
+            await expect(page.locator(".messages")).to_contain_text(
+                "Completion recorded."
+            )
+            await page.get_by_role("article", name="Maki bath").get_by_role(
+                "link", name="View history"
+            ).click()
+            await expect(
+                page.get_by_role("heading", name="Maki bath", exact=True)
+            ).to_be_visible()
+
+            summary_before = await page.get_by_role(
+                "region", name="Task summary"
+            ).inner_text()
+            older_entry = page.get_by_role(
+                "article", name=f"Completion {older.strftime('%b %-d, %Y')}"
+            )
+            await older_entry.get_by_role("link", name="Correct completion").click()
+            await expect(
+                page.get_by_role("heading", name="Correct completion")
+            ).to_be_visible()
+            await expect(page.get_by_label("Note (optional)")).to_have_value(
+                "First short note"
+            )
+            await page.get_by_label("Note (optional)").fill("Second short note")
+            await page.get_by_role("button", name="Save correction").click()
+            await expect(page).to_have_url(f"{base_url}/")
+            await expect(page.locator(".messages")).to_contain_text(
+                "Completion corrected."
+            )
+            await expect(page.locator(".messages")).to_be_focused()
+            await page.get_by_role("article", name="Maki bath").get_by_role(
+                "link", name="View history"
+            ).click()
+            await expect(
+                page.get_by_role("heading", name="Maki bath", exact=True)
+            ).to_be_visible()
+            edited_entry = page.get_by_role(
+                "article", name=f"Completion {older.strftime('%b %-d, %Y')}"
+            )
+            await expect(edited_entry).to_contain_text("Edited")
+            await expect(edited_entry).to_contain_text("Correction history (1)")
+            assert await page.get_by_role(
+                "region", name="Task summary"
+            ).inner_text() == summary_before
+            assert (
+                await edited_entry.locator(".history-note-text").text_content()
+                == "Second short note"
+            )
+            await edited_entry.get_by_text("Correction history (1)").click()
+            await expect(edited_entry).to_contain_text(
+                "Changed by notes-caregiver"
+            )
+            previews = await edited_entry.locator(
+                ".revision-note-preview"
+            ).all_text_contents()
+            assert previews == ["First short note", "Second short note"], previews
+            await expect(
+                edited_entry.get_by_text("Show full note change")
+            ).to_have_count(0)
+
+            await edited_entry.get_by_role(
+                "button", name="Undo correction"
+            ).click()
+            await expect(page).to_have_url(f"{base_url}/")
+            await expect(page.locator(".messages")).to_contain_text(
+                "Correction undone."
+            )
+            await page.get_by_role("article", name="Maki bath").get_by_role(
+                "link", name="View history"
+            ).click()
+            await expect(
+                page.get_by_role("heading", name="Maki bath", exact=True)
+            ).to_be_visible()
+            restored_entry = page.get_by_role(
+                "article", name=f"Completion {older.strftime('%b %-d, %Y')}"
+            )
+            await expect(restored_entry).to_contain_text("Edited")
+            await expect(restored_entry).to_contain_text("Completed by notes-caregiver")
+            assert (
+                await restored_entry.locator(".history-note-text").text_content()
+                == "First short note"
+            )
+            await restored_entry.get_by_text("Correction history (1)").click()
+            await expect(restored_entry).to_contain_text("Undone")
+            await expect(restored_entry).to_contain_text("Correction history (1)")
+
+            today_entry = page.get_by_role(
+                "article", name=f"Completion {today.strftime('%b %-d, %Y')}"
+            )
+            assert (
+                await today_entry.locator(".history-note-text").text_content()
+                == initial_note
+            )
+            await expect(today_entry.locator(".badge-edited")).to_have_count(0)
+            assert await page.get_by_role(
+                "region", name="Task summary"
+            ).inner_text() == summary_before
+
+            for width in (1280, 390, 320):
+                await page.set_viewport_size({"width": width, "height": 900})
+                await assert_no_document_overflow(page, ("task detail", width))
+                await assert_containers_no_overflow(
+                    page,
+                    [
+                        ".history-card",
+                        ".history-note",
+                        ".history-note-text",
+                        ".revision-history",
+                        ".revision-list",
+                    ],
+                    ("task detail", width),
+                )
+            await page.set_viewport_size({"width": 1280, "height": 900})
+
+            await page.get_by_role("link", name="Tasks", exact=True).click()
+            await expect(page).to_have_url(f"{base_url}/")
+            await page.get_by_role("article", name="Other task").get_by_role(
+                "button", name="Log done today"
+            ).click()
+            await expect(page.locator(".messages")).to_contain_text(
+                "Completion recorded for Other task."
+            )
+            await page.get_by_role("link", name="Calendar").click()
+            await expect(
+                page.get_by_role("heading", name="Calendar", exact=True)
+            ).to_be_visible()
+
+            calendar_grid = page.locator(".calendar-grid")
+            calendar_main = page.locator(".calendar-main")
+            legend = page.locator(".calendar-legend")
+            await expect(legend).to_contain_text("Has note")
+            await expect(legend.locator(".calendar-legend-chip.is-note")).to_be_visible()
+            noted_link = calendar_grid.get_by_role(
+                "link", name="Completed: Maki bath Has note", exact=True
+            ).first
+            await expect(noted_link).to_be_visible()
+            noted_indicator = noted_link.locator("..").locator(".calendar-entry-note")
+            await expect(noted_indicator).to_be_visible()
+            await expect(noted_indicator.locator("svg")).to_have_attribute(
+                "aria-hidden", "true"
+            )
+            await expect(
+                noted_indicator.locator(".visually-hidden")
+            ).to_have_text("Has note")
+            other_link = calendar_grid.get_by_role(
+                "link", name="Completed: Other task", exact=True
+            )
+            await expect(other_link).to_be_visible()
+            await expect(
+                other_link.locator("..").locator(".calendar-entry-note")
+            ).to_have_count(0)
+            calendar_text = await calendar_main.inner_text()
+            for hidden_text in (phrase, "First short note", "Second short note"):
+                assert hidden_text not in calendar_text
+
+            for width in (1280, 390, 320):
+                await page.set_viewport_size({"width": width, "height": 900})
+                await assert_no_document_overflow(page, ("calendar", width))
+                await assert_containers_no_overflow(
+                    page,
+                    [
+                        ".calendar-main",
+                        ".calendar-grid-wrap",
+                        ".calendar-agenda",
+                        ".calendar-entry-link",
+                        ".calendar-entry-content",
+                    ],
+                    ("calendar", width),
+                )
+
+            await page.set_viewport_size({"width": 390, "height": 844})
+            await expect(calendar_grid).not_to_be_visible()
+            agenda = page.locator(".calendar-agenda")
+            await expect(agenda).to_be_visible()
+            mobile_link = agenda.get_by_role(
+                "link", name="Completed: Maki bath Has note", exact=True
+            ).first
+            await expect(mobile_link).to_be_visible()
+            mobile_indicator = mobile_link.locator("..").locator(
+                ".calendar-entry-note"
+            )
+            await expect(mobile_indicator).to_be_visible()
+            await expect(mobile_indicator.locator("svg")).to_have_attribute(
+                "aria-hidden", "true"
+            )
+            await expect(
+                mobile_indicator.locator(".visually-hidden")
+            ).to_have_text("Has note")
+            assert phrase not in await agenda.inner_text()
+
+            await page.reload()
+            await expect(
+                page.locator(".calendar-agenda").get_by_role(
+                    "link", name="Completed: Maki bath Has note", exact=True
+                ).first
+            ).to_be_visible()
+            await expect(
+                page.locator(".calendar-legend-chip.is-note")
+            ).to_be_visible()
+            await page.locator(".calendar-agenda").get_by_role(
+                "link", name="Completed: Maki bath Has note", exact=True
+            ).first.click()
+            await expect(
+                page.get_by_role("heading", name="Maki bath", exact=True)
+            ).to_be_visible()
+            note_texts = await page.locator(".history-note-text").all_text_contents()
+            assert initial_note in note_texts
+            assert "First short note" in note_texts
+            await page.reload()
+            await expect(
+                page.get_by_role("heading", name="Maki bath", exact=True)
+            ).to_be_visible()
+            note_texts = await page.locator(".history-note-text").all_text_contents()
+            assert initial_note in note_texts
+            assert "First short note" in note_texts
+        finally:
+            await browser.close()
+
+
+async def completion_notes_long_wrapping_mobile_and_200_percent(base_url):
+    today = timezone.localdate()
+    long_old = (
+        "OLD_NOTE_START\n"
+        + "A" * 250
+        + "\n"
+        + ("old detail text " * 100)
+        + "OLD_NOTE_END"
+    )
+    long_new = (
+        "NEW_NOTE_START\n"
+        + "B" * 250
+        + "\n"
+        + ("new detail text " * 100)
+        + "NEW_NOTE_END"
+    )
+    assert len(long_old) <= 2000 and len(long_new) <= 2000
+    async with async_playwright() as playwright:
+        browser = await playwright.chromium.launch(headless=True)
+        try:
+            owner = await sync_to_async(User.objects.create_user)(
+                username="long-note-user",
+                password="Sensible-care-pass-42!",
+            )
+            household = await sync_to_async(Household.objects.create)()
+            await sync_to_async(Membership.objects.create)(
+                user=owner, household=household
+            )
+            task = await sync_to_async(Task.objects.create)(
+                household=household,
+                name="Long note task",
+                target_interval_days=7,
+            )
+            completion = await sync_to_async(Completion.objects.create)(
+                task=task,
+                completed_on=today,
+                attributed_to=owner,
+                note=long_new,
+            )
+            await sync_to_async(CompletionRevision.objects.create)(
+                completion=completion,
+                previous_completed_on=today,
+                previous_attributed_to=owner,
+                previous_note=long_old,
+                new_completed_on=today,
+                new_attributed_to=owner,
+                new_note=long_new,
+                changed_by=owner,
+            )
+            detail_path = f"/tasks/{task.pk}/"
+            edit_path = (
+                f"/tasks/{task.pk}/completions/{completion.pk}/edit/"
+            )
+
+            page = await browser.new_page(viewport={"width": 1280, "height": 900})
+            page.set_default_timeout(8000)
+            await page.goto(f"{base_url}/login/")
+            await page.get_by_label("Username").fill("long-note-user")
+            await page.get_by_label("Password").fill("Sensible-care-pass-42!")
+            await page.get_by_role("button", name="Sign in").click()
+            await expect(page).to_have_url(f"{base_url}/")
+
+            for width in (1280, 390, 320):
+                await page.set_viewport_size({"width": width, "height": 900})
+                await page.goto(f"{base_url}{detail_path}")
+                note_text = page.locator(".history-note-text")
+                await expect(note_text).to_be_visible()
+                assert await note_text.text_content() == long_new
+                assert await note_text.evaluate(
+                    """(el) => {
+                        const style = getComputedStyle(el);
+                        return style.whiteSpace === "pre-wrap"
+                            && style.overflowWrap === "anywhere";
+                    }"""
+                ), ("note styles", width)
+                await assert_no_document_overflow(page, ("long detail", width))
+                await assert_containers_no_overflow(
+                    page,
+                    [
+                        ".history-card",
+                        ".history-note",
+                        ".history-note-text",
+                        ".revision-history",
+                        ".revision-list",
+                        ".revision-note-change",
+                    ],
+                    ("long detail", width),
+                )
+                await page.locator(".revision-history > summary").click()
+                previews = await page.locator(".revision-note-preview").all_text_contents()
+                assert len(previews) == 2, previews
+                for preview in previews:
+                    assert len(preview) <= 80, preview
+                    assert "…" in preview, preview
+                    assert "OLD_NOTE_END" not in preview
+                    assert "NEW_NOTE_END" not in preview
+                full_details = page.locator("details.revision-note-full")
+                await expect(full_details).to_be_visible()
+                await full_details.locator("summary").click()
+                full_texts = full_details.locator(".revision-note-full-text")
+                await expect(full_texts).to_have_count(2)
+                assert await full_texts.nth(0).text_content() == long_old
+                assert await full_texts.nth(1).text_content() == long_new
+                assert await full_texts.first.evaluate(
+                    """(el) => {
+                        const style = getComputedStyle(el);
+                        return style.whiteSpace === "pre-wrap"
+                            && style.overflowWrap === "anywhere";
+                    }"""
+                ), ("full note styles", width)
+                await assert_no_document_overflow(page, ("long detail full", width))
+                await assert_containers_no_overflow(
+                    page,
+                    [
+                        ".history-card",
+                        ".history-note",
+                        ".history-note-text",
+                        ".revision-note-full",
+                        ".revision-note-full-text",
+                    ],
+                    ("long detail full", width),
+                )
+
+                await page.goto(f"{base_url}{edit_path}")
+                textarea = page.get_by_label("Note (optional)")
+                await expect(textarea).to_have_value(long_new)
+                box = await textarea.bounding_box()
+                assert box is not None
+                assert box["x"] >= -1 and box["x"] + box["width"] <= width + 1, (
+                    "textarea bounds",
+                    width,
+                    box,
+                )
+                await assert_no_document_overflow(page, ("long form", width))
+                await assert_containers_no_overflow(
+                    page,
+                    [".form-card", ".field"],
+                    ("long form", width),
+                )
+
+                await page.goto(f"{base_url}/calendar/")
+                await expect(
+                    page.get_by_role("heading", name="Calendar", exact=True)
+                ).to_be_visible()
+                calendar_text = await page.locator(".calendar-main").inner_text()
+                assert "OLD_NOTE_END" not in calendar_text
+                assert "NEW_NOTE_END" not in calendar_text
+                assert "A" * 250 not in calendar_text
+                assert "B" * 250 not in calendar_text
+                await assert_no_document_overflow(page, ("long calendar", width))
+                await assert_containers_no_overflow(
+                    page,
+                    [
+                        ".calendar-main",
+                        ".calendar-grid-wrap",
+                        ".calendar-agenda",
+                        ".calendar-entry-link",
+                        ".calendar-entry-content",
+                    ],
+                    ("long calendar", width),
+                )
+
+            await page.set_viewport_size({"width": 1280, "height": 800})
+
+            await page.goto(f"{base_url}{detail_path}")
+            await page.locator(".revision-history > summary").click()
+            await page.locator("details.revision-note-full > summary").click()
+            await page.evaluate(
+                """() => { document.documentElement.style.fontSize = "200%"; }"""
+            )
+            await page.evaluate(
+                "() => new Promise((resolve) => requestAnimationFrame(() => resolve()))"
+            )
+            await assert_no_document_overflow(page, "200% long detail")
+            await assert_containers_no_overflow(
+                page,
+                [
+                    ".history-card",
+                    ".history-note",
+                    ".history-note-text",
+                    ".revision-note-change",
+                    ".revision-note-full",
+                    ".revision-note-full-text",
+                ],
+                "200% long detail",
+            )
+
+            await page.goto(f"{base_url}{edit_path}")
+            await page.evaluate(
+                """() => { document.documentElement.style.fontSize = "200%"; }"""
+            )
+            await page.evaluate(
+                "() => new Promise((resolve) => requestAnimationFrame(() => resolve()))"
+            )
+            await assert_no_document_overflow(page, "200% long form")
+            await assert_containers_no_overflow(
+                page,
+                [".form-card", ".field"],
+                "200% long form",
+            )
+
+            await page.goto(f"{base_url}/calendar/")
+            await page.evaluate(
+                """() => { document.documentElement.style.fontSize = "200%"; }"""
+            )
+            await page.evaluate(
+                "() => new Promise((resolve) => requestAnimationFrame(() => resolve()))"
+            )
+            await assert_no_document_overflow(page, "200% long calendar")
+            await expect(page.locator(".calendar-grid-wrap")).to_be_hidden()
+            await expect(page.locator(".calendar-agenda")).to_be_visible()
+            await assert_containers_no_overflow(
+                page,
+                [
+                    ".calendar-main",
+                    ".calendar-agenda",
+                    ".calendar-entry-link",
+                    ".calendar-entry-content",
+                ],
+                "200% long calendar",
+            )
+        finally:
+            await browser.close()
+
+
 class HomeCycleBrowserTests(StaticLiveServerTestCase):
     def test_new_member_can_create_account_and_open_empty_household(self):
         async_to_sync(sign_up_and_open_household)(self.live_server_url)
@@ -2520,3 +3114,13 @@ class HomeCycleBrowserTests(StaticLiveServerTestCase):
 
     def test_coarse_pointer_task_title_target(self):
         async_to_sync(coarse_pointer_task_title_target)(self.live_server_url)
+
+    def test_completion_notes_create_edit_undo_and_calendar_indicator(self):
+        async_to_sync(
+            completion_notes_create_edit_undo_and_calendar_indicator
+        )(self.live_server_url)
+
+    def test_completion_notes_long_wrapping_mobile_and_200_percent(self):
+        async_to_sync(
+            completion_notes_long_wrapping_mobile_and_200_percent
+        )(self.live_server_url)

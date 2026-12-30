@@ -110,6 +110,11 @@
                     <span class="calendar-legend-chip is-archived"><span class="calendar-entry-icon" aria-hidden="true">{% include "households/_icon.html" with icon="archive" %}</span><span>Archived</span></span>
                 </li>
             {% endif %}
+            {% if has_note_entries %}
+                <li class="calendar-legend-item">
+                    <span class="calendar-legend-chip is-note"><span class="calendar-entry-icon" aria-hidden="true">{% include "households/_icon.html" with icon="note" %}</span><span>Has note</span></span>
+                </li>
+            {% endif %}
         </ul>
 
         {% if current_month_url %}

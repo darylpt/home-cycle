@@ -1440,3 +1440,69 @@ class TokenContrastAndCssGuardTests(TestCase):
         self.assertIn(".required-mark", css)
         self.assertIn(".empty-state {\n    width: 100%;\n    max-width: 34rem;", css)
         self.assertIn(".auth-card, .form-card {\n    width: min(100%, 560px);", css)
+
+    def test_completion_note_css_guardrails_and_markup_safety(self):
+        css = self._css()
+        self.assertIn(
+            ".field textarea { min-height: 6.5rem; line-height: 1.5; resize: vertical; }",
+            css,
+        )
+        note_text_rule = self._rule(css, ".history-card .history-note-text")
+        self.assertIn("white-space: pre-wrap;", note_text_rule)
+        self.assertIn("overflow-wrap: anywhere;", note_text_rule)
+        self.assertIn("min-width: 0;", note_text_rule)
+        self.assertIn(
+            "background: var(--canvas);",
+            self._rule(css, ".history-note"),
+        )
+        note_change_rule = self._rule(css, ".revision-note-change")
+        self.assertIn("flex-wrap: wrap;", note_change_rule)
+        self.assertIn("overflow-wrap: anywhere;", note_change_rule)
+        self.assertIn(
+            "margin-top: 0.25rem;",
+            self._rule(css, ".revision-note-full"),
+        )
+        self.assertIn(
+            ".revision-note-full > summary { min-height: 44px; }",
+            css.replace("\n", " "),
+        )
+        full_text_rule = self._rule(css, ".revision-note-full-text")
+        self.assertIn("white-space: pre-wrap;", full_text_rule)
+        self.assertIn("overflow-wrap: anywhere;", full_text_rule)
+        self.assertIn("font-size: 0.82rem;", full_text_rule)
+        indicator_rule = self._rule(css, ".calendar-entry-note")
+        self.assertIn("display: inline-flex;", indicator_rule)
+        self.assertIn("flex: 0 0 auto;", indicator_rule)
+        self.assertIn(
+            "width: 0.8rem;",
+            self._rule(css, ".calendar-entry-note .icon"),
+        )
+        legend_rule = self._rule(css, ".calendar-legend-chip.is-note")
+        self.assertIn("border: 1px solid var(--line);", legend_rule)
+        self.assertIn("border-left: 3px solid var(--line-strong);", legend_rule)
+        self.assertIn("background: var(--paper);", legend_rule)
+
+        templates_dir = (
+            Path(__file__).resolve().parents[1] / "templates" / "households"
+        )
+        for name in (
+            "task_detail.html",
+            "calendar.html",
+            "_calendar_entry.html",
+            "_icon.html",
+        ):
+            markup = (templates_dir / name).read_text(encoding="utf-8")
+            self.assertNotIn("style=", markup, name)
+            self.assertNotIn("<script", markup, name)
+        task_detail = (templates_dir / "task_detail.html").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("{{ completion.note }}", task_detail)
+        self.assertNotIn("{{ completion.note|", task_detail)
+        self.assertNotIn("{{ revision.previous_note|safe", task_detail)
+        self.assertNotIn("{{ revision.new_note|safe", task_detail)
+        calendar_entry = (templates_dir / "_calendar_entry.html").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("Has note", calendar_entry)
+        self.assertNotIn("completion.note", calendar_entry)

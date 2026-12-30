@@ -5,6 +5,10 @@ from django.db import IntegrityError, models, transaction
 from django.db.models import Q
 
 
+COMPLETION_NOTE_MAX_LENGTH = 2000
+COMPLETION_NOTE_PREVIEW_LENGTH = 80
+
+
 class Household(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
 
@@ -213,6 +217,11 @@ class Completion(models.Model):
         blank=True,
         related_name="attributed_completions",
     )
+    note = models.TextField(
+        blank=True,
+        default="",
+        max_length=COMPLETION_NOTE_MAX_LENGTH,
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -224,6 +233,20 @@ class Completion(models.Model):
                 name="one_completion_per_task_date",
             )
         ]
+
+    def clean(self):
+        self.note = (self.note or "").strip()
+        if len(self.note) > COMPLETION_NOTE_MAX_LENGTH:
+            raise ValidationError(
+                {
+                    "note": f"Ensure this value has at most "
+                    f"{COMPLETION_NOTE_MAX_LENGTH} characters."
+                }
+            )
+
+    def save(self, *args, **kwargs):
+        self.clean()
+        return super().save(*args, **kwargs)
 
 
 class CompletionRevision(models.Model):
@@ -248,6 +271,16 @@ class CompletionRevision(models.Model):
         blank=True,
         related_name="+",
     )
+    previous_note = models.TextField(
+        blank=True,
+        default="",
+        max_length=COMPLETION_NOTE_MAX_LENGTH,
+    )
+    new_note = models.TextField(
+        blank=True,
+        default="",
+        max_length=COMPLETION_NOTE_MAX_LENGTH,
+    )
     changed_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,
@@ -259,6 +292,19 @@ class CompletionRevision(models.Model):
 
     class Meta:
         ordering = ("-created_at", "-pk")
+
+    @property
+    def note_changed(self):
+        return self.previous_note != self.new_note
+
+    @property
+    def has_long_note_change(self):
+        return any(
+            len(note) > COMPLETION_NOTE_PREVIEW_LENGTH
+            or "\n" in note
+            or "\r" in note
+            for note in (self.previous_note, self.new_note)
+        )
 
 
 class Invitation(models.Model):

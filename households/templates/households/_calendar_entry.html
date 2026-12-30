@@ -4,6 +4,7 @@
         <span class="calendar-entry-content">
             <span class="visually-hidden">{% if entry.kind == "completed" %}Completed{% else %}Suggested estimate{% endif %}: </span>
             <span class="calendar-entry-title">{{ entry.task.name }}</span>
+            {% if entry.kind == "completed" and entry.has_note %}<span class="calendar-entry-note">{% include "households/_icon.html" with icon="note" %}<span class="visually-hidden">Has note</span></span>{% endif %}
             {% if entry.archived %}<span class="calendar-entry-archived">{% include "households/_icon.html" with icon="archive" %}<span>Archived</span></span>{% endif %}
         </span>
     </a>

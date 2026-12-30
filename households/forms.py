@@ -5,7 +5,7 @@ from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.utils import timezone
 
-from .models import Completion, Task, TaskCategory
+from .models import COMPLETION_NOTE_MAX_LENGTH, Completion, Task, TaskCategory
 
 
 class AccessibleFormMixin:
@@ -182,10 +182,19 @@ class CompletionForm(AccessibleFormMixin, forms.ModelForm):
         label="Completed by",
         empty_label="Unattributed",
     )
+    note = forms.CharField(
+        label="Note (optional)",
+        required=False,
+        max_length=COMPLETION_NOTE_MAX_LENGTH,
+        help_text=(
+            "Optional context to remember, such as vet instructions or what happened."
+        ),
+        widget=forms.Textarea(attrs={"rows": 3}),
+    )
 
     class Meta:
         model = Completion
-        fields = ("completed_on", "attributed_to")
+        fields = ("completed_on", "attributed_to", "note")
         labels = {"completed_on": "Completion date"}
         widgets = {"completed_on": forms.DateInput(attrs={"type": "date"})}
 
@@ -213,6 +222,9 @@ class CompletionForm(AccessibleFormMixin, forms.ModelForm):
         if completed_on > timezone.localdate():
             raise ValidationError("Completion date cannot be in the future.")
         return completed_on
+
+    def clean_note(self):
+        return (self.cleaned_data.get("note") or "").strip()
 
     def clean(self):
         cleaned_data = super().clean()

@@ -1,9 +1,18 @@
+from datetime import date
+
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
 from django.test import TestCase
 
 from households.forms import TaskForm
-from households.models import Household, Task, TaskCategory
+from households.models import (
+    COMPLETION_NOTE_MAX_LENGTH,
+    Completion,
+    CompletionRevision,
+    Household,
+    Task,
+    TaskCategory,
+)
 
 
 class TaskCategoryTests(TestCase):
@@ -149,6 +158,121 @@ class TaskCategoryTests(TestCase):
         task = Task.objects.create(household=self.household, name="Unsorted task")
 
         self.assertIsNone(task.category)
+
+
+class CompletionNoteModelTests(TestCase):
+    def setUp(self):
+        self.household = Household.objects.create()
+        self.task = Task.objects.create(household=self.household, name="Care")
+
+    def test_default_note_is_blank(self):
+        completion = Completion.objects.create(
+            task=self.task,
+            completed_on=date(2026, 1, 1),
+        )
+        self.assertEqual(completion.note, "")
+
+    def test_save_normalizes_whitespace_and_preserves_internal_line_breaks(self):
+        completion = Completion(
+            task=self.task,
+            completed_on=date(2026, 1, 1),
+            note="  Vet said:\n  rest 2 days\n\nBring meds  ",
+        )
+        completion.save()
+        completion.refresh_from_db()
+        self.assertEqual(
+            completion.note,
+            "Vet said:\n  rest 2 days\n\nBring meds",
+        )
+
+        blank = Completion.objects.create(
+            task=self.task,
+            completed_on=date(2026, 1, 2),
+            note=" \t\n ",
+        )
+        blank.refresh_from_db()
+        self.assertEqual(blank.note, "")
+
+    def test_full_clean_allows_max_length_and_rejects_over_limit(self):
+        max_note = Completion(
+            task=self.task,
+            completed_on=date(2026, 1, 1),
+            note="a" * COMPLETION_NOTE_MAX_LENGTH,
+        )
+        max_note.full_clean()
+        max_note.save()
+        max_note.refresh_from_db()
+        self.assertEqual(len(max_note.note), COMPLETION_NOTE_MAX_LENGTH)
+
+        too_long = Completion(
+            task=self.task,
+            completed_on=date(2026, 1, 2),
+            note="b" * (COMPLETION_NOTE_MAX_LENGTH + 1),
+        )
+        with self.assertRaises(ValidationError) as context:
+            too_long.full_clean()
+        self.assertIn("note", context.exception.message_dict)
+        self.assertIn(
+            f"at most {COMPLETION_NOTE_MAX_LENGTH} characters",
+            context.exception.message_dict["note"][0],
+        )
+        with self.assertRaises(ValidationError):
+            too_long.save()
+        self.assertFalse(
+            Completion.objects.filter(completed_on=date(2026, 1, 2)).exists()
+        )
+
+    def test_revision_note_defaults_and_change_properties(self):
+        completion = Completion.objects.create(
+            task=self.task,
+            completed_on=date(2026, 1, 1),
+        )
+        legacy = CompletionRevision.objects.create(
+            completion=completion,
+            previous_completed_on=date(2026, 1, 1),
+            new_completed_on=date(2026, 1, 1),
+        )
+        self.assertEqual(legacy.previous_note, "")
+        self.assertEqual(legacy.new_note, "")
+        self.assertFalse(legacy.note_changed)
+        self.assertFalse(legacy.has_long_note_change)
+
+        short_change = CompletionRevision(
+            completion=completion,
+            previous_completed_on=date(2026, 1, 1),
+            new_completed_on=date(2026, 1, 1),
+            previous_note="Old",
+            new_note="New",
+        )
+        self.assertTrue(short_change.note_changed)
+        self.assertFalse(short_change.has_long_note_change)
+
+        same_note = CompletionRevision(
+            completion=completion,
+            previous_completed_on=date(2026, 1, 1),
+            new_completed_on=date(2026, 1, 1),
+            previous_note="Same",
+            new_note="Same",
+        )
+        self.assertFalse(same_note.note_changed)
+
+        long_change = CompletionRevision(
+            completion=completion,
+            previous_completed_on=date(2026, 1, 1),
+            new_completed_on=date(2026, 1, 1),
+            previous_note="Old",
+            new_note="L" * 81,
+        )
+        self.assertTrue(long_change.has_long_note_change)
+
+        newline_change = CompletionRevision(
+            completion=completion,
+            previous_completed_on=date(2026, 1, 1),
+            new_completed_on=date(2026, 1, 1),
+            previous_note="Line one\nLine two",
+            new_note="Short",
+        )
+        self.assertTrue(newline_change.has_long_note_change)
 
 
 class TaskFormClassificationTests(TestCase):

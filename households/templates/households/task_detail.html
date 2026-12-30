@@ -59,6 +59,12 @@
                     <div class="history-card-main">
                         <h3 id="completion-title-{{ completion.pk }}">Completion <time datetime="{{ completion.completed_on|date:'Y-m-d' }}">{{ completion.completed_on|date:"M j, Y" }}</time> {% if completion.has_revisions %}<span class="badge badge-edited">Edited</span>{% endif %}</h3>
                         <p>Completed by {{ completion.attributed_to.username|default:"Unattributed" }}</p>
+                        {% if completion.note %}
+                            <div class="history-note">
+                                <p class="history-note-label">Note</p>
+                                <p class="history-note-text">{{ completion.note }}</p>
+                            </div>
+                        {% endif %}
                         {% if completion.has_revisions %}
                             <details class="revision-history">
                                 <summary>Correction history ({{ completion.visible_revisions|length }})</summary>
@@ -73,6 +79,27 @@
                                                 </span>
                                                 {% if revision.undone_at %}<span class="badge revision-undone">Undone</span>{% endif %}
                                             </p>
+                                            {% if revision.note_changed %}
+                                                <p class="revision-note-change">
+                                                    <span class="revision-note-label">Note:</span>
+                                                    {% if revision.previous_note %}<span class="revision-note-preview">{{ revision.previous_note|truncatechars:80 }}</span>{% else %}<span class="revision-note-empty">No note</span>{% endif %}
+                                                    <span aria-hidden="true">&rarr;</span><span class="visually-hidden"> changed to </span>
+                                                    {% if revision.new_note %}<span class="revision-note-preview">{{ revision.new_note|truncatechars:80 }}</span>{% else %}<span class="revision-note-empty">No note</span>{% endif %}
+                                                </p>
+                                                {% if revision.has_long_note_change %}
+                                                    <details class="revision-note-full">
+                                                        <summary>Show full note change</summary>
+                                                        <div class="revision-note-full-block">
+                                                            <p class="revision-note-full-label">Previous note</p>
+                                                            {% if revision.previous_note %}<p class="revision-note-full-text">{{ revision.previous_note }}</p>{% else %}<p class="revision-note-full-empty">No note</p>{% endif %}
+                                                        </div>
+                                                        <div class="revision-note-full-block">
+                                                            <p class="revision-note-full-label">New note</p>
+                                                            {% if revision.new_note %}<p class="revision-note-full-text">{{ revision.new_note }}</p>{% else %}<p class="revision-note-full-empty">No note</p>{% endif %}
+                                                        </div>
+                                                    </details>
+                                                {% endif %}
+                                            {% endif %}
                                             <p class="revision-meta">Changed by {{ revision.changed_by.username|default:"Unknown" }} · <time datetime="{{ revision.created_at|date:'c' }}">{{ revision.created_at|date:"M j, Y g:i A" }}</time></p>
                                         </li>
                                     {% endfor %}

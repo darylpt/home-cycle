@@ -19,7 +19,7 @@ from households.models import (
     Task,
     TaskCategory,
 )
-from households.views import calendar_query, month_from_query
+from households.views import add_task_summary, calendar_query, month_from_query
 
 
 class Slice2BaseTestCase(TestCase):
@@ -279,6 +279,610 @@ class CompletionAuditAndNoOpTests(Slice2BaseTestCase):
         self.assertContains(response, 'class="message message-info"')
         self.assertContains(response, "No changes to save.")
         self.assertFalse(CompletionRevision.objects.exists())
+
+
+class CompletionNoteFormAndHistoryTests(Slice2BaseTestCase):
+    def setUp(self):
+        super().setUp()
+        self.create_url = reverse("completion_create", args=[self.task.pk])
+
+    def test_completion_create_and_edit_forms_render_accessible_optional_textarea(self):
+        create_response = self.client.get(self.create_url)
+        self.assertEqual(create_response.status_code, 200)
+        html = create_response.content.decode()
+        self.assertIn('<label for="id_note">Note (optional)</label>', html)
+        self.assertIn('id="id_note_helptext"', html)
+        self.assertIn(
+            "Optional context to remember, such as vet instructions or what happened.",
+            html,
+        )
+        self.assertIn('aria-describedby="id_note_helptext"', html)
+        self.assertRegex(html, r'<textarea[^>]*name="note"[^>]*rows="3"')
+        self.assertRegex(html, r'<textarea[^>]*maxlength="2000"')
+        note_row = html.split('<label for="id_note">', 1)[1].split("</div>", 1)[0]
+        self.assertNotIn("required-mark", note_row)
+        date_row = html.split('<label for="id_completed_on">', 1)[1].split("</div>", 1)[0]
+        self.assertIn("required-mark", date_row)
+        self.assertIn("Required", date_row)
+        self.assertNotIn("style=", html)
+
+        completion = Completion.objects.create(
+            task=self.task,
+            completed_on=self.today,
+            note="Saved note",
+        )
+        edit_response = self.client.get(
+            reverse("completion_edit", args=[self.task.pk, completion.pk])
+        )
+        self.assertEqual(edit_response.status_code, 200)
+        edit_html = edit_response.content.decode()
+        self.assertIn('<label for="id_note">Note (optional)</label>', edit_html)
+        self.assertRegex(edit_html, r"<textarea[^>]*>\s*Saved note</textarea>")
+        self.assertIn(
+            "Adjust the date, attribution, or note for this completion.",
+            edit_html,
+        )
+
+    def test_create_stores_normalized_note_and_preserves_safe_next(self):
+        older = self.today - timedelta(days=1)
+        next_url = "/calendar/?month=2026-01"
+        response = self.client.post(
+            self.create_url,
+            {
+                "completed_on": older.isoformat(),
+                "attributed_to": str(self.user.pk),
+                "note": "  Vet said:\n  rest 2 days\n\nBring meds  ",
+                "next": next_url,
+            },
+        )
+        self.assertRedirects(response, next_url)
+        completion = Completion.objects.get(task=self.task, completed_on=older)
+        self.assertEqual(
+            completion.note,
+            "Vet said:\n  rest 2 days\n\nBring meds",
+        )
+        self.assertEqual(completion.attributed_to, self.user)
+
+        older_two = self.today - timedelta(days=2)
+        blank_response = self.client.post(
+            self.create_url,
+            {
+                "completed_on": older_two.isoformat(),
+                "attributed_to": "",
+                "note": " \t\n ",
+            },
+        )
+        self.assertRedirects(
+            blank_response,
+            reverse("task_detail", args=[self.task.pk]),
+        )
+        blank_completion = Completion.objects.get(
+            task=self.task,
+            completed_on=older_two,
+        )
+        self.assertEqual(blank_completion.note, "")
+
+    def test_note_validation_max_length_and_existing_rules_unchanged(self):
+        older = self.today - timedelta(days=1)
+        too_long = self.client.post(
+            self.create_url,
+            {
+                "completed_on": older.isoformat(),
+                "attributed_to": "",
+                "note": "x" * 2001,
+            },
+        )
+        self.assertEqual(too_long.status_code, 200)
+        self.assertIn("note", too_long.context["form"].errors)
+        self.assertIn(
+            "at most 2000 characters",
+            too_long.context["form"].errors["note"][0],
+        )
+        html = too_long.content.decode()
+        self.assertIn('id="id_note_error"', html)
+        self.assertIn(
+            'aria-describedby="id_note_helptext id_note_error"',
+            html,
+        )
+        self.assertRegex(html, r'<textarea[^>]*aria-invalid="true"')
+        self.assertLess(
+            html.index('id="id_note_error"'),
+            html.index('id="id_note_helptext"'),
+        )
+        self.assertFalse(Completion.objects.exists())
+
+        duplicate = self.client.post(
+            self.create_url,
+            {
+                "completed_on": self.today.isoformat(),
+                "attributed_to": "",
+                "note": "Duplicate date note",
+            },
+        )
+        self.assertRedirects(
+            duplicate,
+            reverse("task_detail", args=[self.task.pk]),
+        )
+        duplicate_response = self.client.post(
+            self.create_url,
+            {
+                "completed_on": self.today.isoformat(),
+                "attributed_to": "",
+                "note": "Another duplicate date note",
+            },
+        )
+        self.assertEqual(duplicate_response.status_code, 200)
+        self.assertEqual(
+            duplicate_response.context["form"].errors["completed_on"],
+            ["A completion already exists on this date."],
+        )
+        self.assertEqual(self.task.completions.count(), 1)
+        self.assertEqual(self.task.completions.get().note, "Duplicate date note")
+
+        future_response = self.client.post(
+            self.create_url,
+            {
+                "completed_on": (self.today + timedelta(days=1)).isoformat(),
+                "attributed_to": "",
+                "note": "Future note",
+            },
+        )
+        self.assertEqual(future_response.status_code, 200)
+        self.assertEqual(
+            future_response.context["form"].errors["completed_on"],
+            ["Completion date cannot be in the future."],
+        )
+        self.assertEqual(self.task.completions.count(), 1)
+
+        other_user = User.objects.create_user(username="other-note-member")
+        other_household = Household.objects.create()
+        Membership.objects.create(user=other_user, household=other_household)
+        attribution_response = self.client.post(
+            self.create_url,
+            {
+                "completed_on": (self.today - timedelta(days=3)).isoformat(),
+                "attributed_to": str(other_user.pk),
+                "note": "Another household attribution",
+            },
+        )
+        self.assertEqual(attribution_response.status_code, 200)
+        self.assertIn("attributed_to", attribution_response.context["form"].errors)
+        self.assertEqual(self.task.completions.count(), 1)
+
+    def test_noop_edit_with_normalized_same_note_creates_no_revision(self):
+        completion = Completion.objects.create(
+            task=self.task,
+            completed_on=self.today,
+            attributed_to=self.user,
+            note="Keep note",
+        )
+        response = self.client.post(
+            reverse("completion_edit", args=[self.task.pk, completion.pk]),
+            {
+                "completed_on": self.today.isoformat(),
+                "attributed_to": str(self.user.pk),
+                "note": "  Keep note \n",
+            },
+            follow=True,
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'class="message message-info"')
+        self.assertContains(response, "No changes to save.")
+        self.assertFalse(CompletionRevision.objects.exists())
+        completion.refresh_from_db()
+        self.assertEqual(completion.note, "Keep note")
+
+    def test_note_only_edit_creates_revision_and_history(self):
+        completion = Completion.objects.create(
+            task=self.task,
+            completed_on=self.today,
+            attributed_to=self.user,
+            note="Old note",
+        )
+        edit_url = reverse("completion_edit", args=[self.task.pk, completion.pk])
+        response = self.client.post(
+            edit_url,
+            {
+                "completed_on": self.today.isoformat(),
+                "attributed_to": str(self.user.pk),
+                "note": "New note",
+            },
+            follow=True,
+        )
+        self.assertContains(response, "Completion corrected.")
+        completion.refresh_from_db()
+        self.assertEqual(completion.note, "New note")
+        self.assertEqual(completion.completed_on, self.today)
+        self.assertEqual(completion.attributed_to, self.user)
+        revision = CompletionRevision.objects.get(completion=completion)
+        self.assertEqual(revision.previous_note, "Old note")
+        self.assertEqual(revision.new_note, "New note")
+        self.assertEqual(revision.previous_completed_on, self.today)
+        self.assertEqual(revision.new_completed_on, self.today)
+        self.assertTrue(revision.note_changed)
+        self.assertFalse(revision.has_long_note_change)
+
+        detail = self.client.get(reverse("task_detail", args=[self.task.pk]))
+        html = detail.content.decode()
+        self.assertIn("Edited", html)
+        self.assertIn("Correction history (1)", html)
+        self.assertIn('class="revision-note-change"', html)
+        self.assertIn('<span class="revision-note-label">Note:</span>', html)
+        self.assertIn('<span class="revision-note-preview">Old note</span>', html)
+        self.assertIn('<span class="revision-note-preview">New note</span>', html)
+        self.assertIn('<span class="visually-hidden"> changed to </span>', html)
+        self.assertNotIn("Show full note change", html)
+        self.assertIn('<p class="history-note-text">New note</p>', html)
+        self.assertNotIn("Old note", html.split('class="history-note"', 1)[1].split("</div>", 1)[0])
+        self.assertNotIn("style=", html)
+
+    def test_date_or_attribution_only_revision_has_no_note_change_line(self):
+        completion = Completion.objects.create(
+            task=self.task,
+            completed_on=self.today,
+            attributed_to=self.user,
+            note="Same note",
+        )
+        older = self.today - timedelta(days=2)
+        self.client.post(
+            reverse("completion_edit", args=[self.task.pk, completion.pk]),
+            {
+                "completed_on": older.isoformat(),
+                "attributed_to": "",
+                "note": "Same note",
+            },
+        )
+        revision = CompletionRevision.objects.get(completion=completion)
+        self.assertEqual(revision.previous_note, "Same note")
+        self.assertEqual(revision.new_note, "Same note")
+        self.assertFalse(revision.note_changed)
+        detail = self.client.get(reverse("task_detail", args=[self.task.pk]))
+        self.assertNotIn('class="revision-note-change"', detail.content.decode())
+        self.assertNotContains(detail, "Show full note change")
+        self.assertContains(detail, "Same note")
+
+    def test_undo_restores_note_and_legacy_revision_restores_blank_note(self):
+        completion = Completion.objects.create(
+            task=self.task,
+            completed_on=self.today,
+            attributed_to=self.user,
+            note="Original note",
+        )
+        self.client.post(
+            reverse("completion_edit", args=[self.task.pk, completion.pk]),
+            {
+                "completed_on": self.today.isoformat(),
+                "attributed_to": str(self.user.pk),
+                "note": "Updated note",
+            },
+        )
+        revision = CompletionRevision.objects.get(completion=completion)
+        undo_response = self.client.post(
+            reverse(
+                "completion_undo",
+                args=[self.task.pk, completion.pk, revision.pk],
+            ),
+            follow=True,
+        )
+        self.assertContains(undo_response, "Correction undone.")
+        self.assertContains(undo_response, "Undone")
+        self.assertContains(undo_response, "Edited")
+        self.assertContains(undo_response, "Original note")
+        completion.refresh_from_db()
+        revision.refresh_from_db()
+        self.assertEqual(completion.note, "Original note")
+        self.assertEqual(completion.completed_on, self.today)
+        self.assertEqual(completion.attributed_to, self.user)
+        self.assertIsNotNone(revision.undone_at)
+
+        legacy_task = Task.objects.create(household=self.household, name="Legacy note task")
+        legacy_completion = Completion.objects.create(
+            task=legacy_task,
+            completed_on=self.today,
+            attributed_to=self.user,
+            note="Current note",
+        )
+        legacy_revision = CompletionRevision.objects.create(
+            completion=legacy_completion,
+            previous_completed_on=self.today - timedelta(days=1),
+            previous_attributed_to=None,
+            new_completed_on=self.today,
+            new_attributed_to=self.user,
+            changed_by=self.user,
+        )
+        legacy_detail = self.client.get(
+            reverse("task_detail", args=[legacy_task.pk])
+        )
+        legacy_html = legacy_detail.content.decode()
+        self.assertIn("Correction history (1)", legacy_html)
+        self.assertNotIn('class="revision-note-change"', legacy_html)
+        self.assertIn("Current note", legacy_html)
+        legacy_undo = self.client.post(
+            reverse(
+                "completion_undo",
+                args=[legacy_task.pk, legacy_completion.pk, legacy_revision.pk],
+            ),
+            follow=True,
+        )
+        self.assertContains(legacy_undo, "Correction undone.")
+        legacy_completion.refresh_from_db()
+        self.assertEqual(legacy_completion.note, "")
+        self.assertEqual(
+            legacy_completion.completed_on,
+            self.today - timedelta(days=1),
+        )
+        self.assertIsNone(legacy_completion.attributed_to_id)
+        detail_after = self.client.get(reverse("task_detail", args=[legacy_task.pk]))
+        self.assertNotIn('class="history-note-text"', detail_after.content.decode())
+
+    def test_detail_escapes_multiline_note_and_omits_blank_notes(self):
+        note = 'Vet visit\n<script>alert("x")</script>\n<b>not bold</b> & text'
+        completion = Completion.objects.create(
+            task=self.task,
+            completed_on=self.today,
+            attributed_to=self.user,
+            note=note,
+        )
+        Completion.objects.create(
+            task=self.task,
+            completed_on=self.today - timedelta(days=1),
+        )
+        response = self.client.get(reverse("task_detail", args=[self.task.pk]))
+        html = response.content.decode()
+        self.assertIn('class="history-note-text"', html)
+        self.assertEqual(html.count('class="history-note"'), 1)
+        self.assertIn(
+            "Vet visit\n&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;\n"
+            "&lt;b&gt;not bold&lt;/b&gt; &amp; text",
+            html,
+        )
+        self.assertNotIn('<script>alert("x")</script>', html)
+        self.assertNotIn("<b>not bold</b>", html)
+        self.assertEqual(html.count("history-note-text"), 1)
+        self.assertIn("Vet visit", html)
+        self.assertIn(completion.completed_on.strftime("%b %-d, %Y"), html)
+
+    def test_long_note_revision_shows_concise_preview_and_full_change(self):
+        completion = Completion.objects.create(
+            task=self.task,
+            completed_on=self.today,
+            attributed_to=self.user,
+            note="Initial short",
+        )
+        long_new = "Long detail line one\n" + "word " * 30 + "END"
+        self.client.post(
+            reverse("completion_edit", args=[self.task.pk, completion.pk]),
+            {
+                "completed_on": self.today.isoformat(),
+                "attributed_to": str(self.user.pk),
+                "note": long_new,
+            },
+        )
+        revision = CompletionRevision.objects.get(completion=completion)
+        self.assertTrue(revision.note_changed)
+        self.assertTrue(revision.has_long_note_change)
+        html = self.client.get(
+            reverse("task_detail", args=[self.task.pk])
+        ).content.decode()
+        self.assertIn('<details class="revision-note-full">', html)
+        self.assertIn("<summary>Show full note change</summary>", html)
+        self.assertIn("Previous note", html)
+        self.assertIn("New note", html)
+        self.assertIn('class="revision-note-full-text"', html)
+        self.assertIn(long_new, html)
+        change_snippet = html.split('class="revision-note-change"', 1)[1].split(
+            "</p>", 1
+        )[0]
+        self.assertIn("Initial short", change_snippet)
+        self.assertIn("…", change_snippet)
+        self.assertNotIn("END", change_snippet)
+
+    def test_newline_short_note_change_still_offers_full_change(self):
+        completion = Completion.objects.create(
+            task=self.task,
+            completed_on=self.today,
+            note="Short",
+        )
+        self.client.post(
+            reverse("completion_edit", args=[self.task.pk, completion.pk]),
+            {
+                "completed_on": self.today.isoformat(),
+                "attributed_to": "",
+                "note": "Line one\nLine two",
+            },
+        )
+        revision = CompletionRevision.objects.get(completion=completion)
+        self.assertTrue(revision.note_changed)
+        self.assertTrue(revision.has_long_note_change)
+        response = self.client.get(reverse("task_detail", args=[self.task.pk]))
+        self.assertContains(response, "Show full note change")
+
+    def test_notes_do_not_change_task_summary_or_enter_schedule(self):
+        dates = [self.today - timedelta(days=12), self.today - timedelta(days=7), self.today]
+        plain_task = Task.objects.create(
+            household=self.household,
+            name="Plain cadence",
+            target_interval_days=4,
+        )
+        noted_task = Task.objects.create(
+            household=self.household,
+            name="Noted cadence",
+            target_interval_days=4,
+        )
+        for day in dates:
+            Completion.objects.create(task=plain_task, completed_on=day)
+            Completion.objects.create(
+                task=noted_task,
+                completed_on=day,
+                attributed_to=self.user,
+                note="Distinctive schedule-hidden note\nsecond line",
+            )
+        add_task_summary(plain_task, dates)
+        add_task_summary(noted_task, dates)
+        for attr in (
+            "completion_date_count",
+            "last_completed_on",
+            "days_since_last_completed",
+            "observed_median_days",
+            "suggested_date",
+        ):
+            self.assertEqual(getattr(noted_task, attr), getattr(plain_task, attr))
+        schedule = self.client.get(reverse("schedule"))
+        self.assertNotContains(schedule, "Distinctive schedule-hidden note")
+        detail = self.client.get(reverse("task_detail", args=[noted_task.pk]))
+        self.assertContains(detail, "Distinctive schedule-hidden note")
+
+    def test_calendar_completed_note_indicator_legend_and_body_absence(self):
+        month_start = (self.today.replace(day=1) - timedelta(days=1)).replace(day=1)
+        self.task.target_interval_days = 5
+        self.task.save(update_fields=("target_interval_days",))
+        Completion.objects.create(
+            task=self.task,
+            completed_on=month_start,
+            note="Unique calendar secret note body",
+        )
+        response = self.client.get(
+            reverse("calendar"),
+            {"month": month_start.strftime("%Y-%m")},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.context["has_note_entries"])
+        entries = [
+            entry for day in response.context["days"] for entry in day["entries"]
+        ]
+        completed = next(entry for entry in entries if entry["kind"] == "completed")
+        self.assertTrue(completed["has_note"])
+        suggested = next(entry for entry in entries if entry["kind"] == "suggested")
+        self.assertFalse(suggested.get("has_note", False))
+        html = response.content.decode()
+        self.assertEqual(html.count('class="calendar-entry-note"'), 2)
+        self.assertRegex(
+            html,
+            r'<span class="calendar-entry-note"><svg class="icon icon-note"[^>]*aria-hidden="true"',
+        )
+        self.assertEqual(html.count('<span class="visually-hidden">Has note</span>'), 2)
+        self.assertIn("calendar-legend-chip is-note", html)
+        self.assertIn("<span>Has note</span>", html)
+        self.assertNotIn("Unique calendar secret note body", html)
+        self.assertNotIn("style=", html)
+
+    def test_calendar_without_notes_has_no_indicator_or_legend_item(self):
+        month_start = (self.today.replace(day=1) - timedelta(days=1)).replace(day=1)
+        self.task.target_interval_days = 5
+        self.task.save(update_fields=("target_interval_days",))
+        Completion.objects.create(task=self.task, completed_on=month_start)
+        response = self.client.get(
+            reverse("calendar"),
+            {"month": month_start.strftime("%Y-%m")},
+        )
+        self.assertFalse(response.context["has_note_entries"])
+        entries = [
+            entry for day in response.context["days"] for entry in day["entries"]
+        ]
+        self.assertTrue(all(not entry.get("has_note") for entry in entries))
+        html = response.content.decode()
+        self.assertNotIn("calendar-entry-note", html)
+        self.assertNotIn("calendar-legend-chip is-note", html)
+        self.assertNotIn("Has note", html)
+        self.assertIn("calendar-legend-chip is-completed", html)
+        self.assertIn("calendar-legend-chip is-suggested", html)
+
+    def test_archived_completion_with_note_keeps_archived_marker_and_indicator(self):
+        month_start = (self.today.replace(day=1) - timedelta(days=1)).replace(day=1)
+        archived = Task.objects.create(
+            household=self.household,
+            name="Archived noted task",
+            archived_at=timezone.now(),
+        )
+        Completion.objects.create(
+            task=archived,
+            completed_on=month_start,
+            note="Archived note body",
+        )
+        response = self.client.get(
+            reverse("calendar"),
+            {"month": month_start.strftime("%Y-%m")},
+        )
+        self.assertTrue(response.context["has_archived_entries"])
+        self.assertTrue(response.context["has_note_entries"])
+        html = response.content.decode()
+        self.assertIn("calendar-entry is-completed is-archived", html)
+        self.assertRegex(
+            html,
+            r'(?s)<li class="calendar-entry is-completed is-archived">.*?'
+            r'<span class="calendar-entry-note">.*?</span>.*?'
+            r'<span class="calendar-entry-archived">.*?Archived.*?</span>.*?</a>',
+        )
+        self.assertIn("calendar-legend-chip is-archived", html)
+        self.assertIn("calendar-legend-chip is-note", html)
+        self.assertNotIn("Archived note body", html)
+
+    def test_calendar_filters_show_note_indicator_only_for_matching_completions(self):
+        month_start = (self.today.replace(day=1) - timedelta(days=1)).replace(day=1)
+        root = TaskCategory.resolve(self.household, "Dogs", None)
+        subcategory = TaskCategory.resolve(self.household, "Dogs", "Bath")
+        other_root = TaskCategory.resolve(self.household, "Cats", None)
+        other_subcategory = TaskCategory.resolve(self.household, "Cats", "Litter")
+        noted_task = Task.objects.create(
+            household=self.household,
+            name="Noted filter task",
+            category=subcategory,
+        )
+        other_task = Task.objects.create(
+            household=self.household,
+            name="Other filter task",
+            category=other_subcategory,
+        )
+        Completion.objects.create(
+            task=noted_task,
+            completed_on=month_start,
+            note="Filtered secret note",
+        )
+        Completion.objects.create(task=other_task, completed_on=month_start)
+        month = month_start.strftime("%Y-%m")
+
+        for filters in (
+            {"task": noted_task.pk},
+            {"category": root.pk},
+            {"category": root.pk, "subcategory": subcategory.pk},
+        ):
+            with self.subTest(filters=filters):
+                response = self.client.get(
+                    reverse("calendar"),
+                    {"month": month, **filters},
+                )
+                self.assertTrue(response.context["has_note_entries"])
+                entries = [
+                    entry
+                    for day in response.context["days"]
+                    for entry in day["entries"]
+                ]
+                self.assertEqual(
+                    [entry["task"].pk for entry in entries],
+                    [noted_task.pk],
+                )
+                self.assertTrue(entries[0]["has_note"])
+                html = response.content.decode()
+                self.assertEqual(html.count('class="calendar-entry-note"'), 2)
+                self.assertIn("calendar-legend-chip is-note", html)
+                self.assertEqual(html.count('aria-current="true"'), 1)
+                self.assertNotIn("Filtered secret note", html)
+
+        for filters in (
+            {"task": other_task.pk},
+            {"category": other_root.pk},
+            {"category": other_root.pk, "subcategory": other_subcategory.pk},
+        ):
+            with self.subTest(filters=filters):
+                response = self.client.get(
+                    reverse("calendar"),
+                    {"month": month, **filters},
+                )
+                self.assertFalse(response.context["has_note_entries"])
+                html = response.content.decode()
+                self.assertNotIn("calendar-entry-note", html)
+                self.assertNotIn("calendar-legend-chip is-note", html)
+                self.assertEqual(html.count('aria-current="true"'), 1)
 
 
 class SafeNextTests(Slice2BaseTestCase):

@@ -581,6 +581,7 @@ def calendar_context(request, household, selected_month, today):
                 "kind": "completed",
                 "kind_label": "Completed",
                 "archived": completion.task.archived_at is not None,
+                "has_note": bool(completion.note),
                 "meta": (
                     f"Completed by {completion.attributed_to.username}"
                     if completion.attributed_to_id
@@ -685,6 +686,11 @@ def calendar_context(request, household, selected_month, today):
         for entries in entries_by_date.values()
         for entry in entries
     )
+    has_note_entries = any(
+        entry.get("has_note")
+        for entries in entries_by_date.values()
+        for entry in entries
+    )
     current_month = today.replace(day=1)
     current_month_url = (
         calendar_query(current_month, **active_filters)
@@ -731,6 +737,7 @@ def calendar_context(request, household, selected_month, today):
             for task in tasks
         ],
         "has_archived_entries": has_archived_entries,
+        "has_note_entries": has_note_entries,
         "has_any_tasks": bool(tasks),
         "current_month_url": current_month_url,
     }
@@ -981,7 +988,7 @@ def completion_create(request, task_id):
             "form": form,
             "task": task,
             "page_title": "Log completion",
-            "intro": "Record the date this task was last done.",
+            "intro": "Record the date this task was done, who did it, and an optional note to remember context.",
             "submit_label": "Save completion",
             "next": next_url or "",
             "cancel_url": next_url or reverse("task_detail", args=[task.pk]),
@@ -1010,6 +1017,7 @@ def completion_edit(request, task_id, completion_id):
             previous_completed_on = completion.completed_on
             previous_attributed_to = completion.attributed_to
             previous_attributed_to_id = completion.attributed_to_id
+            previous_note = completion.note
             form = CompletionForm(
                 request.POST or None,
                 instance=completion,
@@ -1022,6 +1030,7 @@ def completion_edit(request, task_id, completion_id):
                 changes = (
                     previous_completed_on != corrected.completed_on
                     or previous_attributed_to_id != corrected.attributed_to_id
+                    or previous_note != corrected.note
                 )
                 if changes:
                     try:
@@ -1045,8 +1054,10 @@ def completion_edit(request, task_id, completion_id):
                         completion=completion,
                         previous_completed_on=previous_completed_on,
                         previous_attributed_to=previous_attributed_to,
+                        previous_note=previous_note,
                         new_completed_on=corrected.completed_on,
                         new_attributed_to=corrected.attributed_to,
+                        new_note=corrected.note,
                         changed_by=request.user,
                     )
                 return {"form": form, "saved": True, "changed": changes}
@@ -1071,7 +1082,7 @@ def completion_edit(request, task_id, completion_id):
             "form": form,
             "task": task,
             "page_title": "Correct completion",
-            "intro": "Adjust the date or attribution for this completion.",
+            "intro": "Adjust the date, attribution, or note for this completion.",
             "submit_label": "Save correction",
             "next": next_url or "",
             "cancel_url": next_url or reverse("task_detail", args=[task.pk]),
@@ -1114,10 +1125,16 @@ def completion_undo(request, task_id, completion_id, revision_id):
 
             completion.completed_on = revision.previous_completed_on
             completion.attributed_to = revision.previous_attributed_to
+            completion.note = revision.previous_note
             try:
                 with transaction.atomic():
                     completion.save(
-                        update_fields=("completed_on", "attributed_to", "updated_at")
+                        update_fields=(
+                            "completed_on",
+                            "attributed_to",
+                            "note",
+                            "updated_at",
+                        )
                     )
             except IntegrityError:
                 if not Completion.objects.filter(
