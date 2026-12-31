@@ -372,7 +372,17 @@ class TaskForm(AccessibleFormMixin, StaleAwareModelFormMixin, forms.ModelForm):
                 cleaned_data["target_rhythm"] = rhythm
         else:
             if self.is_bound and "target_interval_days" in self.data:
-                if cleaned_data.get("target_interval_days") is not None:
+                raw_value = self.data.get("target_interval_days")
+                if isinstance(raw_value, (list, tuple)):
+                    raw_value = raw_value[-1] if raw_value else ""
+                raw_interval = (
+                    "" if raw_value is None else str(raw_value)
+                ).strip()
+                if (
+                    cleaned_data.get("target_interval_days") is not None
+                    or "target_interval_days" in self.errors
+                    or raw_interval != ""
+                ):
                     rhythm = Task.TargetRhythm.EVERY_N_DAYS
                 else:
                     rhythm = Task.TargetRhythm.NONE

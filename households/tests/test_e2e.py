@@ -7403,6 +7403,21 @@ async def target_rhythms_form_ux_validation_and_responsive(base_url):
             await page.wait_for_function(
                 "document.activeElement && document.activeElement.name === 'rhythm_weekdays' && document.activeElement.value === '1'"
             )
+            legend_clearance = await page.evaluate(
+                """() => {
+                    const legend = document.getElementById("id_rhythm_weekdays_legend");
+                    const chip = document.activeElement.closest(".weekday-chip");
+                    const legendRect = legend.getBoundingClientRect();
+                    const chipRect = chip.getBoundingClientRect();
+                    return {
+                        gap: chipRect.top - legendRect.bottom,
+                        paddingLeft: getComputedStyle(legend).paddingLeft,
+                        marginBottom: getComputedStyle(legend).marginBottom,
+                    };
+                }"""
+            )
+            assert legend_clearance["gap"] >= 5, legend_clearance
+            assert legend_clearance["paddingLeft"] == "0px", legend_clearance
             await page.locator('.weekday-chip:has(input[value="1"])').click()
             await page.get_by_role("button", name="Save task").click()
             await expect(page).to_have_url(f"{base_url}/")
@@ -7515,6 +7530,91 @@ async def target_rhythms_form_ux_validation_and_responsive(base_url):
             await expect(next_card).to_contain_text("Next date set each time")
             await expect(next_card).to_contain_text("No next date set")
 
+            # Re-rendered next_date + stale weekly radio must stay hidden/disabled.
+            await page.goto(f"{base_url}/tasks/new/")
+            async with page.expect_navigation():
+                await page.evaluate(
+                    """() => {
+                        const form = document.querySelector("form[data-task-form]");
+                        form.querySelector('input[name="scheduling_mode"][value="next_date"]').checked = true;
+                        form.querySelector('input[name="target_rhythm"][value="weekly"]').checked = true;
+                        form.querySelector("#id_name").value = "";
+                        form.submit();
+                    }"""
+                )
+            await expect(page.locator("form[data-task-form]")).to_be_visible()
+            await expect(page.locator(".rhythm-field-wrap")).to_be_hidden()
+            await expect(page.locator('[data-rhythm-panel="weekly"]')).to_be_hidden()
+            stale_state = await page.evaluate(
+                """() => {
+                    const wrap = document.querySelector(".rhythm-field-wrap");
+                    const panel = document.querySelector('[data-rhythm-panel="weekly"]');
+                    const controls = Array.from(wrap.querySelectorAll("input, select"));
+                    return {
+                        wrapHidden: wrap.hidden,
+                        panelHidden: panel.hidden,
+                        allDisabled: controls.length > 0 && controls.every((el) => el.disabled),
+                        nextChecked: document.querySelector('input[name="scheduling_mode"][value="next_date"]').checked,
+                        weeklyChecked: document.querySelector('input[name="target_rhythm"][value="weekly"]').checked,
+                    };
+                }"""
+            )
+            assert stale_state == {
+                "wrapHidden": True,
+                "panelHidden": True,
+                "allDisabled": True,
+                "nextChecked": True,
+                "weeklyChecked": True,
+            }, stale_state
+
+            # Switching next_date -> interval re-enables target rhythm radios and saves.
+            await page.goto(f"{base_url}/tasks/new/")
+            await page.get_by_label("Task name").fill("Switched direction task")
+            await page.get_by_role(
+                "radio", name="Set next date after each completion"
+            ).check()
+            await expect(page.locator(".rhythm-field-wrap")).to_be_hidden()
+            await page.get_by_role(
+                "radio", name="Suggest from target interval"
+            ).check()
+            await expect(page.locator(".rhythm-field-wrap")).to_be_visible()
+            for value in ("daily", "weekly", "monthly", "every_n_days", "none"):
+                await expect(
+                    page.locator(f'input[name="target_rhythm"][value="{value}"]')
+                ).to_be_enabled()
+            await page.locator('input[name="target_rhythm"][value="weekly"]').check()
+            await expect(page.locator('[data-rhythm-panel="weekly"]')).to_be_visible()
+            await page.locator('.weekday-chip:has(input[value="3"])').click()
+            await page.get_by_role("button", name="Save task").click()
+            await expect(page).to_have_url(f"{base_url}/")
+            await expect(
+                page.get_by_role("article", name="Switched direction task")
+            ).to_contain_text("Target: Every Wednesday")
+
+            await page.get_by_role("article", name="Next date rhythm").get_by_role(
+                "link", name="Next date rhythm", exact=True
+            ).click()
+            await page.get_by_role("link", name="Edit task").click()
+            await expect(
+                page.locator('input[name="scheduling_mode"][value="next_date"]')
+            ).to_be_checked()
+            await expect(page.locator(".rhythm-field-wrap")).to_be_hidden()
+            await page.get_by_role(
+                "radio", name="Suggest from target interval"
+            ).check()
+            await expect(page.locator(".rhythm-field-wrap")).to_be_visible()
+            for value in ("daily", "weekly", "monthly", "every_n_days", "none"):
+                await expect(
+                    page.locator(f'input[name="target_rhythm"][value="{value}"]')
+                ).to_be_enabled()
+            await page.locator('input[name="target_rhythm"][value="monthly"]').check()
+            await page.get_by_label("Day of month").select_option("15")
+            await page.get_by_role("button", name="Save changes").click()
+            await expect(page).to_have_url(f"{base_url}/")
+            await expect(page.get_by_role("article", name="Next date rhythm")).to_contain_text(
+                "Target: Monthly on the 15th"
+            )
+
             # Edit flows preserve initial rhythm state and save changes.
             await page.get_by_role("article", name="Monthly last").get_by_role(
                 "link", name="Monthly last", exact=True
@@ -7606,9 +7706,26 @@ async def target_rhythms_form_ux_validation_and_responsive(base_url):
                                             }),
                                             paddingLeft: card ? getComputedStyle(card).paddingLeft : "",
                                             innerWidth: window.innerWidth,
+                                            legendGaps: [
+                                                ["id_scheduling_mode_legend", "#id_scheduling_mode"],
+                                                ["id_target_rhythm_legend", "#id_target_rhythm"],
+                                                ["id_rhythm_weekdays_legend", "#id_rhythm_weekdays"],
+                                            ].map(([legendId, nextSelector]) => {
+                                                const legend = document.getElementById(legendId);
+                                                const next = document.querySelector(nextSelector);
+                                                const legendRect = legend.getBoundingClientRect();
+                                                const nextRect = next.getBoundingClientRect();
+                                                return {
+                                                    id: legendId,
+                                                    gap: nextRect.top - legendRect.bottom,
+                                                    paddingLeft: getComputedStyle(legend).paddingLeft,
+                                                    marginBottom: getComputedStyle(legend).marginBottom,
+                                                    leftDiff: Math.abs(legendRect.left - nextRect.left),
+                                                };
+                                            }),
                                             wordBreaks: (() => {
                                                 const bad = [];
-                                                const selectors = [".radio-option-title", ".radio-option-desc"];
+                                                const selectors = [".radio-option-title", ".radio-option-desc", ".radio-option:not(.radio-option-rich) > span"];
                                                 for (const selector of selectors) {
                                                     for (const el of document.querySelectorAll(selector)) {
                                                         const nodes = [];
@@ -7652,6 +7769,10 @@ async def target_rhythms_form_ux_validation_and_responsive(base_url):
                                 assert metrics["selectedCheck"] == "visible", (theme, width, zoom, metrics)
                                 assert metrics["otherChecksHidden"], (theme, width, zoom, metrics)
                                 assert all(size >= 44 for size in metrics["rowSizes"]), metrics
+                                for legend_gap in metrics["legendGaps"]:
+                                    assert legend_gap["gap"] >= 5, (theme, width, zoom, legend_gap)
+                                    assert legend_gap["paddingLeft"] == "0px", legend_gap
+                                    assert legend_gap["leftDiff"] <= 1, legend_gap
                                 assert all(
                                     chip["width"] >= 44
                                     and chip["height"] >= 44

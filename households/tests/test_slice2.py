@@ -3990,9 +3990,6 @@ class TargetRhythmCalendarAndUpcomingTests(TestCase):
     TODAY = date(2026, 3, 10)
 
     def setUp(self):
-        from households.forms import TaskForm  # noqa: F401
-        from unittest.mock import patch  # noqa: F401
-
         self.user = User.objects.create_user(
             username="slice2-rhythm-user",
             password="Slice2-rhythm-pass-42!",

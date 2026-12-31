@@ -44,6 +44,9 @@
             taskForm.querySelectorAll("[data-rhythm-panel]")
         );
         const syncTargetRhythm = () => {
+            if (intervalField && intervalField.hidden) {
+                return;
+            }
             const selected = taskForm.querySelector(
                 'input[name="target_rhythm"]:checked'
             );
@@ -86,6 +89,13 @@
                         });
                 });
             } else {
+                if (intervalField) {
+                    intervalField
+                        .querySelectorAll('input[name="target_rhythm"]')
+                        .forEach((element) => {
+                            element.disabled = false;
+                        });
+                }
                 syncTargetRhythm();
             }
         };
@@ -102,7 +112,6 @@
             }
         });
         syncSchedulingMode();
-        syncTargetRhythm();
     }
 
     let firstInvalid = null;

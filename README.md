@@ -54,7 +54,7 @@ Non-browser tests cover models, target-rhythm schema/migration/date math/form va
 .venv/bin/python manage.py test households.tests.test_models households.tests.test_review_fixes households.tests.test_improvements households.tests.test_slice2 households.tests.test_production_settings households.tests.test_backup_tools
 ```
 
-At the Phase 2 target-rhythms commit the suites contain **306 non-browser tests (1 skipped)** across those six modules and **37 browser E2E tests**; rerun both suites for the current count after any change.
+At the Phase 2 target-rhythms commit the suites contain **307 non-browser tests (1 skipped)** across those six modules and **37 browser E2E tests**; rerun both suites for the current count after any change.
 
 ## Production (Host 1) and live-readiness artifacts
 

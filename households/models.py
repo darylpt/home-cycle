@@ -57,7 +57,7 @@ def normalize_target_weekdays(value):
             day = token
         elif isinstance(token, str):
             token = token.strip()
-            if not token or not token.isdigit():
+            if not token or not token.isascii() or not token.isdigit():
                 raise ValidationError("Choose valid weekdays.")
             day = int(token)
         else:

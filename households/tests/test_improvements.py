@@ -2332,6 +2332,8 @@ class ScheduledCssAndMarkupGuardTests(TestCase):
             ".weekday-chips",
             'input[type="checkbox"]:not(:disabled)',
             'candidate.closest("[hidden]")',
+            "if (intervalField && intervalField.hidden)",
+            'input[name="target_rhythm"]',
         ):
             with self.subTest(hook=hook):
                 self.assertIn(hook, app_js)
@@ -4994,6 +4996,15 @@ class TargetRhythmFormMarkupAndPostTests(TestCase):
         self.assertIn("panel.hidden = !active;", app_js)
         self.assertIn("element.disabled = !active;", app_js)
         self.assertIn("intervalField.hidden = isNextDate;", app_js)
+        self.assertIn("if (intervalField && intervalField.hidden) {", app_js)
+        self.assertIn(
+            "intervalField\n                        .querySelectorAll('input[name=\"target_rhythm\"]')",
+            app_js,
+        )
+        self.assertNotIn(
+            "syncSchedulingMode();\n        syncTargetRhythm();",
+            app_js,
+        )
 
 
 class Phase2TargetRhythmMarkupAndCssGuardTests(TestCase):
@@ -5062,6 +5073,41 @@ class Phase2TargetRhythmMarkupAndCssGuardTests(TestCase):
         self.assertIn(
             ".rhythm-fieldset .weekday-chip:has(input:focus-visible)", css
         )
+        field_legend_rule = re.search(
+            r"\.field-legend\s*\{([^}]*)\}", css, re.S
+        )
+        self.assertIsNotNone(field_legend_rule)
+        self.assertIn("padding: 0;", field_legend_rule.group(1))
+        self.assertIn("margin-bottom: 0.45rem;", field_legend_rule.group(1))
+        weekday_legend_rule = re.search(
+            r"\.weekday-fieldset \.subpanel-label\s*\{([^}]*)\}", css, re.S
+        )
+        self.assertIsNotNone(weekday_legend_rule)
+        self.assertIn("padding: 0;", weekday_legend_rule.group(1))
+        self.assertIn("margin-bottom: 0.45rem;", weekday_legend_rule.group(1))
+        radio_option_rule = re.search(
+            r"\.radio-option\s*\{([^}]*)\}", css, re.S
+        )
+        self.assertIsNotNone(radio_option_rule)
+        self.assertIn("overflow-wrap: break-word;", radio_option_rule.group(1))
+        self.assertIn("word-break: normal;", radio_option_rule.group(1))
+        self.assertNotIn("overflow-wrap: anywhere;", radio_option_rule.group(1))
+        narrow_regular_rule = re.search(
+            r"\.field \.radio-option:not\(\.radio-option-rich\)\s*\{([^}]*)\}",
+            css,
+            re.S,
+        )
+        self.assertIsNotNone(narrow_regular_rule)
+        self.assertIn("padding: 0.45rem 0.5rem;", narrow_regular_rule.group(1))
+        self.assertIn("font-size: 0.84rem;", narrow_regular_rule.group(1))
+        narrow_regular_radio = re.search(
+            r'\.field \.radio-option:not\(\.radio-option-rich\) input\[type="radio"\]\s*\{([^}]*)\}',
+            css,
+            re.S,
+        )
+        self.assertIsNotNone(narrow_regular_radio)
+        self.assertIn("width: 1rem;", narrow_regular_radio.group(1))
+        self.assertIn("height: 1rem;", narrow_regular_radio.group(1))
         weekday_rule = re.search(
             r"\.rhythm-fieldset \.weekday-chip\s*\{([^}]*)\}", css, re.S
         )

@@ -721,6 +721,9 @@ class TargetRhythmHelperTests(TestCase):
             "0",
             "8",
             "abc",
+            "²",
+            "³",
+            "١",
             "1,,3",
             [1, True],
             [1, 9],
@@ -1657,6 +1660,42 @@ class TaskTargetRhythmFormTests(TestCase):
         self.assertEqual(task.target_rhythm, Task.TargetRhythm.MONTHLY)
         self.assertEqual(task.target_month_day, 15)
         self.assertEqual(task.target_weekdays, "")
+
+    def test_legacy_post_invalid_interval_rejected_on_create_and_edit(self):
+        for invalid in ("0", "-3", "abc"):
+            with self.subTest(invalid=invalid):
+                create = TaskForm(
+                    {
+                        "name": f"Legacy invalid {invalid}",
+                        "target_interval_days": invalid,
+                    },
+                    household=self.household,
+                )
+                self.assertFalse(create.is_valid())
+                self.assertIn("target_interval_days", create.errors)
+                self.assertFalse(
+                    Task.objects.filter(name=f"Legacy invalid {invalid}").exists()
+                )
+
+                existing = Task.objects.create(
+                    household=self.household,
+                    name=f"Existing {invalid}",
+                    target_interval_days=5,
+                )
+                edit = TaskForm(
+                    {
+                        "name": f"Existing {invalid} renamed",
+                        "target_interval_days": invalid,
+                    },
+                    instance=existing,
+                    household=self.household,
+                )
+                self.assertFalse(edit.is_valid())
+                self.assertIn("target_interval_days", edit.errors)
+                existing.refresh_from_db()
+                self.assertEqual(existing.name, f"Existing {invalid}")
+                self.assertEqual(existing.target_rhythm, Task.TargetRhythm.EVERY_N_DAYS)
+                self.assertEqual(existing.target_interval_days, 5)
 
     def test_legacy_post_inference_for_interval_and_omitted_fields(self):
         explicit = TaskForm(

@@ -443,7 +443,7 @@ strong { font-weight: var(--weight-semibold); }
 .form-stack { display: grid; gap: 1.15rem; margin-top: 1.7rem; }
 .field { display: grid; gap: 0.45rem; min-width: 0; }
 .field-fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
-.field-legend { padding: 0; font-size: 0.92rem; font-weight: 550; }
+.field-legend { padding: 0; margin-bottom: 0.45rem; font-size: 0.92rem; font-weight: 550; }
 .radio-group { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.45rem; min-width: 0; }
 .radio-option {
     display: flex;
@@ -456,7 +456,8 @@ strong { font-weight: var(--weight-semibold); }
     border-radius: var(--input-radius);
     background: var(--control-bg);
     cursor: pointer;
-    overflow-wrap: anywhere;
+    overflow-wrap: break-word;
+    word-break: normal;
 }
 .radio-option:has(input:checked) { border-color: var(--green); background: var(--forest-wash); }
 .radio-option-rich {
@@ -585,6 +586,7 @@ strong { font-weight: var(--weight-semibold); }
     background: var(--surface-subtle);
 }
 .rhythm-fieldset .subpanel-label { color: var(--ink); font-size: 0.86rem; font-weight: 550; line-height: 1.35; }
+.weekday-fieldset .subpanel-label { padding: 0; margin-bottom: 0.45rem; }
 .rhythm-subfield { gap: 0.3rem; }
 .weekday-fieldset { display: grid; gap: 0.35rem; min-width: 0; }
 .weekday-chips { display: flex; flex-wrap: wrap; gap: 0.4rem; min-width: 0; }
@@ -1785,6 +1787,15 @@ strong { font-weight: var(--weight-semibold); }
         height: 1rem;
     }
     .radio-option-rich .radio-option-check { grid-column: 3; grid-row: 1; align-self: start; margin-top: 0.15em; }
+    .field .radio-option:not(.radio-option-rich) {
+        gap: 0.3rem;
+        padding: 0.45rem 0.5rem;
+        font-size: 0.84rem;
+    }
+    .field .radio-option:not(.radio-option-rich) input[type="radio"] {
+        width: 1rem;
+        height: 1rem;
+    }
     .rhythm-subpanel { margin-left: 0.35rem; padding: 0.5rem; }
 }
 
