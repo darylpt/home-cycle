@@ -441,10 +441,11 @@ class PublicPwaAndAssetTests(TestCase):
         self.assertNotIn("https://fonts.", css)
 
         sw = (static_dir / "service-worker.js").read_text(encoding="utf-8")
-        self.assertIn('const CACHE_NAME = "homecycle-static-v5";', sw)
+        self.assertIn('const CACHE_NAME = "homecycle-static-v6";', sw)
         for url in (
             "/static/households/fonts/instrument-sans-latin-wght.woff2",
             "/static/households/fonts/instrument-sans-latin-ext-wght.woff2",
+            "/static/households/theme.js",
         ):
             self.assertIn(url, sw)
 
@@ -461,6 +462,23 @@ class PublicPwaAndAssetTests(TestCase):
             markup = (templates_dir / name).read_text(encoding="utf-8")
             with self.subTest(template=name):
                 self.assertIn('<meta name="theme-color" content="#f5f4ef">', markup)
+                theme_script = (
+                    "<script src=\"{% static 'households/theme.js' %}\"></script>"
+                )
+                self.assertIn(theme_script, markup)
+                self.assertNotIn("defer", theme_script)
+                self.assertNotIn("async", theme_script)
+                theme_script_index = markup.index(theme_script)
+                self.assertLess(
+                    markup.index('<meta name="theme-color" content="#f5f4ef">'),
+                    theme_script_index,
+                )
+                self.assertLess(
+                    theme_script_index,
+                    markup.index(
+                        "<link rel=\"stylesheet\" href=\"{% static 'households/app.css' %}\">"
+                    ),
+                )
                 self.assertIn(
                     "<link rel=\"preload\" href=\"{% static 'households/fonts/instrument-sans-latin-wght.woff2' %}\" as=\"font\" type=\"font/woff2\" crossorigin>",
                     markup,
@@ -825,6 +843,7 @@ class FormAndTemplateImprovementTests(TestCase):
         self.task.save(update_fields=("archived_at",))
         for name, kwargs in (
             ("household_members", {}),
+            ("settings", {}),
             ("archived_tasks", {}),
             ("task_detail", {"task_id": self.task.pk}),
             ("schedule", {}),
@@ -1616,6 +1635,255 @@ class TokenContrastAndCssGuardTests(TestCase):
         self.assertEqual(token("--color-danger-wash"), "#f8ebe9")
         self.assertEqual(token("--color-line-strong"), "#737f78")
 
+    def test_dark_mode_token_contrast_matrix(self):
+        css = self._css()
+        token = lambda name: self._hex_rule(css, name)
+
+        def ratio(fg_token, bg_token):
+            return _contrast_ratio(token(fg_token), token(bg_token))
+
+        dark_text_pairs = [
+            ("--color-night-ink-100", "--color-night-900"),
+            ("--color-night-ink-100", "--color-night-950"),
+            ("--color-night-ink-100", "--color-night-850"),
+            ("--color-night-ink-100", "--color-night-875"),
+            ("--color-night-ink-100", "--color-night-800"),
+            ("--color-night-ink-100", "--color-forest-wash-dark"),
+            ("--color-night-ink-100", "--color-amber-wash-dark"),
+            ("--color-night-ink-100", "--color-danger-wash-dark"),
+            ("--color-night-ink-300", "--color-night-900"),
+            ("--color-night-ink-300", "--color-night-950"),
+            ("--color-night-ink-300", "--color-night-850"),
+            ("--color-night-ink-300", "--color-night-875"),
+            ("--color-night-ink-300", "--color-night-800"),
+            ("--color-night-ink-300", "--color-forest-wash-dark"),
+            ("--color-night-ink-300", "--color-amber-wash-dark"),
+            ("--color-night-ink-300", "--color-danger-wash-dark"),
+            ("--color-forest-950", "--color-forest-400"),
+            ("--color-forest-950", "--color-forest-300"),
+            ("--color-night-950", "--color-night-ink-100"),
+            ("--color-forest-400", "--color-night-900"),
+            ("--color-forest-400", "--color-night-950"),
+            ("--color-forest-400", "--color-night-850"),
+            ("--color-forest-300", "--color-night-900"),
+            ("--color-forest-300", "--color-night-950"),
+            ("--color-forest-300", "--color-night-850"),
+            ("--color-forest-300", "--color-night-800"),
+            ("--color-forest-300", "--color-forest-wash-dark"),
+            ("--color-amber-300", "--color-amber-wash-dark"),
+            ("--color-amber-300", "--color-night-900"),
+            ("--color-amber-300", "--color-night-950"),
+            ("--color-amber-300", "--color-night-850"),
+            ("--color-danger-950", "--color-danger-400"),
+            ("--color-danger-950", "--color-danger-300"),
+            ("--color-danger-400", "--color-night-900"),
+            ("--color-danger-400", "--color-night-950"),
+            ("--color-danger-400", "--color-danger-wash-dark"),
+            ("--color-danger-400", "--color-night-850"),
+        ]
+        for fg, bg in dark_text_pairs:
+            with self.subTest(dark_foreground=fg, dark_background=bg):
+                self.assertGreaterEqual(ratio(fg, bg), 4.5)
+
+        dark_ui_pairs = [
+            ("--color-night-line-strong", "--color-night-900"),
+            ("--color-night-line-strong", "--color-night-950"),
+            ("--color-night-line-strong", "--color-night-850"),
+            ("--color-night-dashed-line", "--color-night-900"),
+            ("--color-forest-400", "--color-night-900"),
+            ("--color-forest-400", "--color-night-950"),
+            ("--color-forest-400", "--color-night-850"),
+            ("--color-forest-400", "--color-forest-wash-dark"),
+            ("--color-amber-400", "--color-night-900"),
+            ("--color-amber-400", "--color-amber-wash-dark"),
+            ("--color-amber-400", "--color-night-950"),
+            ("--color-danger-400", "--color-night-900"),
+            ("--color-danger-400", "--color-danger-wash-dark"),
+            ("--color-danger-400", "--color-night-950"),
+        ]
+        for fg, bg in dark_ui_pairs:
+            with self.subTest(dark_ui_foreground=fg, dark_ui_background=bg):
+                self.assertGreaterEqual(ratio(fg, bg), 3.0)
+
+        expected_dark_primitives = {
+            "--color-night-950": "#121816",
+            "--color-night-900": "#19211e",
+            "--color-night-875": "#202b27",
+            "--color-night-850": "#1f2a26",
+            "--color-night-800": "#273530",
+            "--color-night-line": "#2e3c36",
+            "--color-night-line-soft": "#24302b",
+            "--color-night-line-strong": "#73867e",
+            "--color-night-dashed-line": "#657870",
+            "--color-night-ink-100": "#eceae3",
+            "--color-night-ink-300": "#a3b2ab",
+            "--color-forest-400": "#55a888",
+            "--color-forest-300": "#6ec0a0",
+            "--color-forest-950": "#0f1915",
+            "--color-forest-wash-dark": "#1a2f27",
+            "--color-amber-300": "#e4be7a",
+            "--color-amber-400": "#c49341",
+            "--color-amber-wash-dark": "#2c2315",
+            "--color-danger-400": "#e28279",
+            "--color-danger-300": "#ec9b93",
+            "--color-danger-950": "#210c0a",
+            "--color-danger-wash-dark": "#331c1a",
+        }
+        for name, value in expected_dark_primitives.items():
+            with self.subTest(dark_token=name):
+                self.assertEqual(token(name), value)
+
+    def test_dark_theme_blocks_semantic_remap_and_color_guards(self):
+        css = self._css()
+        dark_match = re.search(
+            r':root\[data-theme="dark"\]\s*\{([^}]*)\}', css, re.S
+        )
+        self.assertIsNotNone(dark_match)
+        media_match = re.search(
+            r"@media \(prefers-color-scheme: dark\)\s*\{\s*"
+            r':root:not\(\[data-theme="light"\]\)\s*\{([^}]*)\}',
+            css,
+            re.S,
+        )
+        self.assertIsNotNone(media_match)
+        self.assertIn("color-scheme: light;", css)
+
+        dark_mapping = {
+            "--ink": "--color-night-ink-100",
+            "--ink-muted": "--color-night-ink-300",
+            "--canvas": "--color-night-950",
+            "--paper": "--color-night-900",
+            "--surface-subtle": "--color-night-850",
+            "--hover-wash": "--color-night-800",
+            "--row-hover": "--color-night-875",
+            "--line": "--color-night-line",
+            "--line-soft": "--color-night-line-soft",
+            "--line-strong": "--color-night-line-strong",
+            "--dashed-line": "--color-night-dashed-line",
+            "--green": "--color-forest-400",
+            "--green-dark": "--color-forest-300",
+            "--forest-wash": "--color-forest-wash-dark",
+            "--scheduled-ink": "--color-amber-300",
+            "--scheduled-border": "--color-amber-400",
+            "--scheduled-wash": "--color-amber-wash-dark",
+            "--danger": "--color-danger-400",
+            "--danger-dark": "--color-danger-300",
+            "--danger-wash": "--color-danger-wash-dark",
+            "--focus-ring": "--color-forest-400",
+            "--on-primary": "--color-forest-950",
+            "--on-danger": "--color-danger-950",
+            "--on-ink": "--color-night-950",
+            "--brand-mark-bg": "--green",
+            "--brand-mark-fg": "--on-primary",
+        }
+        for label, block in (
+            ("data-theme", dark_match.group(1)),
+            ("prefers-color-scheme", media_match.group(1)),
+        ):
+            with self.subTest(block=label):
+                self.assertIn("color-scheme: dark;", block)
+                for semantic, primitive in dark_mapping.items():
+                    self.assertIn(f"{semantic}: var({primitive});", block)
+                self.assertIn(
+                    "--shadow-subtle: 0 1px 2px rgb(0 0 0 / 0.28);", block
+                )
+                self.assertIn(
+                    "--shadow-card: 0 8px 24px rgb(0 0 0 / 0.36);", block
+                )
+
+        root_match = re.search(r":root\s*\{([^}]*)\}", css, re.S)
+        self.assertIsNotNone(root_match)
+        for token_line in (
+            "--on-primary: var(--color-white);",
+            "--on-danger: var(--color-white);",
+            "--on-ink: var(--color-white);",
+            "--brand-mark-bg: var(--green);",
+            "--brand-mark-fg: var(--on-primary);",
+        ):
+            self.assertIn(token_line, root_match.group(1))
+
+        outside_root = css[: root_match.start()] + css[root_match.end() :]
+        self.assertIsNone(
+            re.search(r"#[0-9a-fA-F]{3,8}\b", outside_root),
+            "Hardcoded hex color outside :root primitive tokens",
+        )
+        self.assertNotIn("var(--white)", css)
+
+        templates_dir = (
+            Path(__file__).resolve().parents[1] / "templates" / "households"
+        )
+        for template in sorted(templates_dir.glob("*.html")):
+            markup = template.read_text(encoding="utf-8").replace(
+                '<meta name="theme-color" content="#f5f4ef">', ""
+            )
+            with self.subTest(template=template.name):
+                self.assertIsNone(
+                    re.search(r"#[0-9a-fA-F]{3,8}\b", markup), template.name
+                )
+
+        brand = (templates_dir / "_brand.html").read_text(encoding="utf-8")
+        self.assertNotIn("#ffffff", brand)
+        self.assertNotIn("style=", brand)
+        for class_name in (
+            "brand-mark-bg",
+            "brand-mark-line",
+            "brand-mark-dot",
+            "brand-mark-ring",
+        ):
+            self.assertIn(class_name, brand)
+        for rule in (
+            ".brand-mark-bg { fill: var(--brand-mark-bg); }",
+            ".brand-mark-line { stroke: var(--brand-mark-fg); stroke-opacity: 0.42; }",
+            ".brand-mark-dot { fill: var(--brand-mark-fg); }",
+            ".brand-mark-ring { fill: var(--brand-mark-bg); stroke: var(--brand-mark-fg); }",
+        ):
+            self.assertIn(rule, css)
+
+        for rule in (
+            ".field select option { background: var(--paper); color: var(--ink); }",
+            ".radio-option-rich:has(input:checked) {\n    border-color: var(--green);\n    box-shadow: inset 3px 0 0 var(--green);\n    background: var(--forest-wash);\n}",
+            ".radio-option-rich:has(input:focus-visible) {\n    outline: 3px solid var(--focus-ring);\n    outline-offset: 2px;\n}",
+            ".empty-state > * { min-width: 0; max-width: 100%; }",
+        ):
+            self.assertIn(rule, css)
+        self.assertIn("padding: clamp(1.1rem, 4.5vw, 2rem);", css)
+        media_42_5 = css.split("@media (max-width: 42.5em)", 1)[1].split(
+            "@media (max-width: 26.25em)", 1
+        )[0]
+        self.assertIn("gap: 0.25rem 0.75rem;", media_42_5)
+        media_22_5 = css.split("@media (max-width: 22.5em)", 1)[1].split(
+            "@media (prefers-reduced-motion: reduce)", 1
+        )[0]
+        self.assertIn(".mobile-nav { gap: 0.25rem 0.65rem; }", media_22_5)
+        for selector in (
+            ".settings-section",
+            ".settings-intro",
+            ".settings-status",
+            ".settings-noscript",
+            ".radio-option-copy",
+            ".radio-option-title",
+            ".radio-option-desc",
+            ".radio-option-check",
+        ):
+            self.assertIn(selector, css)
+        settings_status = self._rule(css, ".settings-status")
+        self.assertIn("color: var(--ink-muted);", settings_status)
+
+        nginx = (
+            Path(__file__).resolve().parents[2]
+            / "deploy"
+            / "nginx"
+            / "homecycle.conf.example"
+        ).read_text(encoding="utf-8")
+        csp_line = next(
+            line for line in nginx.splitlines() if "Content-Security-Policy" in line
+        )
+        self.assertIn("script-src 'self';", csp_line)
+        self.assertIn("style-src 'self';", csp_line)
+        self.assertIn("font-src 'self';", csp_line)
+        self.assertNotIn("unsafe-inline", csp_line)
+        self.assertNotIn("unsafe-eval", csp_line)
+
     def test_visual_refresh_token_and_breakpoint_guards(self):
         css = self._css()
         for retired in (
@@ -1730,7 +1998,7 @@ class TokenContrastAndCssGuardTests(TestCase):
         self.assertIn("overflow: hidden;", css)
         self.assertIn("-webkit-line-clamp: 2;", css)
         self.assertIn(".filter-group a.is-ancestor", css)
-        self.assertIn(".calendar-day.is-today .calendar-date { background: var(--green); color: var(--white);", css)
+        self.assertIn(".calendar-day.is-today .calendar-date { background: var(--green); color: var(--on-primary);", css)
         self.assertIn(".calendar-entry.is-suggested .calendar-entry-link", css)
         self.assertIn("border: 1px dashed var(--green);", css)
         link_rule = self._rule(css, ".calendar-entry-link, .calendar-legend-chip")
@@ -3829,5 +4097,208 @@ class TopLevelHeaderDeDuplicationTests(TestCase):
         ).read_text(encoding="utf-8")
         self.assertIn("`DD-017`", decisions)
         self.assertIn("`DD-018`", decisions)
+        self.assertIn("`DD-019`", decisions)
         self.assertIn("Superseded by DD-017", decisions)
         self.assertIn("amended by DD-018", decisions)
+
+
+class AppearanceSettingsAndDarkThemeTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(
+            username="appearance-member",
+            password="Appearance-pass-42!",
+        )
+        self.household = Household.objects.create()
+        Membership.objects.create(user=self.user, household=self.household)
+        self.client.force_login(self.user)
+
+    def test_settings_route_auth_household_boundary_and_methods(self):
+        self.client.logout()
+        response = self.client.get(reverse("settings"))
+        self.assertRedirects(
+            response,
+            f"{reverse('login')}?next={quote(reverse('settings'), safe='')}",
+            fetch_redirect_response=False,
+        )
+
+        memberless = User.objects.create_user(
+            username="appearance-no-household",
+            password="No-household-pass-42!",
+        )
+        self.client.force_login(memberless)
+        forbidden = self.client.get(reverse("settings"))
+        self.assertEqual(forbidden.status_code, 403)
+        self.assertContains(forbidden, "No household access", status_code=403)
+        self.assertContains(
+            forbidden,
+            "<script src=\"/static/households/theme.js\"></script>",
+            status_code=403,
+        )
+
+        self.client.force_login(self.user)
+        ok = self.client.get(reverse("settings"))
+        self.assertEqual(ok.status_code, 200)
+        self.assertContains(ok, "<title>Settings · HomeCycle</title>")
+
+        post = self.client.post(reverse("settings"))
+        self.assertEqual(post.status_code, 405)
+        for method in (self.client.put, self.client.delete):
+            self.assertEqual(method(reverse("settings")).status_code, 405)
+
+    def test_settings_navigation_order_and_current_state(self):
+        response = self.client.get(reverse("settings"))
+        self.assertEqual(response.status_code, 200)
+        html = response.content.decode()
+        for nav_class in ("primary-nav", "mobile-nav"):
+            with self.subTest(nav=nav_class):
+                block = html.split(f'class="{nav_class}"', 1)[1].split(
+                    "</nav>", 1
+                )[0]
+                labels = re.findall(r">([^<]+)</a>", block)
+                self.assertEqual(
+                    labels, ["Care tasks", "Calendar", "Members", "Settings"]
+                )
+                self.assertIn(
+                    '<a href="/members/" aria-label="Household members">Members</a>',
+                    block,
+                )
+                self.assertIn(
+                    '<a href="/settings/" aria-current="page">Settings</a>',
+                    block,
+                )
+        schedule_html = self.client.get(reverse("schedule")).content.decode()
+        self.assertIn('<a href="/settings/">Settings</a>', schedule_html)
+        self.assertNotIn(
+            '<a href="/settings/" aria-current="page">Settings</a>',
+            schedule_html,
+        )
+        self.assertIn('class="primary-nav"', schedule_html)
+        self.assertIn('class="mobile-nav"', schedule_html)
+
+    def test_settings_page_markup_accessibility_and_no_inline(self):
+        response = self.client.get(reverse("settings"))
+        self.assertEqual(response.status_code, 200)
+        html = response.content.decode()
+        for snippet in (
+            '<h1 id="settings-title" class="visually-hidden">Settings</h1>',
+            '<section class="page-context-header" aria-labelledby="settings-title">',
+            '<p class="context-title">Device preferences</p>',
+            '<p class="context-note">Saved on this browser and device. Other household members keep their own setting.</p>',
+            '<section class="settings-section" aria-labelledby="appearance-title" data-theme-settings>',
+            '<h2 id="appearance-title">Appearance</h2>',
+            '<p class="settings-intro" id="appearance-help">Choose how HomeCycle looks on this device.</p>',
+            '<fieldset class="field field-fieldset">',
+            '<legend class="visually-hidden">Appearance mode</legend>',
+            'role="radiogroup" aria-labelledby="appearance-title" aria-describedby="appearance-help"',
+            '<label class="radio-option radio-option-rich" for="appearance-light">',
+            '<input id="appearance-light" type="radio" name="appearance" value="light">',
+            '<span class="radio-option-title">Light</span>',
+            '<span class="radio-option-desc">Warm bone &amp; forest</span>',
+            '<label class="radio-option radio-option-rich" for="appearance-dark">',
+            '<input id="appearance-dark" type="radio" name="appearance" value="dark">',
+            '<span class="radio-option-title">Dark</span>',
+            '<span class="radio-option-desc">Low-light forest/charcoal</span>',
+            '<label class="radio-option radio-option-rich" for="appearance-system">',
+            '<input id="appearance-system" type="radio" name="appearance" value="system" checked>',
+            '<span class="radio-option-title">System</span>',
+            '<span class="radio-option-desc">Match device</span>',
+            '<p class="settings-status" role="status" aria-live="polite" data-theme-status>Following your device setting.</p>',
+            "<noscript><p class=\"settings-noscript\">JavaScript is off. HomeCycle follows your device's light or dark setting automatically.</p></noscript>",
+        ):
+            with self.subTest(snippet=snippet):
+                self.assertIn(snippet, html)
+        self.assertEqual(html.count('class="radio-option-check"'), 3)
+        self.assertEqual(html.count('name="appearance"'), 3)
+        self.assertEqual(len(re.findall(r"<h1\b", html)), 1)
+        self.assertEqual(len(re.findall(r"<h2\b", html)), 1)
+        self.assertLess(html.index("<h1 "), html.index("<h2 "))
+        self.assertNotIn("style=", html)
+        self.assertIsNone(re.search(r"<script(?![^>]*\bsrc=)", html))
+        self.assertIsNone(re.search(r"\son[a-z]+\s*=", html))
+
+    def test_theme_js_contract_and_head_order(self):
+        static_dir = Path(__file__).resolve().parents[2] / "static" / "households"
+        theme_path = static_dir / "theme.js"
+        self.assertTrue(theme_path.is_file())
+        self.assertFalse((static_dir / "theme-init.js").exists())
+        theme_js = theme_path.read_text(encoding="utf-8")
+        for snippet in (
+            'const STORAGE_KEY = "homecycle_theme_v1";',
+            "const VALID = { light: true, dark: true, system: true };",
+            'const THEME_COLORS = { light: "#f5f4ef", dark: "#121816" };',
+            'window.matchMedia("(prefers-color-scheme: dark)")',
+            'document.documentElement.setAttribute("data-theme", effective);',
+            'document.documentElement.setAttribute("data-theme-preference", pref);',
+            "meta.setAttribute(\"content\", THEME_COLORS[effective]);",
+            'window.localStorage.getItem(STORAGE_KEY)',
+            'window.localStorage.setItem(STORAGE_KEY, pref)',
+            'window.addEventListener("storage"',
+            "return () => {",
+            "window.HomeCycleTheme = {",
+            "STORAGE_KEY,",
+            "THEME_COLORS,",
+            "getPreference,",
+            "setPreference,",
+            "getEffectiveTheme,",
+            "apply,",
+            "subscribe,",
+            "try {",
+            "catch (error)",
+            "apply();",
+        ):
+            with self.subTest(snippet=snippet):
+                self.assertIn(snippet, theme_js)
+        self.assertNotIn("DOMContentLoaded", theme_js)
+        self.assertNotIn("unsafe", theme_js)
+
+        templates_dir = (
+            Path(__file__).resolve().parents[1] / "templates" / "households"
+        )
+        for name in ("base.html", "no_household.html", "offline.html"):
+            markup = (templates_dir / name).read_text(encoding="utf-8")
+            with self.subTest(template=name):
+                self.assertIn(
+                    "<script src=\"{% static 'households/theme.js' %}\"></script>",
+                    markup,
+                )
+                self.assertNotIn("theme-init.js", markup)
+        for template in sorted(templates_dir.glob("*.html")):
+            markup = template.read_text(encoding="utf-8")
+            with self.subTest(template=template.name):
+                self.assertNotIn("theme-init.js", markup)
+                self.assertNotIn("style=", markup)
+                self.assertIsNone(
+                    re.search(r"<script(?![^>]*\bsrc=)", markup), template.name
+                )
+                self.assertIsNone(
+                    re.search(r"\son[a-z]+\s*=", markup), template.name
+                )
+
+    def test_app_js_theme_binding_single_owner_and_static_discovery(self):
+        from django.contrib.staticfiles import finders
+
+        self.assertIsNotNone(finders.find("households/theme.js"))
+        static_dir = Path(__file__).resolve().parents[2] / "static" / "households"
+        app_js = (static_dir / "app.js").read_text(encoding="utf-8")
+        for snippet in (
+            'document.querySelector("[data-theme-settings]")',
+            "window.HomeCycleTheme",
+            "Following your device setting (currently Dark).",
+            "Following your device setting (currently Light).",
+            "Showing Light appearance on this device.",
+            "Showing Dark appearance on this device.",
+            "theme.setPreference(event.target.value)",
+            "theme.subscribe(syncSettingsUI)",
+            "themeSettings.addEventListener(\"change\"",
+            'input[name="appearance"][value="${preference}"]',
+            "status.textContent = renderStatus(preference, effective);",
+        ):
+            with self.subTest(snippet=snippet):
+                self.assertIn(snippet, app_js)
+        self.assertEqual(app_js.count("[data-theme-settings]"), 1)
+        self.assertEqual(
+            app_js.count('themeSettings.addEventListener("change"'), 1
+        )
+        self.assertNotIn("prefers-color-scheme", app_js)
+        self.assertNotIn('matchMedia("(prefers-color-scheme: dark)")', app_js)
+        self.assertNotIn("HomeCycleTheme.setPreference", app_js)

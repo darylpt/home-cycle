@@ -64,6 +64,47 @@
         }
     }
 
+    const themeSettings = document.querySelector("[data-theme-settings]");
+    if (themeSettings && window.HomeCycleTheme) {
+        const theme = window.HomeCycleTheme;
+        const status = themeSettings.querySelector("[data-theme-status]");
+        const renderStatus = (preference, effective) => {
+            if (preference === "system") {
+                return effective === "dark"
+                    ? "Following your device setting (currently Dark)."
+                    : "Following your device setting (currently Light).";
+            }
+            if (preference === "light") {
+                return "Showing Light appearance on this device.";
+            }
+            return "Showing Dark appearance on this device.";
+        };
+        const syncSettingsUI = ({ preference, effective }) => {
+            const input = themeSettings.querySelector(
+                `input[name="appearance"][value="${preference}"]`
+            );
+            if (input) {
+                input.checked = true;
+            }
+            if (status) {
+                status.textContent = renderStatus(preference, effective);
+            }
+        };
+        syncSettingsUI({
+            preference: theme.getPreference(),
+            effective: theme.getEffectiveTheme(),
+        });
+        themeSettings.addEventListener("change", (event) => {
+            if (
+                event.target.matches &&
+                event.target.matches('input[name="appearance"]')
+            ) {
+                theme.setPreference(event.target.value);
+            }
+        });
+        theme.subscribe(syncSettingsUI);
+    }
+
     const offlineState = document.querySelector("[data-offline-state]");
     if (offlineState) {
         const offlineStatus = document.querySelector("[data-offline-status]");

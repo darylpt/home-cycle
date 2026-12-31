@@ -19,6 +19,7 @@ urlpatterns = [
     ),
     path("logout/", auth_views.LogoutView.as_view(), name="logout"),
     path("members/", views.household_members, name="household_members"),
+    path("settings/", views.settings_view, name="settings"),
     path(
         "members/invitations/new/",
         views.invitation_create,

@@ -1,0 +1,49 @@
+{% extends "households/base.html" %}
+{% block title %}Settings · HomeCycle{% endblock %}
+{% block content %}
+<section class="page-context-header" aria-labelledby="settings-title">
+    <div class="page-context-copy">
+        <h1 id="settings-title" class="visually-hidden">Settings</h1>
+        <p class="context-title">Device preferences</p>
+        <p class="context-note">Saved on this browser and device. Other household members keep their own setting.</p>
+    </div>
+</section>
+
+<section class="settings-section" aria-labelledby="appearance-title" data-theme-settings>
+    <h2 id="appearance-title">Appearance</h2>
+    <p class="settings-intro" id="appearance-help">Choose how HomeCycle looks on this device.</p>
+
+    <fieldset class="field field-fieldset">
+        <legend class="visually-hidden">Appearance mode</legend>
+        <div class="radio-group radio-group-rich" role="radiogroup" aria-labelledby="appearance-title" aria-describedby="appearance-help">
+            <label class="radio-option radio-option-rich" for="appearance-light">
+                <input id="appearance-light" type="radio" name="appearance" value="light">
+                <span class="radio-option-copy">
+                    <span class="radio-option-title">Light</span>
+                    <span class="radio-option-desc">Warm bone &amp; forest</span>
+                </span>
+                <span class="radio-option-check" aria-hidden="true">{% include "households/_icon.html" with icon="check" %}</span>
+            </label>
+            <label class="radio-option radio-option-rich" for="appearance-dark">
+                <input id="appearance-dark" type="radio" name="appearance" value="dark">
+                <span class="radio-option-copy">
+                    <span class="radio-option-title">Dark</span>
+                    <span class="radio-option-desc">Low-light forest/charcoal</span>
+                </span>
+                <span class="radio-option-check" aria-hidden="true">{% include "households/_icon.html" with icon="check" %}</span>
+            </label>
+            <label class="radio-option radio-option-rich" for="appearance-system">
+                <input id="appearance-system" type="radio" name="appearance" value="system" checked>
+                <span class="radio-option-copy">
+                    <span class="radio-option-title">System</span>
+                    <span class="radio-option-desc">Match device</span>
+                </span>
+                <span class="radio-option-check" aria-hidden="true">{% include "households/_icon.html" with icon="check" %}</span>
+            </label>
+        </div>
+    </fieldset>
+
+    <p class="settings-status" role="status" aria-live="polite" data-theme-status>Following your device setting.</p>
+    <noscript><p class="settings-noscript">JavaScript is off. HomeCycle follows your device's light or dark setting automatically.</p></noscript>
+</section>
+{% endblock %}

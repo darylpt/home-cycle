@@ -48,7 +48,7 @@ class MembershipMiddlewareTests(Slice2BaseTestCase):
 
     def test_authenticated_user_without_membership_gets_friendly_403(self):
         self.client.force_login(self.memberless)
-        for name in ("schedule", "household_members", "task_create", "archived_tasks"):
+        for name in ("schedule", "household_members", "settings", "task_create", "archived_tasks"):
             with self.subTest(route=name):
                 response = self.client.get(reverse(name))
                 self.assertEqual(response.status_code, 403)
@@ -72,6 +72,7 @@ class MembershipMiddlewareTests(Slice2BaseTestCase):
         response = self.client.get(reverse("schedule"))
         self.assertEqual(response.status_code, 200)
         self.assertEqual(self.client.get(reverse("household_members")).status_code, 200)
+        self.assertEqual(self.client.get(reverse("settings")).status_code, 200)
 
     def test_memberless_user_can_sign_out_and_open_an_invitation(self):
         self.client.force_login(self.memberless)
@@ -2087,7 +2088,9 @@ class FormErrorAndCopyTests(Slice2BaseTestCase):
         response = self.client.get("/service-worker.js")
         self.assertEqual(response.status_code, 200)
         body = response.content.decode()
-        self.assertIn("homecycle-static-v5", body)
+        self.assertIn("homecycle-static-v6", body)
+        self.assertNotIn("homecycle-static-v5", body)
+        self.assertIn("/static/households/theme.js", body)
         self.assertIn("instrument-sans-latin-wght.woff2", body)
         self.assertIn("instrument-sans-latin-ext-wght.woff2", body)
 

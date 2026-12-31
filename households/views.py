@@ -445,6 +445,13 @@ def household_members(request):
 
 
 @login_required
+@require_safe
+def settings_view(request):
+    household_for_user(request.user)
+    return render(request, "households/settings.html")
+
+
+@login_required
 @require_POST
 def invitation_create(request):
     household = household_for_user(request.user)

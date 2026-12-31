@@ -90,6 +90,7 @@ async def sign_up_and_open_household(base_url):
                 "Care tasks",
                 "Calendar",
                 "Household members",
+                "Settings",
             ]
             brand_box = await page.locator(".brand").bounding_box()
             account_box = await page.locator(".account-menu").bounding_box()
@@ -4525,8 +4526,8 @@ async def task_detail_design_overhaul_responsive_and_accessible(base_url):
                     )
                 if width == 320:
                     nav_links = page.locator(".mobile-nav a")
-                    await expect(nav_links).to_have_count(3)
-                    boxes = [await nav_links.nth(i).bounding_box() for i in range(3)]
+                    await expect(nav_links).to_have_count(4)
+                    boxes = [await nav_links.nth(i).bounding_box() for i in range(4)]
                     assert all(box is not None for box in boxes), boxes
                     assert max(box["y"] for box in boxes) - min(
                         box["y"] for box in boxes
@@ -4538,6 +4539,7 @@ async def task_detail_design_overhaul_responsive_and_accessible(base_url):
                     await expect(nav_links.nth(0)).to_have_text("Care tasks")
                     await expect(nav_links.nth(1)).to_have_text("Calendar")
                     await expect(nav_links.nth(2)).to_have_text("Members")
+                    await expect(nav_links.nth(3)).to_have_text("Settings")
 
             await check_detail_viewport(1024, 800)
             await check_detail_viewport(900, 800)
@@ -4919,7 +4921,7 @@ async def care_tasks_landing_redesign_responsive_and_accessible(base_url):
         assert csp == {
             "inlineStyleAttrs": 0,
             "inlineScripts": 0,
-            "externalScripts": 1,
+            "externalScripts": 2,
             "inlineHandlers": 0,
         }, (label, csp)
 
@@ -5765,6 +5767,7 @@ async def mobile_nav_reflow_at_390_200_percent(base_url):
                 "/",
                 "/calendar/",
                 "/members/",
+                "/settings/",
                 f"/tasks/{task.pk}/",
                 "/tasks/new/",
                 "/tasks/archived/",
@@ -5795,7 +5798,7 @@ async def mobile_nav_reflow_at_390_200_percent(base_url):
                     path,
                     metrics,
                 )
-                assert len(metrics["links"]) == 3, (path, metrics)
+                assert len(metrics["links"]) == 4, (path, metrics)
                 for link in metrics["links"]:
                     assert link["left"] >= -1 and link["right"] <= 390 + 1, (
                         path,
@@ -6196,6 +6199,779 @@ async def rhythm_separators_stay_attached_across_breakpoints(base_url):
             await browser.close()
 
 
+async def appearance_settings_theme_engine(base_url):
+    async with async_playwright() as playwright:
+        browser = await playwright.chromium.launch(headless=True)
+        try:
+            user = await sync_to_async(User.objects.create_user)(
+                username="appearance-engine-owner",
+                password="Sensible-care-pass-42!",
+            )
+            household = await sync_to_async(Household.objects.create)()
+            await sync_to_async(Membership.objects.create)(
+                user=user, household=household
+            )
+
+            async def login(page):
+                await page.goto(f"{base_url}/login/")
+                await page.get_by_label("Username").fill("appearance-engine-owner")
+                await page.get_by_label("Password").fill("Sensible-care-pass-42!")
+                await page.get_by_role("button", name="Sign in").click()
+                await expect(page).to_have_url(f"{base_url}/")
+
+            # Default System preference follows the OS color scheme with no stored value.
+            for color_scheme, expected_theme, expected_bg, expected_color, expected_meta in (
+                ("light", "light", "rgb(245, 244, 239)", "rgb(29, 42, 37)", "#f5f4ef"),
+                ("dark", "dark", "rgb(18, 24, 22)", "rgb(236, 234, 227)", "#121816"),
+            ):
+                context = await browser.new_context(
+                    viewport={"width": 1280, "height": 800},
+                    color_scheme=color_scheme,
+                )
+                page = await context.new_page()
+                page.set_default_timeout(8000)
+                await login(page)
+                await page.goto(f"{base_url}/settings/")
+                assert await page.evaluate("localStorage.getItem('homecycle_theme_v1')") is None
+                assert await page.evaluate("document.documentElement.dataset.theme") == expected_theme
+                assert await page.evaluate("document.documentElement.dataset.themePreference") == "system"
+                assert await page.locator('meta[name="theme-color"]').get_attribute("content") == expected_meta
+                assert await page.evaluate("getComputedStyle(document.documentElement).backgroundColor") == expected_bg
+                assert await page.evaluate("getComputedStyle(document.body).color") == expected_color
+                assert await page.evaluate("getComputedStyle(document.documentElement).colorScheme") == expected_theme
+                await expect(page.locator("#appearance-system")).to_be_checked()
+                await expect(page.locator("[data-theme-status]")).to_have_text(
+                    "Following your device setting (currently "
+                    + ("Dark" if expected_theme == "dark" else "Light")
+                    + ")."
+                )
+                await context.close()
+
+            # Explicit Light/Dark/System selection, keyboard support, persistence,
+            # live matchMedia updates, and non-color-only selected state.
+            context = await browser.new_context(
+                viewport={"width": 1280, "height": 800},
+                color_scheme="dark",
+            )
+            page = await context.new_page()
+            page.set_default_timeout(8000)
+            await login(page)
+            await page.goto(f"{base_url}/settings/")
+            assert await page.evaluate("document.documentElement.dataset.theme") == "dark"
+            await expect(page.locator("#appearance-system")).to_be_checked()
+
+            def selected_style_js():
+                return """() => {
+                    const checked = document.querySelector('input[name="appearance"]:checked');
+                    const row = checked.closest('.radio-option-rich');
+                    const style = getComputedStyle(row);
+                    const check = row.querySelector('.radio-option-check');
+                    const others = [...document.querySelectorAll('.radio-option-check')]
+                        .filter((el) => el !== check)
+                        .map((el) => getComputedStyle(el).display);
+                    const box = row.getBoundingClientRect();
+                    return {
+                        value: checked.value,
+                        borderColor: style.borderColor,
+                        boxShadow: style.boxShadow,
+                        backgroundColor: style.backgroundColor,
+                        checkDisplay: getComputedStyle(check).display,
+                        otherCheckDisplays: others,
+                        height: box.height,
+                    };
+                }"""
+
+            style_light = None
+            # Click Light (OS remains dark).
+            await page.locator('label[for="appearance-light"]').click()
+            assert await page.evaluate("document.documentElement.dataset.theme") == "light"
+            assert await page.evaluate("localStorage.getItem('homecycle_theme_v1')") == "light"
+            assert await page.locator('meta[name="theme-color"]').get_attribute("content") == "#f5f4ef"
+            await expect(page.locator("#appearance-light")).to_be_checked()
+            await expect(page.locator("[data-theme-status]")).to_have_text(
+                "Showing Light appearance on this device."
+            )
+            await page.wait_for_timeout(250)
+            style_light = await page.evaluate(selected_style_js())
+            assert style_light["borderColor"] == "rgb(40, 99, 79)", style_light
+            assert style_light["backgroundColor"] == "rgb(235, 243, 239)", style_light
+            assert "inset" in style_light["boxShadow"] and "rgb(40, 99, 79)" in style_light["boxShadow"], style_light
+            assert style_light["checkDisplay"] in ("inline-flex", "flex"), style_light
+            assert all(display == "none" for display in style_light["otherCheckDisplays"]), style_light
+            assert style_light["height"] >= 44, style_light
+
+            # Live OS change must not override explicit Light.
+            await page.emulate_media(color_scheme="light")
+            await page.emulate_media(color_scheme="dark")
+            assert await page.evaluate("document.documentElement.dataset.theme") == "light"
+            await expect(page.locator("[data-theme-status]")).to_have_text(
+                "Showing Light appearance on this device."
+            )
+
+            # Persists across full reload and navigation.
+            await page.reload()
+            assert await page.evaluate("document.documentElement.dataset.theme") == "light"
+            await expect(page.locator("#appearance-light")).to_be_checked()
+            await page.goto(f"{base_url}/")
+            assert await page.evaluate("document.documentElement.dataset.theme") == "light"
+            assert await page.locator('meta[name="theme-color"]').get_attribute("content") == "#f5f4ef"
+            await page.goto(f"{base_url}/settings/")
+
+            # Keyboard ArrowUp from System selects Dark.
+            await page.locator('label[for="appearance-system"]').click()
+            assert await page.evaluate("document.documentElement.dataset.theme") == "dark"
+            assert await page.evaluate("localStorage.getItem('homecycle_theme_v1')") == "system"
+            await page.locator("#appearance-system").focus()
+            await expect(page.locator("#appearance-system")).to_be_focused()
+            await page.keyboard.press("ArrowUp")
+            await expect(page.locator("#appearance-dark")).to_be_checked()
+            assert await page.evaluate("localStorage.getItem('homecycle_theme_v1')") == "dark"
+            assert await page.evaluate("document.documentElement.dataset.theme") == "dark"
+            await expect(page.locator("[data-theme-status]")).to_have_text(
+                "Showing Dark appearance on this device."
+            )
+            await page.wait_for_timeout(250)
+            style_dark = await page.evaluate(selected_style_js())
+            assert style_dark["borderColor"] == "rgb(85, 168, 136)", style_dark
+            assert style_dark["backgroundColor"] == "rgb(26, 47, 39)", style_dark
+            assert "rgba(85, 168, 136" in style_dark["boxShadow"] or "rgb(85, 168, 136)" in style_dark["boxShadow"], style_dark
+
+            # ArrowDown returns to System; Space selects Light on a focused unchecked radio.
+            await page.keyboard.press("ArrowDown")
+            await expect(page.locator("#appearance-system")).to_be_checked()
+            assert await page.evaluate("localStorage.getItem('homecycle_theme_v1')") == "system"
+            await page.locator("#appearance-light").focus()
+            await page.keyboard.press("Space")
+            await expect(page.locator("#appearance-light")).to_be_checked()
+            assert await page.evaluate("localStorage.getItem('homecycle_theme_v1')") == "light"
+
+            # System live follows OS matchMedia changes immediately.
+            await page.locator('label[for="appearance-system"]').click()
+            await expect(page.locator("#appearance-system")).to_be_checked()
+            assert await page.evaluate("document.documentElement.dataset.theme") == "dark"
+            await page.emulate_media(color_scheme="light")
+            await expect(page.locator("[data-theme-status]")).to_have_text(
+                "Following your device setting (currently Light)."
+            )
+            assert await page.evaluate("document.documentElement.dataset.theme") == "light"
+            assert await page.locator('meta[name="theme-color"]').get_attribute("content") == "#f5f4ef"
+            await page.emulate_media(color_scheme="dark")
+            await expect(page.locator("[data-theme-status]")).to_have_text(
+                "Following your device setting (currently Dark)."
+            )
+            assert await page.evaluate("document.documentElement.dataset.theme") == "dark"
+            assert await page.locator('meta[name="theme-color"]').get_attribute("content") == "#121816"
+
+            # Explicit Dark persists and is not overridden by light OS.
+            await page.locator('label[for="appearance-dark"]').click()
+            await page.emulate_media(color_scheme="light")
+            assert await page.evaluate("document.documentElement.dataset.theme") == "dark"
+            await page.reload()
+            assert await page.evaluate("localStorage.getItem('homecycle_theme_v1')") == "dark"
+            assert await page.evaluate("document.documentElement.dataset.theme") == "dark"
+            await expect(page.locator("#appearance-dark")).to_be_checked()
+
+            # Selected System persists and follows the stored preference value.
+            await page.locator('label[for="appearance-system"]').click()
+            await page.reload()
+            assert await page.evaluate("localStorage.getItem('homecycle_theme_v1')") == "system"
+            assert await page.evaluate("document.documentElement.dataset.theme") == "light"
+            await expect(page.locator("#appearance-system")).to_be_checked()
+            await context.close()
+
+            # Anti-FOUC: preference is applied synchronously before DOMContentLoaded
+            # and theme.js is requested before app.css.
+            fouc_context = await browser.new_context(
+                viewport={"width": 1280, "height": 800},
+                color_scheme="light",
+            )
+            await fouc_context.add_init_script(
+                """
+                try { localStorage.setItem("homecycle_theme_v1", "dark"); } catch (e) {}
+                window.__hcThemeObserved = {};
+                document.addEventListener("DOMContentLoaded", () => {
+                    window.__hcThemeObserved.atDCL = document.documentElement.getAttribute("data-theme");
+                });
+                """
+            )
+            fouc_page = await fouc_context.new_page()
+            fouc_page.set_default_timeout(8000)
+            requests = []
+            fouc_page.on("request", lambda request: requests.append(request.url))
+            await fouc_page.goto(f"{base_url}/login/", wait_until="domcontentloaded")
+            observed = await fouc_page.evaluate("window.__hcThemeObserved.atDCL")
+            assert observed == "dark", observed
+            assert await fouc_page.evaluate("document.documentElement.dataset.theme") == "dark"
+            assert await fouc_page.evaluate("getComputedStyle(document.documentElement).backgroundColor") == "rgb(18, 24, 22)"
+            theme_index = next(
+                index for index, url in enumerate(requests) if url.endswith("/static/households/theme.js")
+            )
+            css_index = next(
+                index for index, url in enumerate(requests) if url.endswith("/static/households/app.css")
+            )
+            app_js_index = next(
+                index for index, url in enumerate(requests) if url.endswith("/static/households/app.js")
+            )
+            assert theme_index < css_index, requests
+            assert theme_index < app_js_index, requests
+            await fouc_context.close()
+
+            # Storage failure: graceful in-memory fallback without uncaught errors.
+            storage_context = await browser.new_context(
+                viewport={"width": 1280, "height": 800},
+                color_scheme="dark",
+            )
+            await storage_context.add_init_script(
+                """
+                (() => {
+                    const fail = () => { throw new DOMException("Storage blocked", "SecurityError"); };
+                    Storage.prototype.getItem = fail;
+                    Storage.prototype.setItem = fail;
+                })();
+                """
+            )
+            storage_page = await storage_context.new_page()
+            storage_page.set_default_timeout(8000)
+            storage_errors = []
+            storage_page.on("pageerror", lambda error: storage_errors.append(str(error)))
+            await storage_page.goto(f"{base_url}/login/")
+            await storage_page.get_by_label("Username").fill("appearance-engine-owner")
+            await storage_page.get_by_label("Password").fill("Sensible-care-pass-42!")
+            await storage_page.get_by_role("button", name="Sign in").click()
+            await expect(storage_page).to_have_url(f"{base_url}/")
+            await storage_page.goto(f"{base_url}/settings/")
+            assert await storage_page.evaluate("document.documentElement.dataset.theme") == "dark"
+            assert await storage_page.evaluate("window.HomeCycleTheme.getPreference()") == "system"
+            await storage_page.locator('label[for="appearance-light"]').click()
+            assert await storage_page.evaluate("document.documentElement.dataset.theme") == "light"
+            assert await storage_page.evaluate("window.HomeCycleTheme.getPreference()") == "light"
+            await expect(storage_page.locator("#appearance-light")).to_be_checked()
+            await expect(storage_page.locator("[data-theme-status]")).to_have_text(
+                "Showing Light appearance on this device."
+            )
+            await storage_page.locator('label[for="appearance-dark"]').click()
+            assert await storage_page.evaluate("document.documentElement.dataset.theme") == "dark"
+            assert await storage_page.evaluate("window.HomeCycleTheme.getPreference()") == "dark"
+            assert storage_errors == [], storage_errors
+            await storage_context.close()
+
+            # Settings layout at mobile/200% and coarse touch targets.
+            mobile_context = await browser.new_context(
+                viewport={"width": 390, "height": 844},
+                color_scheme="dark",
+                has_touch=True,
+            )
+            mobile_page = await mobile_context.new_page()
+            mobile_page.set_default_timeout(8000)
+            await login(mobile_page)
+            await mobile_page.goto(f"{base_url}/settings/")
+            assert await mobile_page.evaluate(
+                "window.matchMedia('(any-pointer: coarse)').matches"
+            )
+            rows = mobile_page.locator(".radio-option-rich")
+            await expect(rows).to_have_count(3)
+            for index in range(3):
+                box = await rows.nth(index).bounding_box()
+                assert box is not None and box["height"] >= 44, box
+                assert box["x"] >= -1 and box["x"] + box["width"] <= 391, box
+            await mobile_page.evaluate(
+                '() => { document.documentElement.style.fontSize = "200%"; }'
+            )
+            await mobile_page.evaluate(
+                "() => new Promise((resolve) => requestAnimationFrame(() => resolve()))"
+            )
+            assert await mobile_page.evaluate(
+                "document.documentElement.scrollWidth <= window.innerWidth"
+            )
+            assert await mobile_page.evaluate(
+                "document.documentElement.scrollWidth <= window.innerWidth"
+            )
+            await mobile_context.close()
+        finally:
+            await browser.close()
+
+
+async def appearance_offline_theme_cache(base_url):
+    async with async_playwright() as playwright:
+        browser = await playwright.chromium.launch(headless=True)
+        try:
+            user = await sync_to_async(User.objects.create_user)(
+                username="appearance-offline-owner",
+                password="Sensible-care-pass-42!",
+            )
+            household = await sync_to_async(Household.objects.create)()
+            await sync_to_async(Membership.objects.create)(
+                user=user, household=household
+            )
+            context = await browser.new_context(
+                viewport={"width": 390, "height": 844}
+            )
+            page = await context.new_page()
+            page.set_default_timeout(10000)
+            await page.goto(f"{base_url}/login/")
+            await page.get_by_label("Username").fill("appearance-offline-owner")
+            await page.get_by_label("Password").fill("Sensible-care-pass-42!")
+            await page.get_by_role("button", name="Sign in").click()
+            await expect(page).to_have_url(f"{base_url}/")
+
+            await page.wait_for_function(
+                "navigator.serviceWorker && navigator.serviceWorker.ready.then(() => true)"
+            )
+            await page.reload()
+            await page.wait_for_function("Boolean(navigator.serviceWorker.controller)")
+            await page.wait_for_function(
+                """async () => {
+                    const cache = await caches.open("homecycle-static-v6");
+                    return Boolean(await cache.match("/offline/")) && Boolean(await cache.match("/static/households/theme.js"));
+                }"""
+            )
+            cache_state = await page.evaluate(
+                """async () => {
+                    const names = await caches.keys();
+                    const cache = await caches.open("homecycle-static-v6");
+                    const urls = (await cache.keys()).map((request) => new URL(request.url).pathname);
+                    return { names, urls };
+                }"""
+            )
+            assert "homecycle-static-v6" in cache_state["names"], cache_state
+            for required in (
+                "/offline/",
+                "/static/households/theme.js",
+                "/static/households/app.css",
+                "/static/households/app.js",
+                "/static/households/fonts/instrument-sans-latin-wght.woff2",
+                "/static/households/icon.svg",
+                "/static/households/icon-192.png",
+                "/static/households/manifest.json",
+            ):
+                assert required in cache_state["urls"], (required, cache_state)
+
+            await page.evaluate("localStorage.setItem('homecycle_theme_v1', 'dark')")
+            await context.set_offline(True)
+            await page.goto(f"{base_url}/offline/", wait_until="domcontentloaded")
+            await expect(
+                page.get_by_role("heading", name="You are offline")
+            ).to_be_visible()
+            assert await page.evaluate("document.documentElement.dataset.theme") == "dark"
+            assert await page.locator('meta[name="theme-color"]').get_attribute("content") == "#121816"
+            assert await page.evaluate("getComputedStyle(document.documentElement).backgroundColor") == "rgb(18, 24, 22)"
+            await page.evaluate("() => document.fonts.ready.then(() => true)")
+            assert await page.evaluate('() => document.fonts.check(\'16px "Instrument Sans"\')')
+            assert await page.evaluate(
+                "() => [...document.fonts].some((font) => font.family.includes('Instrument Sans') && font.status === 'loaded')"
+            )
+            assert await page.locator(".brand-mark-bg").count() == 1
+
+            await page.evaluate("localStorage.setItem('homecycle_theme_v1', 'light')")
+            await page.reload(wait_until="domcontentloaded")
+            await expect(
+                page.get_by_role("heading", name="You are offline")
+            ).to_be_visible()
+            assert await page.evaluate("document.documentElement.dataset.theme") == "light"
+            assert await page.locator('meta[name="theme-color"]').get_attribute("content") == "#f5f4ef"
+            assert await page.evaluate("getComputedStyle(document.documentElement).backgroundColor") == "rgb(245, 244, 239)"
+            assert await page.evaluate('() => document.fonts.check(\'16px "Instrument Sans"\')')
+            await context.set_offline(False)
+            await context.close()
+        finally:
+            await browser.close()
+
+
+async def appearance_dark_light_responsive_sweep(base_url):
+    today = timezone.localdate()
+    user = await sync_to_async(User.objects.create_user)(
+        username="appearance-sweep-owner",
+        password="Sensible-care-pass-42!",
+        email="",
+    )
+    household = await sync_to_async(Household.objects.create)()
+    await sync_to_async(Membership.objects.create)(
+        user=user, household=household
+    )
+    category = await sync_to_async(TaskCategory.resolve)(
+        household, "Home", "Cleaning"
+    )
+    interval_task = await sync_to_async(Task.objects.create)(
+        household=household,
+        name="Sweep interval care task",
+        target_interval_days=7,
+        category=category,
+    )
+    for days, note in (
+        (18, ""),
+        (11, ""),
+        (4, "Sweep note for history and wrapping"),
+        (1, "Latest sweep note"),
+    ):
+        await sync_to_async(Completion.objects.create)(
+            task=interval_task,
+            completed_on=today - timedelta(days=days),
+            attributed_to=user,
+            note=note,
+        )
+    next_task = await sync_to_async(Task.objects.create)(
+        household=household,
+        name="Sweep scheduled care task",
+        scheduling_mode=Task.SchedulingMode.NEXT_DATE,
+    )
+    await sync_to_async(Completion.objects.create)(
+        task=next_task,
+        completed_on=today - timedelta(days=2),
+        next_date=today + timedelta(days=3),
+    )
+    await sync_to_async(User.objects.create_user)(
+        username="appearance-sweep-memberless",
+        password="Sensible-care-pass-42!",
+    )
+
+    auth_routes = (
+        ("/", 200),
+        ("/calendar/", 200),
+        ("/members/", 200),
+        ("/settings/", 200),
+        (f"/tasks/{interval_task.pk}/", 200),
+        (f"/tasks/{next_task.pk}/", 200),
+        ("/tasks/new/", 200),
+    )
+    anon_routes = (
+        ("/login/", 200),
+        ("/offline/", 200),
+    )
+    configs = (
+        (1280, 800, False, False),
+        (768, 1024, False, False),
+        (390, 844, True, False),
+        (320, 700, False, False),
+        (390, 844, True, True),
+        (320, 700, False, True),
+    )
+
+    async def login(page, username):
+        await page.goto(f"{base_url}/login/")
+        await page.get_by_label("Username").fill(username)
+        await page.get_by_label("Password").fill("Sensible-care-pass-42!")
+        await page.get_by_role("button", name="Sign in").click()
+        await page.wait_for_load_state("domcontentloaded")
+
+    async with async_playwright() as playwright:
+        browser = await playwright.chromium.launch(headless=True)
+        try:
+            for theme in ("light", "dark"):
+                expected_meta = "#121816" if theme == "dark" else "#f5f4ef"
+                expected_bg = "rgb(18, 24, 22)" if theme == "dark" else "rgb(245, 244, 239)"
+                expected_ink = "rgb(236, 234, 227)" if theme == "dark" else "rgb(29, 42, 37)"
+                init_script = (
+                    "try { window.localStorage.setItem('homecycle_theme_v1', '"
+                    + theme
+                    + "'); } catch (e) {}"
+                )
+                page_errors = []
+
+                async def new_context(has_touch=False, storage_state=None):
+                    context = await browser.new_context(
+                        viewport={"width": 1280, "height": 800},
+                        color_scheme="light",
+                        has_touch=has_touch,
+                        storage_state=storage_state,
+                    )
+                    await context.add_init_script(init_script)
+                    return context
+
+                auth_normal_context = await new_context()
+                auth_normal_page = await auth_normal_context.new_page()
+                auth_normal_page.set_default_timeout(10000)
+                auth_normal_page.on("pageerror", lambda error: page_errors.append(str(error)))
+                await login(auth_normal_page, "appearance-sweep-owner")
+                auth_state = await auth_normal_context.storage_state()
+
+                memberless_normal_context = await new_context()
+                memberless_normal_page = await memberless_normal_context.new_page()
+                memberless_normal_page.set_default_timeout(10000)
+                memberless_normal_page.on("pageerror", lambda error: page_errors.append(str(error)))
+                await login(memberless_normal_page, "appearance-sweep-memberless")
+                memberless_state = await memberless_normal_context.storage_state()
+
+                anon_normal_context = await new_context()
+                anon_normal_page = await anon_normal_context.new_page()
+                anon_normal_page.set_default_timeout(10000)
+                anon_normal_page.on("pageerror", lambda error: page_errors.append(str(error)))
+
+                auth_coarse_context = await new_context(
+                    has_touch=True, storage_state=auth_state
+                )
+                auth_coarse_page = await auth_coarse_context.new_page()
+                auth_coarse_page.set_default_timeout(10000)
+                auth_coarse_page.on("pageerror", lambda error: page_errors.append(str(error)))
+
+                memberless_coarse_context = await new_context(
+                    has_touch=True, storage_state=memberless_state
+                )
+                memberless_coarse_page = await memberless_coarse_context.new_page()
+                memberless_coarse_page.set_default_timeout(10000)
+                memberless_coarse_page.on("pageerror", lambda error: page_errors.append(str(error)))
+
+                anon_coarse_context = await new_context(has_touch=True)
+                anon_coarse_page = await anon_coarse_context.new_page()
+                anon_coarse_page.set_default_timeout(10000)
+                anon_coarse_page.on("pageerror", lambda error: page_errors.append(str(error)))
+
+                normal_pages = {
+                    "auth": auth_normal_page,
+                    "memberless": memberless_normal_page,
+                    "anon": anon_normal_page,
+                }
+                coarse_pages = {
+                    "auth": auth_coarse_page,
+                    "memberless": memberless_coarse_page,
+                    "anon": anon_coarse_page,
+                }
+
+                for width, height, coarse, at_200 in configs:
+                    selected_pages = coarse_pages if coarse else normal_pages
+                    for page in selected_pages.values():
+                        await page.set_viewport_size({"width": width, "height": height})
+
+                    route_specs = []
+                    for path, status in auth_routes:
+                        route_specs.append(("auth", path, status))
+                    for path, status in anon_routes:
+                        route_specs.append(("anon", path, status))
+                    route_specs.append(("memberless", "/", 403))
+
+                    for role, path, expected_status in route_specs:
+                        page = selected_pages[role]
+                        response = await page.goto(
+                            f"{base_url}{path}", wait_until="load"
+                        )
+                        assert response is not None, (theme, width, at_200, role, path)
+                        assert response.status == expected_status, (
+                            theme,
+                            width,
+                            at_200,
+                            role,
+                            path,
+                            response.status,
+                        )
+                        if at_200:
+                            await page.evaluate(
+                                '() => { document.documentElement.style.fontSize = "200%"; }'
+                            )
+                            await page.evaluate(
+                                "() => new Promise((resolve) => requestAnimationFrame(() => resolve()))"
+                            )
+                        metrics = await page.evaluate(
+                            """() => {
+                                const parse = (value) => {
+                                    const numbers = (value.match(/[\\d.]+/g) || []).map(Number);
+                                    if (numbers.length < 3) return null;
+                                    return [numbers[0], numbers[1], numbers[2], numbers.length > 3 ? numbers[3] : 1];
+                                };
+                                const luminance = ([r, g, b]) => {
+                                    const convert = (channel) => {
+                                        const value = channel / 255;
+                                        return value <= 0.03928 ? value / 12.92 : Math.pow((value + 0.055) / 1.055, 2.4);
+                                    };
+                                    return 0.2126 * convert(r) + 0.7152 * convert(g) + 0.0722 * convert(b);
+                                };
+                                const ratio = (fg, bg) => {
+                                    const first = luminance(fg);
+                                    const second = luminance(bg);
+                                    return (Math.max(first, second) + 0.05) / (Math.min(first, second) + 0.05);
+                                };
+                                const blend = (top, bottom) => {
+                                    const alpha = top[3];
+                                    return [
+                                        top[0] * alpha + bottom[0] * (1 - alpha),
+                                        top[1] * alpha + bottom[1] * (1 - alpha),
+                                        top[2] * alpha + bottom[2] * (1 - alpha),
+                                        1,
+                                    ];
+                                };
+                                const effectiveBackground = (element) => {
+                                    const layers = [];
+                                    let node = element;
+                                    while (node) {
+                                        const background = parse(getComputedStyle(node).backgroundColor);
+                                        if (background && background[3] > 0) {
+                                            if (background[3] >= 0.999) {
+                                                let base = background;
+                                                for (let index = layers.length - 1; index >= 0; index -= 1) {
+                                                    base = blend(layers[index], base);
+                                                }
+                                                return base;
+                                            }
+                                            layers.push(background);
+                                        }
+                                        node = node.parentElement;
+                                    }
+                                    let base = [255, 255, 255, 1];
+                                    for (let index = layers.length - 1; index >= 0; index -= 1) {
+                                        base = blend(layers[index], base);
+                                    }
+                                    return base;
+                                };
+                                const headings = [...document.querySelectorAll("h1,h2,h3,h4,h5,h6")].map((heading) => ({
+                                    level: Number(heading.tagName[1]),
+                                    text: heading.textContent.trim(),
+                                }));
+                                let outlineOk = headings.length > 0 && headings[0].level === 1;
+                                for (let index = 1; index < headings.length; index += 1) {
+                                    if (headings[index].level > headings[index - 1].level + 1) {
+                                        outlineOk = false;
+                                    }
+                                }
+                                const contrastFailures = [];
+                                for (const element of document.querySelectorAll("main *, header *")) {
+                                    if (element.closest(".visually-hidden")) continue;
+                                    if (element.closest('[aria-hidden="true"], [hidden], script, style, noscript, .skip-link')) continue;
+                                    if (element.offsetParent === null) continue;
+                                    const rect = element.getBoundingClientRect();
+                                    if (rect.width <= 0 || rect.height <= 0) continue;
+                                    const hasText = [...element.childNodes].some(
+                                        (node) => node.nodeType === 3 && node.textContent.trim().length > 0
+                                    );
+                                    if (!hasText) continue;
+                                    const fg = parse(getComputedStyle(element).color);
+                                    if (!fg) continue;
+                                    const bg = effectiveBackground(element);
+                                    const current = ratio(fg, bg);
+                                    if (current < 4.5) {
+                                        contrastFailures.push({
+                                            tag: element.tagName,
+                                            className: String(element.className || "").slice(0, 80),
+                                            text: element.textContent.trim().slice(0, 60),
+                                            ratio: Number(current.toFixed(2)),
+                                            fg: getComputedStyle(element).color,
+                                            bg: `rgb(${bg[0].toFixed(0)}, ${bg[1].toFixed(0)}, ${bg[2].toFixed(0)})`,
+                                        });
+                                    }
+                                }
+                                const badTargets = [];
+                                for (const element of document.querySelectorAll(
+                                    "main a, main button, header a, header button, .radio-option-rich"
+                                )) {
+                                    if (element.classList.contains("skip-link")) continue;
+                                    if (element.offsetParent === null) continue;
+                                    const rect = element.getBoundingClientRect();
+                                    if (rect.width <= 0 || rect.height <= 0) continue;
+                                    if (rect.height < 43.5) {
+                                        badTargets.push({
+                                            tag: element.tagName,
+                                            text: (element.getAttribute("aria-label") || element.textContent || "").trim().slice(0, 60),
+                                            height: rect.height,
+                                        });
+                                    }
+                                }
+                                const themeColor = document.querySelector('meta[name="theme-color"]');
+                                const settingsStatus = document.querySelector("[data-theme-status]");
+                                const selectedRadio = document.querySelector('input[name="appearance"]:checked');
+                                const selectedRow = selectedRadio ? selectedRadio.closest(".radio-option-rich") : null;
+                                const overflowing = [];
+                                if (document.documentElement.scrollWidth > window.innerWidth) {
+                                    for (const element of document.querySelectorAll("body *")) {
+                                        if (element.offsetParent === null && element.tagName !== "HTML") continue;
+                                        const rect = element.getBoundingClientRect();
+                                        if (rect.width > 0 && (rect.right > window.innerWidth + 0.01 || rect.left < -0.01)) {
+                                            const chain = [];
+                                            let node = element;
+                                            for (let depth = 0; depth < 6 && node; depth += 1) {
+                                                const nodeRect = node.getBoundingClientRect();
+                                                const nodeStyle = getComputedStyle(node);
+                                                chain.push({
+                                                    tag: node.tagName,
+                                                    className: String(node.className || "").slice(0, 50),
+                                                    left: Math.round(nodeRect.left),
+                                                    right: Math.round(nodeRect.right),
+                                                    width: Math.round(nodeRect.width),
+                                                    display: nodeStyle.display,
+                                                    flex: nodeStyle.flex,
+                                                    minWidth: nodeStyle.minWidth,
+                                                    overflowWrap: nodeStyle.overflowWrap,
+                                                });
+                                                node = node.parentElement;
+                                            }
+                                            overflowing.push({
+                                                tag: element.tagName,
+                                                className: String(element.className || "").slice(0, 80),
+                                                left: Math.round(rect.left),
+                                                right: Math.round(rect.right),
+                                                width: Math.round(rect.width),
+                                                text: (element.textContent || "").trim().slice(0, 40),
+                                                chain,
+                                            });
+                                        }
+                                    }
+                                }
+                                return {
+                                    overflowing,
+                                    dataTheme: document.documentElement.getAttribute("data-theme"),
+                                    dataPreference: document.documentElement.getAttribute("data-theme-preference"),
+                                    colorScheme: getComputedStyle(document.documentElement).colorScheme,
+                                    bodyBackground: getComputedStyle(document.documentElement).backgroundColor,
+                                    bodyColor: getComputedStyle(document.body).color,
+                                    themeColor: themeColor ? themeColor.getAttribute("content") : null,
+                                    scrollWidth: document.documentElement.scrollWidth,
+                                    innerWidth: window.innerWidth,
+                                    outlineOk,
+                                    headings,
+                                    contrastFailures,
+                                    badTargets,
+                                    settingsStatus: settingsStatus ? settingsStatus.textContent : null,
+                                    selectedRadio: selectedRadio ? selectedRadio.value : null,
+                                    selectedRowCheckedIcon: selectedRow
+                                        ? getComputedStyle(selectedRow.querySelector(".radio-option-check")).display
+                                        : null,
+                                    h1Hidden: document.querySelector("h1")
+                                        ? document.querySelector("h1").classList.contains("visually-hidden")
+                                        : false,
+                                    contextTitle: document.querySelector(".page-context-header .context-title")
+                                        ? document.querySelector(".page-context-header .context-title").textContent
+                                        : null,
+                                };
+                            }"""
+                        )
+                        label = (theme, width, height, coarse, at_200, role, path)
+                        assert metrics["dataTheme"] == theme, (label, metrics)
+                        assert metrics["dataPreference"] == theme, (label, metrics)
+                        assert metrics["colorScheme"] == theme, (label, metrics)
+                        assert metrics["bodyBackground"] == expected_bg, (label, metrics)
+                        assert metrics["bodyColor"] == expected_ink, (label, metrics)
+                        assert metrics["themeColor"] == expected_meta, (label, metrics)
+                        assert metrics["scrollWidth"] <= metrics["innerWidth"], (
+                            label,
+                            metrics["scrollWidth"],
+                            metrics["innerWidth"],
+                            metrics["overflowing"][:12],
+                        )
+                        assert metrics["outlineOk"], (label, metrics)
+                        assert not metrics["contrastFailures"], (label, metrics["contrastFailures"][:8])
+                        if coarse:
+                            assert not metrics["badTargets"], (label, metrics["badTargets"][:8])
+                        if path == "/settings/":
+                            assert metrics["h1Hidden"] is True, (label, metrics)
+                            assert metrics["contextTitle"] == "Device preferences", (label, metrics)
+                            assert metrics["selectedRadio"] == theme, (label, metrics)
+                            assert metrics["selectedRowCheckedIcon"] in ("inline-flex", "flex"), (label, metrics)
+                            assert metrics["settingsStatus"] == (
+                                "Showing Dark appearance on this device."
+                                if theme == "dark"
+                                else "Showing Light appearance on this device."
+                            ), (label, metrics)
+                assert page_errors == [], page_errors
+
+                for context in (
+                    auth_normal_context,
+                    memberless_normal_context,
+                    anon_normal_context,
+                    auth_coarse_context,
+                    memberless_coarse_context,
+                    anon_coarse_context,
+                ):
+                    await context.close()
+        finally:
+            await browser.close()
+
+
 class HomeCycleBrowserTests(StaticLiveServerTestCase):
     def test_new_member_can_create_account_and_open_empty_household(self):
         async_to_sync(sign_up_and_open_household)(self.live_server_url)
@@ -6330,3 +7106,12 @@ class HomeCycleBrowserTests(StaticLiveServerTestCase):
         async_to_sync(rhythm_separators_stay_attached_across_breakpoints)(
             self.live_server_url
         )
+
+    def test_appearance_settings_theme_engine(self):
+        async_to_sync(appearance_settings_theme_engine)(self.live_server_url)
+
+    def test_appearance_offline_theme_cache(self):
+        async_to_sync(appearance_offline_theme_cache)(self.live_server_url)
+
+    def test_appearance_dark_light_responsive_sweep(self):
+        async_to_sync(appearance_dark_light_responsive_sweep)(self.live_server_url)
