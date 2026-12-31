@@ -35,16 +35,105 @@
         }
     });
 
+    const taskForm = document.querySelector("[data-task-form]");
+    if (taskForm) {
+        const intervalField = taskForm.querySelector(
+            "[data-interval-only-field]"
+        );
+        const rhythmPanels = Array.from(
+            taskForm.querySelectorAll("[data-rhythm-panel]")
+        );
+        const syncTargetRhythm = () => {
+            const selected = taskForm.querySelector(
+                'input[name="target_rhythm"]:checked'
+            );
+            const selectedValue = selected ? selected.value : "";
+            rhythmPanels.forEach((panel) => {
+                const active = Boolean(
+                    selectedValue &&
+                        panel.dataset.rhythmPanel === selectedValue
+                );
+                panel.hidden = !active;
+                panel
+                    .querySelectorAll("input, select")
+                    .forEach((element) => {
+                        element.disabled = !active;
+                    });
+            });
+        };
+        const syncSchedulingMode = () => {
+            const selected = taskForm.querySelector(
+                'input[name="scheduling_mode"]:checked'
+            );
+            const isNextDate = Boolean(
+                selected && selected.value === "next_date"
+            );
+            if (intervalField) {
+                intervalField.hidden = isNextDate;
+                intervalField
+                    .querySelectorAll("input, select")
+                    .forEach((element) => {
+                        element.disabled = isNextDate;
+                    });
+            }
+            if (isNextDate) {
+                rhythmPanels.forEach((panel) => {
+                    panel.hidden = true;
+                    panel
+                        .querySelectorAll("input, select")
+                        .forEach((element) => {
+                            element.disabled = true;
+                        });
+                });
+            } else {
+                syncTargetRhythm();
+            }
+        };
+        taskForm.addEventListener("change", (event) => {
+            if (!event.target.matches) {
+                return;
+            }
+            if (event.target.matches('input[name="scheduling_mode"]')) {
+                syncSchedulingMode();
+            } else if (
+                event.target.matches('input[name="target_rhythm"]')
+            ) {
+                syncTargetRhythm();
+            }
+        });
+        syncSchedulingMode();
+        syncTargetRhythm();
+    }
+
     let firstInvalid = null;
     for (const candidate of document.querySelectorAll(
         '.field [aria-invalid="true"]'
     )) {
-        if (candidate.matches('[role="radiogroup"]')) {
-            firstInvalid = candidate.querySelector('input[type="radio"]');
-        } else {
-            firstInvalid = candidate;
+        if (candidate.closest("[hidden]")) {
+            continue;
         }
-        if (firstInvalid) {
+        if (candidate.disabled) {
+            continue;
+        }
+        let target = null;
+        if (candidate.matches('[role="radiogroup"]')) {
+            target = candidate.querySelector(
+                'input[type="radio"]:not(:disabled)'
+            );
+        } else if (candidate.matches(".weekday-chips")) {
+            target = candidate.querySelector(
+                'input[type="checkbox"]:not(:disabled)'
+            );
+        } else if (candidate.matches("input, select, textarea")) {
+            target = candidate;
+        } else {
+            target =
+                candidate.querySelector(
+                    'input:not(:disabled), select:not(:disabled), textarea:not(:disabled)'
+                ) || candidate;
+        }
+        if (target) {
+            firstInvalid = target;
             break;
         }
     }
@@ -144,39 +233,6 @@
         } else if (mediaQuery.addListener) {
             mediaQuery.addListener(syncFilters);
         }
-    }
-
-    const taskForm = document.querySelector("[data-task-form]");
-    if (taskForm) {
-        const intervalField = taskForm.querySelector(
-            "[data-interval-only-field]"
-        );
-        const intervalInput =
-            intervalField &&
-            intervalField.querySelector('input[name="target_interval_days"]');
-        const syncSchedulingMode = () => {
-            const selected = taskForm.querySelector(
-                'input[name="scheduling_mode"]:checked'
-            );
-            const isNextDate = Boolean(
-                selected && selected.value === "next_date"
-            );
-            if (intervalField) {
-                intervalField.hidden = isNextDate;
-            }
-            if (intervalInput) {
-                intervalInput.disabled = isNextDate;
-            }
-        };
-        taskForm.addEventListener("change", (event) => {
-            if (
-                event.target.matches &&
-                event.target.matches('input[name="scheduling_mode"]')
-            ) {
-                syncSchedulingMode();
-            }
-        });
-        syncSchedulingMode();
     }
 
     document.addEventListener("click", (event) => {

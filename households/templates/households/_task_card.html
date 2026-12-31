@@ -18,10 +18,10 @@
         <p class="task-rhythm-line">
             {% if task.uses_next_date_scheduling %}
                 <span class="task-interval">Next date set each time</span>
-            {% elif task.target_interval_days %}
-                <span class="task-interval">Target every {{ task.target_interval_display }}</span>
+            {% elif task.has_target_rhythm %}
+                <span class="task-interval">Target: {{ task.target_rhythm_label }}</span>
             {% else %}
-                <span class="task-interval">No target set</span>
+                <span class="task-interval">No target interval</span>
             {% endif %}
             {% if task.observed_median_days != None %}
                 <span class="task-cadence"><span class="meta-sep" aria-hidden="true">·</span>&nbsp;Usually every {{ task.observed_median_display }}&nbsp;<span class="meta-sep" aria-hidden="true">·</span>&nbsp;{{ task.completion_date_count }} recorded</span>

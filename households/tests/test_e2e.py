@@ -8,6 +8,7 @@ from django.contrib.staticfiles.testing import StaticLiveServerTestCase
 from django.utils import timezone
 from households.models import (
     Completion,
+    compute_suggested_date,
     CompletionRevision,
     Household,
     Invitation,
@@ -32,6 +33,10 @@ async def expect_top_header(page, h1_id, h1_text):
     await expect(heading).to_have_class("visually-hidden")
     await expect(heading).to_have_text(h1_text)
     await expect(page.locator(".page-context-header .context-title")).to_be_visible()
+
+async def set_every_n_days(page, days):
+    await page.get_by_label("Every N days", exact=False).check()
+    await page.get_by_label("Number of days").fill(str(days))
 
 
 async def sign_up_and_open_household(base_url):
@@ -223,12 +228,12 @@ async def create_task_archive_and_restore(base_url):
             await page.get_by_role("link", name="Add your first task").click()
             await expect(page.get_by_role("heading", name="Add a care task")).to_be_visible()
             await page.get_by_label("Task name").fill("Maki bath")
-            await page.get_by_label("Target interval in days").fill("7")
+            await set_every_n_days(page, "7")
             await page.get_by_role("button", name="Save task").click()
 
             task = page.get_by_role("article", name="Maki bath")
             await expect(task).to_contain_text("Not logged yet")
-            await expect(task).to_contain_text("Target every 7 days")
+            await expect(task).to_contain_text("Target: Every 7 days")
             await task.get_by_role("link", name="Maki bath", exact=True).click()
             await expect(
                 page.get_by_role("heading", name="Maki bath", exact=True)
@@ -236,10 +241,10 @@ async def create_task_archive_and_restore(base_url):
             await expect(page.get_by_role("link", name="Edit task")).to_be_visible()
             await page.get_by_role("link", name="Edit task").click()
             await expect(page.get_by_role("heading", name="Edit care task")).to_be_visible()
-            await page.get_by_label("Target interval in days").fill("10")
+            await set_every_n_days(page, "10")
             await page.get_by_role("button", name="Save changes").click()
             task = page.get_by_role("article", name="Maki bath")
-            await expect(task).to_contain_text("Target every 10 days")
+            await expect(task).to_contain_text("Target: Every 10 days")
             for width in (1280, 768, 390):
                 await page.set_viewport_size({"width": width, "height": 900})
                 task = page.get_by_role("article", name="Maki bath")
@@ -342,7 +347,7 @@ async def log_correct_and_undo_completion(base_url):
 
             await page.get_by_role("link", name="Add your first task").click()
             await page.get_by_label("Task name").fill("Maki bath")
-            await page.get_by_label("Target interval in days").fill("7")
+            await set_every_n_days(page, "7")
             await page.get_by_role("button", name="Save task").click()
             await page.get_by_role("link", name="View history").click()
 
@@ -446,7 +451,7 @@ async def cadence_summaries_and_schedule_order(base_url):
                 await page.get_by_role("link", name=add_link).click()
                 await page.get_by_label("Task name").fill(name)
                 if interval is not None:
-                    await page.get_by_label("Target interval in days").fill(str(interval))
+                    await set_every_n_days(page, str(interval))
                 await page.get_by_role("button", name="Save task").click()
                 task_count += 1
 
@@ -490,7 +495,7 @@ async def cadence_summaries_and_schedule_order(base_url):
 
             await cadence.get_by_role("link", name="Cadence routine", exact=True).click()
             await page.get_by_role("link", name="Edit task").click()
-            await page.get_by_label("Target interval in days").fill("8")
+            await set_every_n_days(page, "8")
             await page.get_by_role("button", name="Save changes").click()
             cadence = page.get_by_role("article", name="Cadence routine")
             await expect(cadence.locator(".task-cadence")).to_contain_text("6 days")
@@ -600,7 +605,7 @@ async def household_invitations_sharing_and_removal(base_url):
             await owner.get_by_role("button", name="Create account").click()
             await owner.get_by_role("link", name="Add your first task").click()
             await owner.get_by_label("Task name").fill("Shared bath")
-            await owner.get_by_label("Target interval in days").fill("7")
+            await set_every_n_days(owner, "7")
             await owner.get_by_role("button", name="Save task").click()
             await owner.get_by_role("link", name="View history").click()
             await owner.get_by_role("link", name="Log completion").click()
@@ -749,7 +754,7 @@ async def household_calendar_shows_logged_completions(base_url):
                 await page.get_by_role("link", name=add_link).click()
                 await page.get_by_label("Task name").fill(name)
                 if interval:
-                    await page.get_by_label("Target interval in days").fill(str(interval))
+                    await set_every_n_days(page, str(interval))
                 await page.get_by_role("button", name="Save task").click()
                 task_count += 1
 
@@ -886,7 +891,7 @@ async def calendar_shows_next_dates_and_jumps_to_their_month(base_url):
                 add_link = "Add your first task" if task_count == 0 else "Add a task"
                 await page.get_by_role("link", name=add_link).click()
                 await page.get_by_label("Task name").fill(name)
-                await page.get_by_label("Target interval in days").fill(str(interval))
+                await set_every_n_days(page, str(interval))
                 await page.get_by_role("button", name="Save task").click()
                 await expect(page).to_have_url(f"{base_url}/")
                 task_count += 1
@@ -1029,7 +1034,7 @@ async def global_calendar_filters_classified_tasks_and_keeps_undated_tasks(base_
                 await page.get_by_label("Category", exact=True).fill(category)
                 await page.get_by_label("Subcategory", exact=True).fill(subcategory)
                 if interval:
-                    await page.get_by_label("Target interval in days").fill(str(interval))
+                    await set_every_n_days(page, str(interval))
                 await page.get_by_role("button", name="Save task").click()
                 task_count += 1
 
@@ -1286,7 +1291,7 @@ async def long_content_does_not_overflow_small_viewports(base_url):
             await page.get_by_role("link", name="Add your first task").click()
             await page.get_by_label("Task name").fill(long_task)
             await page.get_by_label("Category", exact=True).fill(long_category)
-            await page.get_by_label("Target interval in days").fill("7")
+            await set_every_n_days(page, "7")
             await page.get_by_role("button", name="Save task").click()
             await expect(page).to_have_url(f"{base_url}/")
             await page.get_by_role("article", name=long_task).get_by_role(
@@ -1511,7 +1516,7 @@ async def text_resize_200_percent_layout_stays_usable(base_url):
             await page.get_by_role("link", name="Add your first task").click()
             await page.get_by_label("Task name").fill(task_name)
             await page.get_by_label("Category", exact=True).fill("Home Care")
-            await page.get_by_label("Target interval in days").fill("7")
+            await set_every_n_days(page, "7")
             await page.get_by_role("button", name="Save task").click()
             await expect(page).to_have_url(f"{base_url}/")
             await page.get_by_role("article", name=task_name).get_by_role(
@@ -1741,7 +1746,7 @@ async def calendar_encoding_current_month_and_mobile_today(base_url):
                 await page.get_by_label("Category", exact=True).fill(category)
                 await page.get_by_label("Subcategory", exact=True).fill(subcategory)
                 if interval:
-                    await page.get_by_label("Target interval in days").fill(str(interval))
+                    await set_every_n_days(page, str(interval))
                 await page.get_by_role("button", name="Save task").click()
                 await expect(page).to_have_url(f"{base_url}/")
                 task_count += 1
@@ -2236,7 +2241,9 @@ async def form_errors_and_status_pages(base_url):
                 "id_scheduling_mode_helptext id_scheduling_mode_error",
             )
             await expect(radiogroup).to_have_attribute("aria-invalid", "true")
-            fieldset = page.locator("fieldset.field-fieldset")
+            fieldset = page.locator("fieldset.field-fieldset").filter(
+                has=page.locator("#id_scheduling_mode_legend")
+            )
             await expect(fieldset).to_have_attribute(
                 "class", "field field-fieldset"
             )
@@ -2690,7 +2697,7 @@ async def completion_notes_create_edit_undo_and_calendar_indicator(base_url):
 
             await page.get_by_role("link", name="Add your first task").click()
             await page.get_by_label("Task name").fill("Maki bath")
-            await page.get_by_label("Target interval in days").fill("7")
+            await set_every_n_days(page, "7")
             await page.get_by_role("button", name="Save task").click()
             await expect(page).to_have_url(f"{base_url}/")
 
@@ -3318,19 +3325,19 @@ async def next_date_scheduling_create_log_edit_undo_and_calendar(base_url):
             await page.get_by_label("Task name").fill("Maki vet")
             await page.get_by_label("Category", exact=True).fill("Dogs")
             await page.get_by_label("Subcategory", exact=True).fill("Veterinary")
-            await page.get_by_label("Target interval in days").fill("5")
+            await set_every_n_days(page, "5")
             await page.get_by_role(
                 "radio", name="Set next date after each completion"
             ).check()
             interval_field = page.locator("[data-interval-only-field]")
             await expect(interval_field).to_be_hidden()
             await expect(
-                page.get_by_label("Target interval in days")
+                page.get_by_label("Number of days")
             ).to_be_disabled()
             await expect(
                 page.get_by_role("group", name="Scheduling mode")
             ).to_be_visible()
-            await expect(page.locator("legend.field-legend")).to_have_text(
+            await expect(page.locator("#id_scheduling_mode_legend")).to_have_text(
                 "Scheduling mode"
             )
             await page.get_by_role("button", name="Save task").click()
@@ -3343,12 +3350,7 @@ async def next_date_scheduling_create_log_edit_undo_and_calendar(base_url):
                     "radio", name="Suggest from target interval"
                 )
             ).to_be_checked()
-            await expect(
-                page.get_by_label("Target interval in days")
-            ).to_be_visible()
-            await page.get_by_label("Target interval in days").fill(
-                str(interval_to_next_month)
-            )
+            await set_every_n_days(page, interval_to_next_month)
             await page.get_by_role("button", name="Save task").click()
             await expect(page).to_have_url(f"{base_url}/")
 
@@ -3950,7 +3952,7 @@ async def next_date_scheduling_mobile_and_200_percent_resize(base_url):
                     (label, width),
                 )
                 if path == "/tasks/new/":
-                    await expect(page.locator("legend.field-legend")).to_be_visible()
+                    await expect(page.locator("#id_scheduling_mode_legend")).to_be_visible()
                     await expect(
                         page.locator('input[name="scheduling_mode"]')
                     ).to_have_count(2)
@@ -4063,7 +4065,7 @@ async def task_detail_design_overhaul_responsive_and_accessible(base_url):
             await page.get_by_label("Task name").fill(deep_name)
             await page.get_by_label("Category", exact=True).fill("Home")
             await page.get_by_label("Subcategory", exact=True).fill("Cleaning")
-            await page.get_by_label("Target interval in days").fill("7")
+            await set_every_n_days(page, "7")
             await page.get_by_role("button", name="Save task").click()
             await expect(page).to_have_url(f"{base_url}/")
             deep_card = page.get_by_role("article", name=deep_name)
@@ -4176,7 +4178,7 @@ async def task_detail_design_overhaul_responsive_and_accessible(base_url):
             await expect(summary).to_contain_text("Today")
             await expect(summary.locator(".summary-footnote")).to_have_count(1)
             await expect(summary.locator(".summary-footnote")).to_contain_text(
-                "Suggested dates are estimates based on your last completion and target interval, not deadlines."
+                "Suggested dates are estimates from last completion and target rhythm, not deadlines."
             )
             stat_boxes = []
             for index in range(4):
@@ -5051,7 +5053,7 @@ async def care_tasks_landing_redesign_responsive_and_accessible(base_url):
             await expect(
                 active_water.locator(".date-chip.is-suggested")
             ).to_be_visible()
-            await expect(active_water).to_contain_text("Target every 1 day")
+            await expect(active_water).to_contain_text("Target: Every day")
             await expect(active_water).to_contain_text("Usually every 1 day")
             await expect(active_water).to_contain_text("4 recorded")
             active_water_box = await active_water.bounding_box()
@@ -5225,7 +5227,7 @@ async def care_tasks_landing_redesign_responsive_and_accessible(base_url):
                 ["Water Indoor Herbs", "Maki Vet", "Far Future Follow-up"]
             )
             water_card = page.get_by_role("article", name="Water Indoor Herbs")
-            await expect(water_card).to_contain_text("Target every 1 day")
+            await expect(water_card).to_contain_text("Target: Every day")
             await expect(water_card).to_contain_text("Usually every 1 day")
             await expect(water_card).to_contain_text("5 recorded")
             await expect(water_card).not_to_contain_text("logs)")
@@ -5924,7 +5926,7 @@ async def top_level_header_dedup_font_and_focus_visibility(base_url):
                 await page.locator("body").inner_text()
             ).count("Suggested dates are estimates, not deadlines.") == 1
             assert (
-                "Recorded next dates and target-interval suggestions."
+                "Estimates from last completion and target rhythm, plus recorded next dates."
                 in await page.locator(".next-dates-note").inner_text()
             )
 
@@ -7264,6 +7266,898 @@ async def appearance_dark_light_responsive_sweep(base_url):
             await browser.close()
 
 
+async def _signup_rhythm_user(page, base_url, username):
+    await page.goto(f"{base_url}/signup/")
+    await page.get_by_label("Username").fill(username)
+    await page.get_by_label("Password", exact=True).fill("Sensible-care-pass-42!")
+    await page.get_by_label("Confirm password").fill("Sensible-care-pass-42!")
+    await page.get_by_role("button", name="Create account").click()
+    await expect(page).to_have_url(f"{base_url}/")
+
+
+def _date_label(value):
+    return f"{value.strftime('%b')} {value.day}, {value.year}"
+
+
+async def target_rhythms_form_ux_validation_and_responsive(base_url):
+    async with async_playwright() as playwright:
+        browser = await playwright.chromium.launch(headless=True)
+        try:
+            context = await browser.new_context(viewport={"width": 1280, "height": 800})
+            page = await context.new_page()
+            page.set_default_timeout(10000)
+            page_errors = []
+            page.on("pageerror", lambda error: page_errors.append(str(error)))
+            await _signup_rhythm_user(page, base_url, "rhythm-form-e2e")
+
+            await page.goto(f"{base_url}/tasks/new/")
+            await expect(
+                page.locator('input[name="target_rhythm"][value="none"]')
+            ).to_be_checked()
+            titles = [
+                text.strip()
+                for text in await page.locator(".radio-option-title").all_inner_texts()
+            ]
+            assert titles == [
+                "Every day",
+                "Weekly",
+                "Monthly",
+                "Every N days",
+                "No target interval",
+            ], titles
+            descriptions = [
+                " ".join(text.split())
+                for text in await page.locator(".radio-option-desc").all_inner_texts()
+            ]
+            assert descriptions == [
+                "Suggest the next date the day after it's logged.",
+                "Suggest the next chosen weekday after the last completion.",
+                "Suggest the next chosen date after the last completion.",
+                "Suggest the next date N days after the last completion.",
+                "Track elapsed time only, without a suggested date.",
+            ], descriptions
+            check_visibility = await page.locator(".radio-option-rich").evaluate_all(
+                """(rows) => rows.map((row) => ({
+                    title: row.querySelector(".radio-option-title").textContent.trim(),
+                    check: getComputedStyle(row.querySelector(".radio-option-check")).visibility,
+                }))"""
+            )
+            for row in check_visibility:
+                expected = "visible" if row["title"] == "No target interval" else "hidden"
+                assert row["check"] == expected, row
+            for panel in ("weekly", "monthly", "every_n_days"):
+                panel_locator = page.locator(f'[data-rhythm-panel="{panel}"]')
+                await expect(panel_locator).to_be_hidden()
+                disabled = await panel_locator.locator("input, select").evaluate_all(
+                    "(els) => els.every((el) => el.disabled)"
+                )
+                assert disabled, panel
+            radio_sizes = await page.locator(".radio-option-rich").evaluate_all(
+                """(els) => els.map((el) => {
+                    const rect = el.getBoundingClientRect();
+                    return { width: rect.width, height: rect.height };
+                })"""
+            )
+            assert all(size["width"] >= 44 and size["height"] >= 44 for size in radio_sizes), radio_sizes
+
+            # Keyboard radio navigation and weekday chip keyboard activation.
+            await page.locator('input[name="target_rhythm"][value="daily"]').focus()
+            await page.keyboard.press("ArrowDown")
+            await expect(
+                page.locator('input[name="target_rhythm"][value="weekly"]')
+            ).to_be_checked()
+            await expect(page.locator('[data-rhythm-panel="weekly"]')).to_be_visible()
+            await expect(
+                page.locator('[data-rhythm-panel="monthly"]')
+            ).to_be_hidden()
+            await expect(
+                page.locator('[data-rhythm-panel="every_n_days"]')
+            ).to_be_hidden()
+            await expect(page.get_by_role("checkbox", name="Monday", exact=True)).to_have_count(1)
+            await expect(page.get_by_role("checkbox", name="Mon", exact=True)).to_have_count(0)
+            await page.keyboard.press("Tab")
+            active = await page.evaluate(
+                """() => ({
+                    name: document.activeElement && document.activeElement.name,
+                    value: document.activeElement && document.activeElement.value,
+                    outlineWidth: (() => {
+                        const chip = document.activeElement.closest(".weekday-chip");
+                        return chip ? getComputedStyle(chip).outlineWidth : "";
+                    })(),
+                    outlineStyle: (() => {
+                        const chip = document.activeElement.closest(".weekday-chip");
+                        return chip ? getComputedStyle(chip).outlineStyle : "";
+                    })(),
+                })"""
+            )
+            assert active["name"] == "rhythm_weekdays" and active["value"] == "1", active
+            assert active["outlineWidth"] == "3px" and active["outlineStyle"] == "solid", active
+            await page.keyboard.press("Space")
+            await expect(
+                page.locator('input[name="rhythm_weekdays"][value="1"]')
+            ).to_be_checked()
+            await page.keyboard.press("Space")
+            await expect(
+                page.locator('input[name="rhythm_weekdays"][value="1"]')
+            ).not_to_be_checked()
+            chip_sizes = await page.locator(
+                '[data-rhythm-panel="weekly"] .weekday-chip'
+            ).evaluate_all(
+                """(els) => els.map((el) => {
+                    const rect = el.getBoundingClientRect();
+                    return { width: rect.width, height: rect.height };
+                })"""
+            )
+            assert all(size["width"] >= 44 and size["height"] >= 44 for size in chip_sizes), chip_sizes
+
+            # Server errors focus the right control and progressive panels re-open.
+            await page.get_by_label("Task name").fill("Weekly single")
+            await page.get_by_role("button", name="Save task").click()
+            await expect(page.locator("#id_rhythm_weekdays_error")).to_contain_text(
+                "Choose at least one weekday."
+            )
+            await expect(page.locator(".weekday-chips")).to_have_attribute(
+                "aria-invalid", "true"
+            )
+            await expect(page.locator('[data-rhythm-panel="weekly"]')).to_be_visible()
+            await page.wait_for_function(
+                "document.activeElement && document.activeElement.name === 'rhythm_weekdays' && document.activeElement.value === '1'"
+            )
+            await page.locator('.weekday-chip:has(input[value="1"])').click()
+            await page.get_by_role("button", name="Save task").click()
+            await expect(page).to_have_url(f"{base_url}/")
+            await expect(page.get_by_role("article", name="Weekly single")).to_contain_text(
+                "Target: Every Monday"
+            )
+
+            await page.goto(f"{base_url}/tasks/new/")
+            await page.get_by_label("Task name").fill("Monthly day")
+            await page.locator('input[name="target_rhythm"][value="monthly"]').check()
+            await expect(page.locator('[data-rhythm-panel="monthly"]')).to_be_visible()
+            await page.get_by_role("button", name="Save task").click()
+            await expect(page.locator("#id_rhythm_month_day_error")).to_contain_text(
+                "Choose a day of the month or last day."
+            )
+            await page.wait_for_function(
+                "document.activeElement && document.activeElement.id === 'id_rhythm_month_day'"
+            )
+            await page.get_by_label("Day of month").select_option("15")
+            await page.get_by_role("button", name="Save task").click()
+            await expect(page).to_have_url(f"{base_url}/")
+            await expect(page.get_by_role("article", name="Monthly day")).to_contain_text(
+                "Target: Monthly on the 15th"
+            )
+
+            await page.goto(f"{base_url}/tasks/new/")
+            await page.get_by_label("Task name").fill("Monthly last")
+            await page.locator('input[name="target_rhythm"][value="monthly"]').check()
+            await page.get_by_label("Day of month").select_option("last")
+            await page.get_by_role("button", name="Save task").click()
+            await expect(page).to_have_url(f"{base_url}/")
+            await expect(page.get_by_role("article", name="Monthly last")).to_contain_text(
+                "Target: Monthly on last day"
+            )
+
+            await page.goto(f"{base_url}/tasks/new/")
+            await page.get_by_label("Task name").fill("Custom rhythm")
+            await page.locator('input[name="target_rhythm"][value="every_n_days"]').check()
+            await expect(page.locator('[data-rhythm-panel="every_n_days"]')).to_be_visible()
+            await page.get_by_role("button", name="Save task").click()
+            await expect(
+                page.locator("#id_target_interval_days_error")
+            ).to_contain_text("Enter a whole number of days of 1 or more.")
+            await page.wait_for_function(
+                "document.activeElement && document.activeElement.id === 'id_target_interval_days'"
+            )
+            await page.get_by_label("Number of days").fill("10")
+            await page.get_by_role("button", name="Save task").click()
+            await expect(page).to_have_url(f"{base_url}/")
+            await expect(page.get_by_role("article", name="Custom rhythm")).to_contain_text(
+                "Target: Every 10 days"
+            )
+
+            await page.goto(f"{base_url}/tasks/new/")
+            await page.get_by_label("Task name").fill("Daily rhythm")
+            await page.locator('input[name="target_rhythm"][value="daily"]').check()
+            for panel in ("weekly", "monthly", "every_n_days"):
+                await expect(page.locator(f'[data-rhythm-panel="{panel}"]')).to_be_hidden()
+            await page.get_by_role("button", name="Save task").click()
+            await expect(page).to_have_url(f"{base_url}/")
+            await expect(page.get_by_role("article", name="Daily rhythm")).to_contain_text(
+                "Target: Every day"
+            )
+
+            await page.goto(f"{base_url}/tasks/new/")
+            await page.get_by_label("Task name").fill("Weekly multi")
+            await page.locator('input[name="target_rhythm"][value="weekly"]').check()
+            for value in ("1", "3", "5"):
+                await page.locator(f'.weekday-chip:has(input[value="{value}"])').click()
+            await page.get_by_role("button", name="Save task").click()
+            await expect(page).to_have_url(f"{base_url}/")
+            await expect(page.get_by_role("article", name="Weekly multi")).to_contain_text(
+                "Target: Weekly on Mon, Wed, Fri"
+            )
+
+            await page.goto(f"{base_url}/tasks/new/")
+            await page.get_by_label("Task name").fill("No target rhythm")
+            await page.get_by_role("button", name="Save task").click()
+            await expect(page).to_have_url(f"{base_url}/")
+            await expect(page.get_by_role("article", name="No target rhythm")).to_contain_text(
+                "No target interval"
+            )
+
+            await page.goto(f"{base_url}/tasks/new/")
+            await page.get_by_label("Task name").fill("Next date rhythm")
+            await page.get_by_role(
+                "radio", name="Set next date after each completion"
+            ).check()
+            rhythm_wrap = page.locator(".rhythm-field-wrap")
+            await expect(rhythm_wrap).to_be_hidden()
+            all_disabled = await rhythm_wrap.locator("input, select").evaluate_all(
+                "(els) => els.length > 0 && els.every((el) => el.disabled)"
+            )
+            assert all_disabled
+            await page.get_by_role("radio", name="Suggest from target interval").check()
+            await expect(rhythm_wrap).to_be_visible()
+            await expect(
+                page.locator('input[name="target_rhythm"][value="daily"]')
+            ).to_be_enabled()
+            await expect(
+                page.locator('[data-rhythm-panel="weekly"] input').first
+            ).to_be_disabled()
+            await page.get_by_role(
+                "radio", name="Set next date after each completion"
+            ).check()
+            await expect(rhythm_wrap).to_be_hidden()
+            await page.get_by_role("button", name="Save task").click()
+            await expect(page).to_have_url(f"{base_url}/")
+            next_card = page.get_by_role("article", name="Next date rhythm")
+            await expect(next_card).to_contain_text("Next date set each time")
+            await expect(next_card).to_contain_text("No next date set")
+
+            # Edit flows preserve initial rhythm state and save changes.
+            await page.get_by_role("article", name="Monthly last").get_by_role(
+                "link", name="Monthly last", exact=True
+            ).click()
+            await page.get_by_role("link", name="Edit task").click()
+            await expect(
+                page.locator('input[name="target_rhythm"][value="monthly"]')
+            ).to_be_checked()
+            await expect(page.locator('[data-rhythm-panel="monthly"]')).to_be_visible()
+            await expect(page.locator("#id_rhythm_month_day")).to_have_value("last")
+            await page.get_by_role("link", name="Cancel", exact=True).click()
+
+            await page.get_by_role("article", name="Custom rhythm").get_by_role(
+                "link", name="Custom rhythm", exact=True
+            ).click()
+            await page.get_by_role("link", name="Edit task").click()
+            await expect(
+                page.locator('input[name="target_rhythm"][value="every_n_days"]')
+            ).to_be_checked()
+            await expect(page.locator("#id_target_interval_days")).to_have_value("10")
+            await page.locator('input[name="target_rhythm"][value="weekly"]').check()
+            for value in ("2", "4"):
+                await page.locator(f'.weekday-chip:has(input[value="{value}"])').click()
+            await page.get_by_role("button", name="Save changes").click()
+            await expect(page).to_have_url(f"{base_url}/")
+            await expect(page.get_by_role("article", name="Custom rhythm")).to_contain_text(
+                "Target: Weekly on Tue, Thu"
+            )
+
+            weekly_multi_pk = await sync_to_async(
+                lambda: Task.objects.get(name="Weekly multi").pk
+            )()
+            edit_url = f"{base_url}/tasks/{weekly_multi_pk}/edit/"
+            routes = [
+                f"{base_url}/",
+                f"{base_url}/calendar/",
+                f"{base_url}/tasks/{weekly_multi_pk}/",
+                edit_url,
+            ]
+            await page.goto(f"{base_url}/")
+            for theme in ("light", "dark"):
+                await page.evaluate(
+                    "(theme) => localStorage.setItem('homecycle_theme_v1', theme)",
+                    theme,
+                )
+                for width, height in (
+                    (1280, 800),
+                    (768, 1024),
+                    (390, 844),
+                    (320, 700),
+                ):
+                    for zoom in ((100, 200) if width in (390, 320) else (100,)):
+                        for route in routes:
+                            await page.set_viewport_size({"width": width, "height": height})
+                            await page.goto(route)
+                            if zoom == 200:
+                                await page.evaluate(
+                                    "() => { document.documentElement.style.fontSize = '200%'; }"
+                                )
+                            await expect(page.locator("html")).to_have_attribute(
+                                "data-theme", theme
+                            )
+                            overflow = await page.evaluate(
+                                "document.documentElement.scrollWidth - window.innerWidth"
+                            )
+                            assert overflow <= 1, (theme, width, zoom, route, overflow)
+                            if route == edit_url:
+                                await expect(
+                                    page.locator(
+                                        'input[name="target_rhythm"][value="weekly"]'
+                                    )
+                                ).to_be_checked()
+                                await expect(
+                                    page.locator('[data-rhythm-panel="weekly"]')
+                                ).to_be_visible()
+                                metrics = await page.evaluate(
+                                    """() => {
+                                        const rows = Array.from(document.querySelectorAll(".radio-option-rich"));
+                                        const selected = rows.find((row) => row.querySelector('input[type="radio"]:checked'));
+                                        const chips = Array.from(document.querySelectorAll('[data-rhythm-panel="weekly"] .weekday-chip'));
+                                        const card = document.querySelector(".form-card");
+                                        return {
+                                            selectedCheck: selected ? getComputedStyle(selected.querySelector(".radio-option-check")).visibility : "",
+                                            otherChecksHidden: rows.filter((row) => row !== selected).every((row) => getComputedStyle(row.querySelector(".radio-option-check")).visibility === "hidden"),
+                                            rowSizes: rows.map((row) => row.getBoundingClientRect().height),
+                                            chipSizes: chips.map((chip) => {
+                                                const rect = chip.getBoundingClientRect();
+                                                return { width: rect.width, height: rect.height, left: rect.left, right: rect.right };
+                                            }),
+                                            paddingLeft: card ? getComputedStyle(card).paddingLeft : "",
+                                            innerWidth: window.innerWidth,
+                                            wordBreaks: (() => {
+                                                const bad = [];
+                                                const selectors = [".radio-option-title", ".radio-option-desc"];
+                                                for (const selector of selectors) {
+                                                    for (const el of document.querySelectorAll(selector)) {
+                                                        const nodes = [];
+                                                        const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+                                                        let node;
+                                                        while ((node = walker.nextNode())) nodes.push(node);
+                                                        const text = nodes.map((n) => n.nodeValue).join("");
+                                                        const regex = /\\S+/g;
+                                                        let match;
+                                                        while ((match = regex.exec(text))) {
+                                                            const start = match.index;
+                                                            const end = start + match[0].length;
+                                                            const range = document.createRange();
+                                                            let acc = 0;
+                                                            let started = false;
+                                                            for (const textNode of nodes) {
+                                                                const len = textNode.nodeValue.length;
+                                                                const nStart = acc;
+                                                                const nEnd = acc + len;
+                                                                if (!started && end > nStart && start < nEnd) {
+                                                                    range.setStart(textNode, Math.max(0, start - nStart));
+                                                                    started = true;
+                                                                }
+                                                                if (started && end <= nEnd) {
+                                                                    range.setEnd(textNode, end - nStart);
+                                                                    break;
+                                                                }
+                                                                acc = nEnd;
+                                                            }
+                                                            if (!started || range.collapsed) continue;
+                                                            const tops = new Set(Array.from(range.getClientRects()).filter((r) => r.width > 0).map((r) => Math.round(r.top)));
+                                                            if (tops.size > 1) bad.push(match[0]);
+                                                        }
+                                                    }
+                                                }
+                                                return bad;
+                                            })(),
+                                        };
+                                    }"""
+                                )
+                                assert metrics["selectedCheck"] == "visible", (theme, width, zoom, metrics)
+                                assert metrics["otherChecksHidden"], (theme, width, zoom, metrics)
+                                assert all(size >= 44 for size in metrics["rowSizes"]), metrics
+                                assert all(
+                                    chip["width"] >= 44
+                                    and chip["height"] >= 44
+                                    and chip["left"] >= -1
+                                    and chip["right"] <= metrics["innerWidth"] + 1
+                                    for chip in metrics["chipSizes"]
+                                ), metrics
+                                if zoom == 200:
+                                    assert metrics["wordBreaks"] == [], (theme, width, metrics["wordBreaks"])
+                                    assert metrics["paddingLeft"] == "16px", metrics
+            assert page_errors == [], page_errors
+        finally:
+            await browser.close()
+
+
+def _create_target_rhythm_display_data(username):
+    user = User.objects.get(username=username)
+    household = user.household_membership.household
+    today = timezone.localdate()
+    full_weekdays = [
+        "Monday",
+        "Tuesday",
+        "Wednesday",
+        "Thursday",
+        "Friday",
+        "Saturday",
+        "Sunday",
+    ]
+    tasks = {}
+
+    def add_task(key, name, last, completions, label, **overrides):
+        task = Task.objects.create(household=household, name=name, **overrides)
+        for completion_day in completions:
+            Completion.objects.create(task=task, completed_on=completion_day)
+        expected = (
+            compute_suggested_date(task, last)
+            if not task.uses_next_date_scheduling
+            else None
+        )
+        tasks[key] = {
+            "id": task.pk,
+            "name": name,
+            "label": label,
+            "expected": expected.isoformat() if expected else None,
+            "last": last.isoformat() if last else None,
+        }
+        return task
+
+    add_task(
+        "daily",
+        "Daily rhythm",
+        today - timedelta(days=1),
+        [
+            today - timedelta(days=1),
+            today - timedelta(days=3),
+            today - timedelta(days=5),
+        ],
+        "Every day",
+        target_rhythm=Task.TargetRhythm.DAILY,
+    )
+    add_task(
+        "weekly_single",
+        "Weekly single",
+        today - timedelta(days=7),
+        [today - timedelta(days=7)],
+        f"Every {full_weekdays[today.isoweekday() - 1]}",
+        target_rhythm=Task.TargetRhythm.WEEKLY,
+        target_weekdays=str(today.isoweekday()),
+    )
+    add_task(
+        "weekly_multi",
+        "Weekly multi",
+        today - timedelta(days=2),
+        [
+            today - timedelta(days=2),
+            today - timedelta(days=9),
+            today - timedelta(days=16),
+        ],
+        "Weekly on Mon, Wed, Fri",
+        target_rhythm=Task.TargetRhythm.WEEKLY,
+        target_weekdays="1,3,5",
+    )
+    add_task(
+        "monthly_day",
+        "Monthly day",
+        today - timedelta(days=35),
+        [today - timedelta(days=35)],
+        "Monthly on the 15th",
+        target_rhythm=Task.TargetRhythm.MONTHLY,
+        target_month_day=15,
+    )
+    add_task(
+        "monthly_last",
+        "Monthly last",
+        today - timedelta(days=35),
+        [
+            today - timedelta(days=35),
+            today - timedelta(days=65),
+            today - timedelta(days=95),
+        ],
+        "Monthly on last day",
+        target_rhythm=Task.TargetRhythm.MONTHLY,
+        target_month_last_day=True,
+    )
+    add_task(
+        "custom",
+        "Custom rhythm",
+        today - timedelta(days=5),
+        [today - timedelta(days=5)],
+        "Every 10 days",
+        target_rhythm=Task.TargetRhythm.EVERY_N_DAYS,
+        target_interval_days=10,
+    )
+    add_task(
+        "no_target",
+        "No target rhythm",
+        today - timedelta(days=2),
+        [today - timedelta(days=2)],
+        "No target interval",
+    )
+    add_task(
+        "long_name",
+        "Long weekly rhythm task name for overflow checking",
+        today - timedelta(days=2),
+        [today - timedelta(days=2)],
+        "Weekly on Mon, Wed, Fri",
+        target_rhythm=Task.TargetRhythm.WEEKLY,
+        target_weekdays="1,3,5",
+    )
+    next_task = Task.objects.create(
+        household=household,
+        name="Next date rhythm",
+        scheduling_mode=Task.SchedulingMode.NEXT_DATE,
+    )
+    next_date = today + timedelta(days=6)
+    Completion.objects.create(
+        task=next_task,
+        completed_on=today - timedelta(days=1),
+        next_date=next_date,
+    )
+    tasks["next_date"] = {
+        "id": next_task.pk,
+        "name": next_task.name,
+        "label": "",
+        "expected": None,
+        "last": (today - timedelta(days=1)).isoformat(),
+        "next_date": next_date.isoformat(),
+    }
+    unlogged = Task.objects.create(
+        household=household,
+        name="Unlogged daily",
+        target_rhythm=Task.TargetRhythm.DAILY,
+    )
+    tasks["unlogged"] = {
+        "id": unlogged.pk,
+        "name": unlogged.name,
+        "label": "Every day",
+        "expected": None,
+        "last": None,
+    }
+    archived = Task.objects.create(
+        household=household,
+        name="Archived weekly",
+        target_rhythm=Task.TargetRhythm.WEEKLY,
+        target_weekdays=str(today.isoweekday()),
+        archived_at=timezone.now(),
+    )
+    Completion.objects.create(
+        task=archived, completed_on=today - timedelta(days=7)
+    )
+    tasks["archived"] = {
+        "id": archived.pk,
+        "name": archived.name,
+        "label": "",
+        "expected": None,
+        "last": (today - timedelta(days=7)).isoformat(),
+    }
+
+    active = list(
+        Task.objects.filter(
+            household=household, archived_at__isnull=True
+        ).prefetch_related("completions")
+    )
+    sortable = []
+    upcoming = {}
+    for task in active:
+        completions = list(task.completions.all())
+        completions.sort(
+            key=lambda completion: (completion.completed_on, completion.pk or 0)
+        )
+        latest = completions[-1] if completions else None
+        last_completed = latest.completed_on if latest else None
+        if task.uses_next_date_scheduling:
+            upcoming_date = latest.next_date if latest else None
+            kind_label = "Scheduled"
+        else:
+            upcoming_date = compute_suggested_date(task, last_completed)
+            kind_label = "Suggested"
+        sortable.append(
+            (
+                0 if last_completed is None else 1 if upcoming_date else 2,
+                upcoming_date or today,
+                task.name.casefold(),
+                task.pk,
+                task.name,
+            )
+        )
+        if upcoming_date is not None and upcoming_date >= today:
+            upcoming.setdefault(upcoming_date, []).append(
+                {
+                    "name": task.name,
+                    "kind_label": kind_label,
+                    "scheduled": task.uses_next_date_scheduling,
+                }
+            )
+    sortable.sort()
+    order = [item[4] for item in sortable]
+    upcoming_groups = []
+    for upcoming_date in sorted(upcoming)[:3]:
+        entries = sorted(
+            upcoming[upcoming_date],
+            key=lambda entry: (
+                0 if entry["scheduled"] else 1,
+                entry["name"].casefold(),
+            ),
+        )
+        upcoming_groups.append(
+            {
+                "date": upcoming_date.isoformat(),
+                "entries": entries,
+            }
+        )
+    return {
+        "today": today.isoformat(),
+        "tasks": tasks,
+        "order": order,
+        "upcoming": upcoming_groups,
+    }
+
+
+async def target_rhythms_display_calendar_and_responsive(base_url):
+    async with async_playwright() as playwright:
+        browser = await playwright.chromium.launch(headless=True)
+        try:
+            context = await browser.new_context(viewport={"width": 1280, "height": 800})
+            page = await context.new_page()
+            page.set_default_timeout(10000)
+            page_errors = []
+            page.on("pageerror", lambda error: page_errors.append(str(error)))
+            await _signup_rhythm_user(page, base_url, "rhythm-display-e2e")
+            data = await sync_to_async(_create_target_rhythm_display_data)(
+                "rhythm-display-e2e"
+            )
+            tasks = data["tasks"]
+            today = date.fromisoformat(data["today"])
+
+            async def card_for(key):
+                task = tasks[key]
+                return page.get_by_role("article", name=task["name"], exact=True)
+
+            await page.goto(f"{base_url}/")
+            await expect(
+                page.locator(".page-context-header .context-note")
+            ).to_have_text("Suggested dates are estimates, not deadlines.")
+            assert (
+                await page.locator("body").inner_text()
+            ).count("Suggested dates are estimates, not deadlines.") == 1
+            for key in (
+                "daily",
+                "weekly_single",
+                "weekly_multi",
+                "monthly_day",
+                "monthly_last",
+                "custom",
+                "no_target",
+                "long_name",
+                "unlogged",
+                "next_date",
+            ):
+                task = tasks[key]
+                card = await card_for(key)
+                if key == "next_date":
+                    await expect(card).to_contain_text("Next date set each time")
+                    next_label = _date_label(date.fromisoformat(task["next_date"]))
+                    await expect(card).to_contain_text(f"Next date: {next_label}")
+                    await expect(card.locator(".date-chip.is-scheduled")).to_be_visible()
+                    await expect(card.locator(".date-chip.is-suggested")).to_have_count(0)
+                    await expect(card).not_to_contain_text("Target:")
+                    continue
+                if key == "no_target":
+                    await expect(card).to_contain_text("No target interval")
+                    await expect(card).not_to_contain_text("Target:")
+                else:
+                    await expect(card).to_contain_text(f"Target: {task['label']}")
+                if task["expected"]:
+                    expected_label = _date_label(date.fromisoformat(task["expected"]))
+                    await expect(card).to_contain_text(f"Suggested: {expected_label}")
+                    await expect(card.locator(".date-chip.is-suggested")).to_be_visible()
+                else:
+                    await expect(card.locator(".date-chip.is-suggested")).to_have_count(0)
+            card_titles = [
+                text.strip()
+                for text in await page.locator(".task-card-title").all_inner_texts()
+            ]
+            assert card_titles == data["order"], (card_titles, data["order"])
+
+            # Detail surfaces: summary Target, footnote, unlogged helper and rhythm strip.
+            for key in (
+                "daily",
+                "weekly_single",
+                "weekly_multi",
+                "monthly_day",
+                "monthly_last",
+                "custom",
+                "no_target",
+                "unlogged",
+                "next_date",
+            ):
+                task = tasks[key]
+                await page.goto(f"{base_url}/tasks/{task['id']}/")
+                summary = page.locator(".task-summary")
+                if key == "next_date":
+                    await expect(summary).to_contain_text("Schedule")
+                    await expect(summary).to_contain_text(
+                        "Next date set after each completion"
+                    )
+                    await expect(summary).to_contain_text(
+                        _date_label(date.fromisoformat(task["next_date"]))
+                    )
+                    await expect(page.locator(".summary-footnote")).to_have_count(0)
+                    await expect(page.get_by_text("Suggested next date")).to_have_count(0)
+                    continue
+                await expect(summary).to_contain_text(task["label"])
+                if task["expected"]:
+                    expected_label = _date_label(date.fromisoformat(task["expected"]))
+                    await expect(summary).to_contain_text("Suggested next date")
+                    await expect(summary).to_contain_text(expected_label)
+                    await expect(page.locator(".summary-footnote")).to_have_text(
+                        "Suggested dates are estimates from last completion and target rhythm, not deadlines."
+                    )
+                else:
+                    await expect(summary).to_contain_text("No next date set")
+                    await expect(page.locator(".summary-footnote")).to_have_count(0)
+                if key == "unlogged":
+                    await expect(summary).to_contain_text(
+                        "Appears after first completion"
+                    )
+                if key == "daily":
+                    await expect(page.locator(".rhythm-header")).to_contain_text(
+                        "Target: Every day"
+                    )
+                    await expect(page.locator("#rhythm-summary")).to_contain_text(
+                        "target: Every day"
+                    )
+                    await page.locator(".rhythm-table-disclosure summary").click()
+                    await expect(
+                        page.locator(".rhythm-table th", has_text="Compared to target")
+                    ).to_have_count(1)
+                if key == "weekly_multi":
+                    await expect(page.locator(".rhythm-header")).to_contain_text(
+                        "Target: Weekly on Mon, Wed, Fri"
+                    )
+                    await expect(page.locator("#rhythm-summary")).to_contain_text(
+                        "target: Weekly on Mon, Wed, Fri"
+                    )
+                    await page.locator(".rhythm-table-disclosure summary").click()
+                    await expect(
+                        page.locator(".rhythm-table th", has_text="Compared to target")
+                    ).to_have_count(0)
+                if key == "monthly_last":
+                    await expect(page.locator(".rhythm-header")).to_contain_text(
+                        "Target: Monthly on last day"
+                    )
+                    await expect(page.locator("#rhythm-summary")).to_contain_text(
+                        "target: Monthly on last day"
+                    )
+                    await page.locator(".rhythm-table-disclosure summary").click()
+                    await expect(
+                        page.locator(".rhythm-table th", has_text="Compared to target")
+                    ).to_have_count(0)
+
+            archived = tasks["archived"]
+            await page.goto(f"{base_url}/tasks/{archived['id']}/")
+            await expect(page.locator(".tag-archived")).to_be_visible()
+            await expect(page.locator(".task-summary")).to_contain_text("Status")
+            await expect(page.locator(".task-summary")).to_contain_text(
+                "No upcoming dates"
+            )
+            await expect(page.locator(".summary-footnote")).to_have_count(0)
+            await expect(page.get_by_text("Suggested next date")).to_have_count(0)
+
+            # Calendar: upcoming, undated, disclaimer and per-rhythm grid entries.
+            await page.goto(f"{base_url}/calendar/")
+            await expect(page.locator(".next-dates-note")).to_have_text(
+                "Estimates from last completion and target rhythm, plus recorded next dates."
+            )
+            assert (
+                await page.locator("body").inner_text()
+            ).count("Suggested dates are estimates, not deadlines.") == 1
+            upcoming_section = page.locator(".next-dates")
+            await expect(upcoming_section).to_be_visible()
+            for group in data["upcoming"]:
+                group_date = date.fromisoformat(group["date"])
+                await expect(
+                    upcoming_section.locator(
+                        f'time[datetime="{group["date"]}"]'
+                    )
+                ).to_have_count(1)
+                for entry in group["entries"]:
+                    item = upcoming_section.locator(
+                        ".next-date-card > ul > li", has_text=entry["name"]
+                    ).first
+                    await expect(item).to_contain_text(entry["kind_label"])
+            await expect(upcoming_section).not_to_contain_text(archived["name"])
+            undated = page.locator(".undated-section")
+            await expect(undated).to_contain_text(tasks["no_target"]["name"])
+            await expect(undated).to_contain_text(tasks["unlogged"]["name"])
+            await expect(undated).not_to_contain_text(archived["name"])
+
+            months = {}
+            for key in (
+                "daily",
+                "weekly_single",
+                "weekly_multi",
+                "monthly_day",
+                "monthly_last",
+                "custom",
+            ):
+                expected = date.fromisoformat(tasks[key]["expected"])
+                months.setdefault((expected.year, expected.month), []).append(key)
+            next_month_date = date.fromisoformat(tasks["next_date"]["next_date"])
+            months.setdefault((next_month_date.year, next_month_date.month), []).append(
+                "next_date"
+            )
+            for (year, month), keys in months.items():
+                await page.goto(
+                    f"{base_url}/calendar/?month={year:04d}-{month:02d}"
+                )
+                for key in keys:
+                    task = tasks[key]
+                    if key == "next_date":
+                        entry = page.locator(
+                            ".calendar-entry.is-scheduled", has_text=task["name"]
+                        )
+                    else:
+                        entry = page.locator(
+                            ".calendar-entry.is-suggested", has_text=task["name"]
+                        )
+                    await expect(entry.first).to_be_visible()
+            archived_suggested = page.locator(
+                ".calendar-entry.is-suggested", has_text=archived["name"]
+            )
+            await expect(archived_suggested).to_have_count(0)
+            no_target_current = page.locator(
+                ".calendar-entry.is-suggested", has_text=tasks["no_target"]["name"]
+            )
+            await expect(no_target_current).to_have_count(0)
+
+            # Responsive and both theme sweep across rhythm display surfaces.
+            routes = [
+                f"{base_url}/",
+                f"{base_url}/calendar/",
+                f"{base_url}/tasks/{tasks['weekly_multi']['id']}/",
+            ]
+            await page.goto(f"{base_url}/")
+            for theme in ("light", "dark"):
+                await page.evaluate(
+                    "(theme) => localStorage.setItem('homecycle_theme_v1', theme)",
+                    theme,
+                )
+                for width, height in (
+                    (1280, 800),
+                    (768, 1024),
+                    (390, 844),
+                    (320, 700),
+                ):
+                    for zoom in ((100, 200) if width in (390, 320) else (100,)):
+                        for route in routes:
+                            await page.set_viewport_size(
+                                {"width": width, "height": height}
+                            )
+                            await page.goto(route)
+                            if zoom == 200:
+                                await page.evaluate(
+                                    "() => { document.documentElement.style.fontSize = '200%'; }"
+                                )
+                            await expect(page.locator("html")).to_have_attribute(
+                                "data-theme", theme
+                            )
+                            overflow = await page.evaluate(
+                                "document.documentElement.scrollWidth - window.innerWidth"
+                            )
+                            assert overflow <= 1, (theme, width, zoom, route, overflow)
+                            if route == f"{base_url}/" and width == 320 and zoom == 200:
+                                long_card = page.get_by_role(
+                                    "article",
+                                    name=tasks["long_name"]["name"],
+                                    exact=True,
+                                )
+                                assert await long_card.evaluate(
+                                    "(el) => el.scrollWidth <= el.clientWidth + 1"
+                                )
+            assert page_errors == [], page_errors
+        finally:
+            await browser.close()
+
 class HomeCycleBrowserTests(StaticLiveServerTestCase):
     def test_new_member_can_create_account_and_open_empty_household(self):
         async_to_sync(sign_up_and_open_household)(self.live_server_url)
@@ -7407,3 +8301,13 @@ class HomeCycleBrowserTests(StaticLiveServerTestCase):
 
     def test_appearance_dark_light_responsive_sweep(self):
         async_to_sync(appearance_dark_light_responsive_sweep)(self.live_server_url)
+
+    def test_target_rhythms_form_ux_validation_and_responsive(self):
+        async_to_sync(target_rhythms_form_ux_validation_and_responsive)(
+            self.live_server_url
+        )
+
+    def test_target_rhythms_display_calendar_and_responsive(self):
+        async_to_sync(target_rhythms_display_calendar_and_responsive)(
+            self.live_server_url
+        )

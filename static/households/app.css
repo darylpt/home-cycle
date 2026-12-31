@@ -571,6 +571,72 @@ strong { font-weight: var(--weight-semibold); }
 .form-errors-summary .errorlist li { min-width: 0; overflow-wrap: anywhere; }
 .field-error { display: grid; gap: 0.2rem; }
 .field-error-text { margin: 0; }
+.rhythm-field-wrap { display: grid; gap: 0.55rem; min-width: 0; }
+.rhythm-fieldset { display: grid; gap: 0.5rem; min-width: 0; }
+.rhythm-option-item { display: grid; gap: 0.35rem; min-width: 0; }
+.rhythm-subpanel {
+    display: grid;
+    gap: 0.4rem;
+    min-width: 0;
+    margin: 0 0.25rem 0 0.85rem;
+    padding: 0.55rem 0.65rem;
+    border-left: 2px solid var(--line);
+    border-radius: var(--radius-sm);
+    background: var(--surface-subtle);
+}
+.rhythm-fieldset .subpanel-label { color: var(--ink); font-size: 0.86rem; font-weight: 550; line-height: 1.35; }
+.rhythm-subfield { gap: 0.3rem; }
+.weekday-fieldset { display: grid; gap: 0.35rem; min-width: 0; }
+.weekday-chips { display: flex; flex-wrap: wrap; gap: 0.4rem; min-width: 0; }
+.rhythm-fieldset .weekday-chip {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.3rem;
+    min-height: 44px;
+    min-width: 44px;
+    padding: 0.3rem 0.55rem;
+    border: 1px solid var(--control-border);
+    border-radius: var(--radius-sm);
+    color: var(--ink);
+    background: var(--control-bg);
+    font-size: 0.82rem;
+    font-weight: 550;
+    line-height: 1.2;
+    white-space: nowrap;
+    cursor: pointer;
+}
+.rhythm-fieldset .weekday-chip:hover { background: var(--row-hover); }
+.rhythm-fieldset .weekday-chip:has(input:checked) {
+    border-color: var(--green);
+    box-shadow: inset 0 0 0 1px var(--green);
+    color: var(--green-dark);
+    background: var(--forest-wash);
+}
+.rhythm-fieldset .weekday-chip:has(input:focus-visible) { outline: 3px solid var(--focus-ring); outline-offset: 2px; }
+.weekday-chip input[type="checkbox"] {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    min-height: 0;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+}
+.weekday-chip-check { display: none; align-items: center; justify-content: center; }
+.weekday-chip:has(input:checked) .weekday-chip-check { display: inline-flex; }
+.weekday-chip-check .icon { width: 0.85rem; height: 0.85rem; }
+.weekday-chips[aria-invalid="true"] .weekday-chip { border-color: var(--danger); }
+.number-unit-row { display: flex; align-items: center; gap: 0.5rem; min-width: 0; }
+.number-unit-row .input-compact { flex: 1 1 auto; width: auto; min-width: 0; max-width: 9rem; }
+.input-unit { color: var(--ink-muted); font-size: 0.86rem; }
+.select-compact { max-width: 100%; }
+.number-unit-row .input-compact,
+.select-compact { min-height: 44px; }
 .button {
     min-height: 44px;
     display: inline-flex;
@@ -1696,19 +1762,30 @@ strong { font-weight: var(--weight-semibold); }
 }
 
 @container (max-width: 15rem) {
-    .settings-section { padding: 1rem clamp(0.5rem, 3vw, 1.4rem); }
+    .settings-section,
+    .form-card { padding: 1rem clamp(0.5rem, 3vw, 1.4rem); }
     .radio-option-rich {
         display: grid;
         grid-template-columns: auto minmax(0, 1fr) auto;
         align-items: start;
-        gap: 0.35rem 0.4rem;
+        gap: 0.3rem 0.3rem;
         padding: 0.55rem 0.5rem;
     }
     .radio-option-rich .radio-option-copy { display: contents; }
-    .radio-option-rich .radio-option-title { grid-column: 2; grid-row: 1; }
+    .radio-option-rich .radio-option-title {
+        grid-column: 2;
+        grid-row: 1;
+        font-size: 0.86rem;
+    }
     .radio-option-rich .radio-option-desc { grid-column: 1 / -1; grid-row: 2; }
-    .field .radio-option-rich input[type="radio"] { grid-column: 1; grid-row: 1; }
+    .field .radio-option-rich input[type="radio"] {
+        grid-column: 1;
+        grid-row: 1;
+        width: 1rem;
+        height: 1rem;
+    }
     .radio-option-rich .radio-option-check { grid-column: 3; grid-row: 1; align-self: start; margin-top: 0.15em; }
+    .rhythm-subpanel { margin-left: 0.35rem; padding: 0.5rem; }
 }
 
 @media (any-pointer: coarse) {

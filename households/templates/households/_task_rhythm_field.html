@@ -1,0 +1,63 @@
+<div class="rhythm-field-wrap" data-interval-only-field>
+    <fieldset class="field field-fieldset rhythm-fieldset">
+        <legend class="field-legend" id="id_target_rhythm_legend">Target rhythm</legend>
+        <div class="radio-group radio-group-rich" id="id_target_rhythm" role="radiogroup" aria-labelledby="id_target_rhythm_legend"{% if form.target_rhythm.errors %} aria-describedby="id_target_rhythm_error" aria-invalid="true"{% endif %}>
+            {% for radio in form.target_rhythm %}
+                <div class="rhythm-option-item">
+                    <label class="radio-option radio-option-rich" for="{{ radio.id_for_label }}">
+                        {{ radio.tag }}
+                        <span class="radio-option-copy">
+                            <span class="radio-option-title">{{ radio.choice_label }}</span>
+                            <span class="radio-option-desc">
+                                {% if radio.data.value == "daily" %}Suggest the next date the day after it's logged.
+                                {% elif radio.data.value == "weekly" %}Suggest the next chosen weekday after the last completion.
+                                {% elif radio.data.value == "monthly" %}Suggest the next chosen date after the last completion.
+                                {% elif radio.data.value == "every_n_days" %}Suggest the next date N days after the last completion.
+                                {% else %}Track elapsed time only, without a suggested date.
+                                {% endif %}
+                            </span>
+                        </span>
+                        <span class="radio-option-check" aria-hidden="true">{% include "households/_icon.html" with icon="check" %}</span>
+                    </label>
+                    {% if radio.data.value == "weekly" %}
+                        <div class="rhythm-subpanel" data-rhythm-panel="weekly">
+                            <fieldset class="field field-fieldset weekday-fieldset">
+                                <legend class="subpanel-label" id="id_rhythm_weekdays_legend">Choose weekdays</legend>
+                                <div class="weekday-chips" id="id_rhythm_weekdays" role="group" aria-labelledby="id_rhythm_weekdays_legend"{% if form.rhythm_weekdays.errors %} aria-invalid="true" aria-describedby="id_rhythm_weekdays_error"{% endif %}>
+                                    {% for value, full_name, short_name, checked in form.weekday_options %}
+                                        <label class="weekday-chip" for="id_rhythm_weekdays_{{ forloop.counter0 }}">
+                                            <input class="visually-hidden" type="checkbox" name="rhythm_weekdays" value="{{ value }}" id="id_rhythm_weekdays_{{ forloop.counter0 }}"{% if checked %} checked{% endif %}>
+                                            <span class="weekday-chip-check" aria-hidden="true">{% include "households/_icon.html" with icon="check" %}</span>
+                                            <span aria-hidden="true">{{ short_name }}</span><span class="visually-hidden">{{ full_name }}</span>
+                                        </label>
+                                    {% endfor %}
+                                </div>
+                                {% if form.rhythm_weekdays.errors %}<div class="form-errors field-error" role="alert" id="id_rhythm_weekdays_error">{% for error in form.rhythm_weekdays.errors %}<p class="field-error-text">{{ error }}</p>{% endfor %}</div>{% endif %}
+                            </fieldset>
+                        </div>
+                    {% elif radio.data.value == "monthly" %}
+                        <div class="rhythm-subpanel" data-rhythm-panel="monthly">
+                            <div class="field rhythm-subfield">
+                                <label class="subpanel-label" for="id_rhythm_month_day">Day of month</label>
+                                {{ form.rhythm_month_day }}
+                                {% if form.rhythm_month_day.errors %}<div class="form-errors field-error" role="alert" id="id_rhythm_month_day_error">{% for error in form.rhythm_month_day.errors %}<p class="field-error-text">{{ error }}</p>{% endfor %}</div>{% endif %}
+                            </div>
+                        </div>
+                    {% elif radio.data.value == "every_n_days" %}
+                        <div class="rhythm-subpanel" data-rhythm-panel="every_n_days">
+                            <div class="field rhythm-subfield">
+                                <label class="subpanel-label" for="id_target_interval_days">Number of days</label>
+                                <div class="number-unit-row">
+                                    {{ form.target_interval_days }}
+                                    <span class="input-unit" aria-hidden="true">days</span>
+                                </div>
+                                {% if form.target_interval_days.errors %}<div class="form-errors field-error" role="alert" id="id_target_interval_days_error">{% for error in form.target_interval_days.errors %}<p class="field-error-text">{{ error }}</p>{% endfor %}</div>{% endif %}
+                            </div>
+                        </div>
+                    {% endif %}
+                </div>
+            {% endfor %}
+        </div>
+        {% if form.target_rhythm.errors %}<div class="form-errors field-error" role="alert" id="id_target_rhythm_error">{% for error in form.target_rhythm.errors %}<p class="field-error-text">{{ error }}</p>{% endfor %}</div>{% endif %}
+    </fieldset>
+</div>

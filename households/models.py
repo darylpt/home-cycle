@@ -1,12 +1,31 @@
+import calendar
+from datetime import date, timedelta
+
 from django.conf import settings
 from django.core.exceptions import ValidationError
-from django.core.validators import MinValueValidator
+from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import IntegrityError, models, transaction
 from django.db.models import F, Q
 
 
 COMPLETION_NOTE_MAX_LENGTH = 2000
 COMPLETION_NOTE_PREVIEW_LENGTH = 80
+
+ISO_WEEKDAY_CHOICES = (
+    (1, "Monday", "Mon"),
+    (2, "Tuesday", "Tue"),
+    (3, "Wednesday", "Wed"),
+    (4, "Thursday", "Thu"),
+    (5, "Friday", "Fri"),
+    (6, "Saturday", "Sat"),
+    (7, "Sunday", "Sun"),
+)
+WEEKDAY_FULL_NAMES = {
+    value: full_name for value, full_name, _short_name in ISO_WEEKDAY_CHOICES
+}
+WEEKDAY_SHORT_NAMES = {
+    value: short_name for value, _full_name, short_name in ISO_WEEKDAY_CHOICES
+}
 
 
 def normalize_completion_note(value):
@@ -16,6 +35,144 @@ def normalize_completion_note(value):
         .replace("\r", "\n")
         .strip()
     )
+
+
+def normalize_target_weekdays(value):
+    if value is None:
+        return ""
+    if isinstance(value, str):
+        value = value.strip()
+        if not value:
+            return ""
+        tokens = value.split(",")
+    elif isinstance(value, (bool, int)) or not hasattr(value, "__iter__"):
+        raise ValidationError("Choose valid weekdays.")
+    else:
+        tokens = list(value)
+    days = set()
+    for token in tokens:
+        if isinstance(token, bool):
+            raise ValidationError("Choose valid weekdays.")
+        if isinstance(token, int):
+            day = token
+        elif isinstance(token, str):
+            token = token.strip()
+            if not token or not token.isdigit():
+                raise ValidationError("Choose valid weekdays.")
+            day = int(token)
+        else:
+            raise ValidationError("Choose valid weekdays.")
+        if day < 1 or day > 7:
+            raise ValidationError("Choose valid weekdays.")
+        days.add(day)
+    return ",".join(str(day) for day in sorted(days))
+
+
+def format_ordinal(value):
+    number = int(value)
+    if 10 <= number % 100 <= 20:
+        suffix = "th"
+    else:
+        suffix = {1: "st", 2: "nd", 3: "rd"}.get(number % 10, "th")
+    return f"{number}{suffix}"
+
+
+def format_day_count(days):
+    if days is None:
+        return ""
+    if isinstance(days, bool):
+        raise TypeError("Day count cannot be a boolean.")
+    if isinstance(days, int) or days == int(days):
+        whole = int(days)
+        return f"{whole} {'day' if whole == 1 else 'days'}"
+    return f"{days:.1f} days"
+
+
+def format_target_rhythm(task):
+    if task.uses_next_date_scheduling:
+        return ""
+    rhythm = task.target_rhythm
+    if rhythm == Task.TargetRhythm.DAILY:
+        return "Every day"
+    if rhythm == Task.TargetRhythm.EVERY_N_DAYS:
+        days = task.target_interval_days
+        if days == 1:
+            return "Every day"
+        if days:
+            return f"Every {format_day_count(days)}"
+        return ""
+    if rhythm == Task.TargetRhythm.WEEKLY:
+        weekdays = task.target_weekday_list
+        if not weekdays:
+            return ""
+        if len(weekdays) == 1:
+            return f"Every {WEEKDAY_FULL_NAMES[weekdays[0]]}"
+        names = ", ".join(WEEKDAY_SHORT_NAMES[day] for day in weekdays)
+        return f"Weekly on {names}"
+    if rhythm == Task.TargetRhythm.MONTHLY:
+        if task.target_month_last_day:
+            return "Monthly on last day"
+        day = task.target_month_day
+        if day and 1 <= day <= 28:
+            return f"Monthly on the {format_ordinal(day)}"
+        return ""
+    if rhythm == Task.TargetRhythm.NONE:
+        return "No target interval"
+    return ""
+
+
+def compute_suggested_date(task, last_completed_on):
+    if last_completed_on is None or task.uses_next_date_scheduling:
+        return None
+    rhythm = task.target_rhythm
+    if rhythm == Task.TargetRhythm.NONE:
+        return None
+    if rhythm == Task.TargetRhythm.DAILY:
+        if (date.max - last_completed_on).days < 1:
+            return None
+        return last_completed_on + timedelta(days=1)
+    if rhythm == Task.TargetRhythm.EVERY_N_DAYS:
+        days = task.target_interval_days
+        if not days or days < 1 or days > (date.max - last_completed_on).days:
+            return None
+        return last_completed_on + timedelta(days=days)
+    if rhythm == Task.TargetRhythm.WEEKLY:
+        weekdays = task.target_weekday_list
+        if not weekdays:
+            return None
+        current_weekday = last_completed_on.isoweekday()
+        delta = min(
+            ((weekday - current_weekday - 1) % 7) + 1 for weekday in weekdays
+        )
+        if delta > (date.max - last_completed_on).days:
+            return None
+        return last_completed_on + timedelta(days=delta)
+    if rhythm == Task.TargetRhythm.MONTHLY:
+        year, month = last_completed_on.year, last_completed_on.month
+        if task.target_month_last_day:
+            candidate = date(year, month, calendar.monthrange(year, month)[1])
+            if candidate > last_completed_on:
+                return candidate
+            if month == 12:
+                if year >= 9999:
+                    return None
+                next_year, next_month = year + 1, 1
+            else:
+                next_year, next_month = year, month + 1
+            last_day = calendar.monthrange(next_year, next_month)[1]
+            return date(next_year, next_month, last_day)
+        day = task.target_month_day
+        if not day or not (1 <= day <= 28):
+            return None
+        candidate = date(year, month, day)
+        if candidate > last_completed_on:
+            return candidate
+        if month == 12:
+            if year >= 9999:
+                return None
+            return date(year + 1, 1, day)
+        return date(year, month + 1, day)
+    return None
 
 
 class Household(models.Model):
@@ -182,6 +339,13 @@ class Task(models.Model):
         INTERVAL = "interval", "Suggest from target interval"
         NEXT_DATE = "next_date", "Set next date after each completion"
 
+    class TargetRhythm(models.TextChoices):
+        NONE = "none", "No target interval"
+        DAILY = "daily", "Every day"
+        WEEKLY = "weekly", "Weekly"
+        MONTHLY = "monthly", "Monthly"
+        EVERY_N_DAYS = "every_n_days", "Every N days"
+
     household = models.ForeignKey(Household, on_delete=models.CASCADE, related_name="tasks")
     name = models.CharField(max_length=120)
     scheduling_mode = models.CharField(
@@ -189,11 +353,23 @@ class Task(models.Model):
         choices=SchedulingMode.choices,
         default=SchedulingMode.INTERVAL,
     )
+    target_rhythm = models.CharField(
+        max_length=16,
+        choices=TargetRhythm.choices,
+        default=TargetRhythm.NONE,
+    )
     target_interval_days = models.PositiveIntegerField(
         null=True,
         blank=True,
         validators=[MinValueValidator(1)],
     )
+    target_weekdays = models.CharField(max_length=13, blank=True, default="")
+    target_month_day = models.PositiveSmallIntegerField(
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(1), MaxValueValidator(28)],
+    )
+    target_month_last_day = models.BooleanField(default=False)
     category = models.ForeignKey(
         TaskCategory,
         null=True,
@@ -219,11 +395,106 @@ class Task(models.Model):
                 condition=Q(scheduling_mode="interval") | Q(target_interval_days__isnull=True),
                 name="task_next_date_mode_without_target_interval",
             ),
+            models.CheckConstraint(
+                condition=Q(target_rhythm__in=("none", "daily", "weekly", "monthly", "every_n_days")),
+                name="task_target_rhythm_valid",
+            ),
+            models.CheckConstraint(
+                condition=Q(scheduling_mode="interval")
+                | (
+                    Q(target_rhythm="none")
+                    & Q(target_weekdays="")
+                    & Q(target_month_day__isnull=True)
+                    & Q(target_month_last_day=False)
+                ),
+                name="task_next_date_mode_without_target_rhythm",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    Q(
+                        target_rhythm="none",
+                        target_interval_days__isnull=True,
+                        target_weekdays="",
+                        target_month_day__isnull=True,
+                        target_month_last_day=False,
+                    )
+                    | Q(
+                        target_rhythm="daily",
+                        target_interval_days__isnull=True,
+                        target_weekdays="",
+                        target_month_day__isnull=True,
+                        target_month_last_day=False,
+                    )
+                    | (
+                        Q(
+                            target_rhythm="weekly",
+                            target_interval_days__isnull=True,
+                            target_month_day__isnull=True,
+                            target_month_last_day=False,
+                        )
+                        & ~Q(target_weekdays="")
+                    )
+                    | (
+                        Q(
+                            target_rhythm="monthly",
+                            target_interval_days__isnull=True,
+                            target_weekdays="",
+                        )
+                        & (
+                            Q(
+                                target_month_day__isnull=False,
+                                target_month_day__gte=1,
+                                target_month_day__lte=28,
+                                target_month_last_day=False,
+                            )
+                            | Q(target_month_day__isnull=True, target_month_last_day=True)
+                        )
+                    )
+                    | Q(
+                        target_rhythm="every_n_days",
+                        target_interval_days__isnull=False,
+                        target_interval_days__gte=1,
+                        target_weekdays="",
+                        target_month_day__isnull=True,
+                        target_month_last_day=False,
+                    )
+                ),
+                name="task_target_rhythm_fields_consistent",
+            ),
         ]
 
     @property
     def uses_next_date_scheduling(self):
         return self.scheduling_mode == self.SchedulingMode.NEXT_DATE
+
+    @property
+    def target_weekday_list(self):
+        if not self.target_weekdays:
+            return []
+        try:
+            normalized = normalize_target_weekdays(self.target_weekdays)
+        except ValidationError:
+            return []
+        if not normalized:
+            return []
+        return [int(value) for value in normalized.split(",")]
+
+    @property
+    def has_target_rhythm(self):
+        return (
+            not self.uses_next_date_scheduling
+            and self.target_rhythm != self.TargetRhythm.NONE
+        )
+
+    @property
+    def fixed_target_interval_days(self):
+        if self.uses_next_date_scheduling:
+            return None
+        if self.target_rhythm == self.TargetRhythm.DAILY:
+            return 1
+        if self.target_rhythm == self.TargetRhythm.EVERY_N_DAYS:
+            return self.target_interval_days
+        return None
 
     def clean(self):
         if self.category_id and self.household_id:
@@ -235,17 +506,138 @@ class Task(models.Model):
             raise ValidationError(
                 {"scheduling_mode": "Choose a valid scheduling mode."}
             )
-        if self.uses_next_date_scheduling and self.target_interval_days is not None:
+        if self.uses_next_date_scheduling:
+            errors = {}
+            if self.target_interval_days is not None:
+                errors["target_interval_days"] = (
+                    "Target interval only applies when suggesting from a target interval."
+                )
+            if (
+                self.target_rhythm != self.TargetRhythm.NONE
+                or (self.target_weekdays or "")
+                or self.target_month_day is not None
+                or self.target_month_last_day
+            ):
+                errors["target_rhythm"] = (
+                    "Target rhythm only applies when suggesting from a target rhythm."
+                )
+            if errors:
+                raise ValidationError(errors)
+            self.target_rhythm = self.TargetRhythm.NONE
+            self.target_weekdays = ""
+            self.target_month_day = None
+            self.target_month_last_day = False
+            return
+
+        if self.target_rhythm not in self.TargetRhythm.values:
             raise ValidationError(
-                {
-                    "target_interval_days": (
-                        "Target interval only applies when suggesting from a target interval."
-                    )
-                }
+                {"target_rhythm": "Choose a valid target rhythm."}
             )
+        if (
+            self.target_rhythm == self.TargetRhythm.NONE
+            and self.target_interval_days is not None
+            and not (self.target_weekdays or "")
+            and self.target_month_day is None
+            and not self.target_month_last_day
+        ):
+            self.target_rhythm = self.TargetRhythm.EVERY_N_DAYS
+        if self.target_weekdays:
+            try:
+                self.target_weekdays = normalize_target_weekdays(
+                    self.target_weekdays
+                )
+            except ValidationError as error:
+                raise ValidationError({"target_weekdays": error.messages})
+        else:
+            self.target_weekdays = ""
+
+        errors = {}
+        rhythm = self.target_rhythm
+        if rhythm == self.TargetRhythm.NONE:
+            if self.target_interval_days is not None:
+                errors["target_interval_days"] = (
+                    "Target interval only applies to the Every N days rhythm."
+                )
+            if self.target_weekdays:
+                errors["target_weekdays"] = (
+                    "Weekdays only apply to the Weekly rhythm."
+                )
+            if self.target_month_day is not None or self.target_month_last_day:
+                errors["target_month_day"] = (
+                    "Day of month only applies to the Monthly rhythm."
+                )
+        elif rhythm == self.TargetRhythm.DAILY:
+            if self.target_interval_days is not None:
+                errors["target_interval_days"] = (
+                    "Target interval only applies to the Every N days rhythm."
+                )
+            if self.target_weekdays:
+                errors["target_weekdays"] = (
+                    "Weekdays only apply to the Weekly rhythm."
+                )
+            if self.target_month_day is not None or self.target_month_last_day:
+                errors["target_month_day"] = (
+                    "Day of month only applies to the Monthly rhythm."
+                )
+        elif rhythm == self.TargetRhythm.EVERY_N_DAYS:
+            if self.target_interval_days is None or self.target_interval_days < 1:
+                errors["target_interval_days"] = (
+                    "Enter a whole number of days of 1 or more."
+                )
+            if self.target_weekdays:
+                errors["target_weekdays"] = (
+                    "Weekdays only apply to the Weekly rhythm."
+                )
+            if self.target_month_day is not None or self.target_month_last_day:
+                errors["target_month_day"] = (
+                    "Day of month only applies to the Monthly rhythm."
+                )
+        elif rhythm == self.TargetRhythm.WEEKLY:
+            if not self.target_weekdays:
+                errors["target_weekdays"] = "Choose at least one weekday."
+            if self.target_interval_days is not None:
+                errors["target_interval_days"] = (
+                    "Target interval only applies to the Every N days rhythm."
+                )
+            if self.target_month_day is not None or self.target_month_last_day:
+                errors["target_month_day"] = (
+                    "Day of month only applies to the Monthly rhythm."
+                )
+        elif rhythm == self.TargetRhythm.MONTHLY:
+            if self.target_interval_days is not None:
+                errors["target_interval_days"] = (
+                    "Target interval only applies to the Every N days rhythm."
+                )
+            if self.target_weekdays:
+                errors["target_weekdays"] = (
+                    "Weekdays only apply to the Weekly rhythm."
+                )
+            if self.target_month_last_day:
+                if self.target_month_day is not None:
+                    errors["target_month_day"] = (
+                        "Choose either a day of the month or last day."
+                    )
+            elif self.target_month_day is None or not (
+                1 <= self.target_month_day <= 28
+            ):
+                errors["target_month_day"] = (
+                    "Choose a day of the month or last day."
+                )
+        if errors:
+            raise ValidationError(errors)
 
     def save(self, *args, **kwargs):
+        previous_rhythm = self.target_rhythm
+        previous_weekdays = self.target_weekdays
         self.clean()
+        update_fields = kwargs.get("update_fields")
+        if update_fields is not None:
+            update_fields = set(update_fields)
+            if self.target_rhythm != previous_rhythm:
+                update_fields.add("target_rhythm")
+            if self.target_weekdays != previous_weekdays:
+                update_fields.add("target_weekdays")
+            kwargs["update_fields"] = update_fields
         return super().save(*args, **kwargs)
 
 

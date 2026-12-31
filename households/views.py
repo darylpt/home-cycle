@@ -31,6 +31,9 @@ from .models import (
     Invitation,
     Membership,
     Task,
+    compute_suggested_date,
+    format_day_count,
+    format_target_rhythm,
     normalize_completion_note,
 )
 
@@ -105,17 +108,6 @@ def format_gap_days(days):
     return f"{days} days"
 
 
-def format_day_count(days):
-    if days is None:
-        return ""
-    if isinstance(days, bool):
-        raise TypeError("Day count cannot be a boolean.")
-    if isinstance(days, int) or days == int(days):
-        whole = int(days)
-        return f"{whole} {'day' if whole == 1 else 'days'}"
-    return f"{days:.1f} days"
-
-
 def format_schedule_overview(done_count, remaining_count):
     if done_count == 0 and remaining_count == 0:
         return ""
@@ -181,11 +173,15 @@ def add_task_summary(task, completions, today=None):
         if task.observed_median_days is not None
         else ""
     )
-    task.target_interval_display = (
-        format_day_count(task.target_interval_days)
-        if task.target_interval_days
-        else ""
+    fixed_interval_days = (
+        task.fixed_target_interval_days
+        if task.has_target_rhythm
+        else None
     )
+    task.target_interval_display = (
+        format_day_count(fixed_interval_days) if fixed_interval_days else ""
+    )
+    task.target_rhythm_label = format_target_rhythm(task)
     if task.uses_next_date_scheduling:
         task.suggested_date = None
         task.scheduled_next_date = (
@@ -197,12 +193,8 @@ def add_task_summary(task, completions, today=None):
         )
     else:
         task.scheduled_next_date = None
-        task.suggested_date = (
-            task.last_completed_on + timedelta(days=task.target_interval_days)
-            if task.last_completed_on
-            and task.target_interval_days
-            and task.target_interval_days <= (date.max - task.last_completed_on).days
-            else None
+        task.suggested_date = compute_suggested_date(
+            task, task.last_completed_on
         )
         task.upcoming_date = task.suggested_date
         task.upcoming_date_kind = (
@@ -222,8 +214,12 @@ def build_rhythm_strip(task, completions):
     window = ordered[-RHYTHM_WINDOW_MAX:]
     window_count = len(window)
     is_capped = total_count > RHYTHM_WINDOW_MAX
-    has_target = bool(task.target_interval_days)
-    target_interval_days = task.target_interval_days if has_target else None
+    has_target = bool(task.has_target_rhythm)
+    target_rhythm_label = format_target_rhythm(task) if has_target else ""
+    target_interval_days = (
+        task.fixed_target_interval_days if has_target else None
+    )
+    has_fixed_interval_comparison = bool(target_interval_days)
     median_display = format_day_count(task.observed_median_days)
     include_upcoming = task.archived_at is None and task.upcoming_date is not None
     all_dates = [completion.completed_on for completion in window]
@@ -255,7 +251,7 @@ def build_rhythm_strip(task, completions):
             connector_kind = "recorded"
             target_comparison = (
                 format_target_comparison(gap_days, target_interval_days)
-                if has_target
+                if has_fixed_interval_comparison
                 else ""
             )
         nodes.append(
@@ -322,7 +318,7 @@ def build_rhythm_strip(task, completions):
                 "connector_kind": connector_kind,
                 "target_comparison": (
                     format_target_comparison(gap_days, target_interval_days)
-                    if has_target
+                    if has_fixed_interval_comparison
                     else ""
                 ),
             }
@@ -346,7 +342,7 @@ def build_rhythm_strip(task, completions):
     ]
     gap_heading = "Recent gaps" if is_capped else "Gaps between completions"
     if has_target:
-        target_clause = f"; target every {format_day_count(target_interval_days)}"
+        target_clause = f"; target: {target_rhythm_label}"
     else:
         target_clause = ""
     accessible_summary += (
@@ -374,9 +370,13 @@ def build_rhythm_strip(task, completions):
         "window_count": window_count,
         "is_capped": is_capped,
         "has_target": has_target,
+        "target_rhythm_label": target_rhythm_label,
+        "has_fixed_interval_comparison": has_fixed_interval_comparison,
         "target_interval_days": target_interval_days,
         "target_interval_display": (
-            format_day_count(target_interval_days) if has_target else ""
+            format_day_count(target_interval_days)
+            if has_fixed_interval_comparison
+            else ""
         ),
         "median_display": median_display,
         "nodes": nodes,

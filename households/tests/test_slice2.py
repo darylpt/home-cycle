@@ -2013,7 +2013,7 @@ class FormErrorAndCopyTests(Slice2BaseTestCase):
         schedule = self.client.get(reverse("schedule"))
         self.assertNotContains(schedule, "Not enough history")
         self.assertNotContains(schedule, "Not enough history (0 dates)")
-        self.assertContains(schedule, "No target set")
+        self.assertContains(schedule, "No target interval")
         detail = self.client.get(reverse("task_detail", args=[self.task.pk]))
         self.assertContains(detail, "Not enough history")
         self.assertNotContains(detail, "Not enough history (0 dates)")
@@ -2920,8 +2920,8 @@ class ScheduleAndDetailNextDateTests(Slice2BaseTestCase):
         interval_card = card_for(interval_task)
         self.assertIn("Log done today", interval_card)
         self.assertIn("quick-log-form", interval_card)
-        self.assertIn("Target every 7 days", interval_card)
-        self.assertNotIn("Target: every", interval_card)
+        self.assertIn("Target: Every 7 days", interval_card)
+        self.assertNotIn("Target every", interval_card)
 
         next_date = self.today + timedelta(days=4)
         Completion.objects.create(
@@ -3507,7 +3507,7 @@ class CalendarScheduledDatesTests(Slice2BaseTestCase):
             f'<time datetime="{self.today.isoformat()}">{format_date(self.today, "D, M j")}</time>',
             html,
         )
-        self.assertContains(response, "Recorded next dates and target-interval suggestions")
+        self.assertContains(response, "Estimates from last completion and target rhythm, plus recorded next dates.")
         self.assertContains(response, 'aria-label="Completed, scheduled, and suggested dates for')
 
     def test_jump_offers_month_for_fourth_upcoming_scheduled_date(self):
@@ -3984,3 +3984,88 @@ class TaskDetailNextDateHistoryTests(Slice2BaseTestCase):
             f'id="completion-title-{latest.pk}"', 1
         )[1].split("</article>", 1)[0]
         self.assertNotIn("Recorded next date:", latest_card)
+
+
+class TargetRhythmCalendarAndUpcomingTests(TestCase):
+    TODAY = date(2026, 3, 10)
+
+    def setUp(self):
+        from households.forms import TaskForm  # noqa: F401
+        from unittest.mock import patch  # noqa: F401
+
+        self.user = User.objects.create_user(
+            username="slice2-rhythm-user",
+            password="Slice2-rhythm-pass-42!",
+        )
+        self.household = Household.objects.create()
+        Membership.objects.create(user=self.user, household=self.household)
+        self.client.force_login(self.user)
+
+    def test_weekly_monthly_calendar_upcoming_sort_and_archived(self):
+        from unittest.mock import patch
+
+        weekly = Task.objects.create(
+            household=self.household,
+            name="Weekly yard",
+            target_rhythm=Task.TargetRhythm.WEEKLY,
+            target_weekdays="3,6",
+        )
+        Completion.objects.create(task=weekly, completed_on=date(2026, 3, 9))
+        monthly = Task.objects.create(
+            household=self.household,
+            name="Monthly filter",
+            target_rhythm=Task.TargetRhythm.MONTHLY,
+            target_month_day=20,
+        )
+        Completion.objects.create(task=monthly, completed_on=date(2026, 3, 9))
+        monthly_last = Task.objects.create(
+            household=self.household,
+            name="Monthly last",
+            target_rhythm=Task.TargetRhythm.MONTHLY,
+            target_month_last_day=True,
+        )
+        Completion.objects.create(
+            task=monthly_last, completed_on=date(2026, 3, 4)
+        )
+        archived = Task.objects.create(
+            household=self.household,
+            name="Archived weekly",
+            target_rhythm=Task.TargetRhythm.WEEKLY,
+            target_weekdays="3",
+            archived_at=timezone.now(),
+        )
+        Completion.objects.create(task=archived, completed_on=date(2026, 3, 9))
+
+        with patch("households.views.timezone.localdate", return_value=self.TODAY):
+            calendar_response = self.client.get(reverse("calendar"))
+            schedule_response = self.client.get(reverse("schedule"))
+
+        self.assertEqual(calendar_response.status_code, 200)
+        html = calendar_response.content.decode()
+        self.assertIn(
+            "Estimates from last completion and target rhythm, plus recorded next dates.",
+            html,
+        )
+        upcoming = calendar_response.context["next_dates"]
+        upcoming_map = {
+            entry["task"].name: day["date"]
+            for day in upcoming
+            for entry in day["entries"]
+        }
+        self.assertEqual(upcoming_map["Weekly yard"], date(2026, 3, 11))
+        self.assertEqual(upcoming_map["Monthly filter"], date(2026, 3, 20))
+        self.assertNotIn("Archived weekly", upcoming_map)
+        self.assertEqual(upcoming_map["Monthly last"], date(2026, 3, 31))
+        self.assertIn("Weekly yard", html)
+        self.assertIn("Monthly filter", html)
+
+        remaining = schedule_response.context["remaining_tasks"]
+        self.assertEqual(
+            [task.name for task in remaining],
+            ["Weekly yard", "Monthly filter", "Monthly last"],
+        )
+        schedule_html = schedule_response.content.decode()
+        self.assertIn("Target: Weekly on Wed, Sat", schedule_html)
+        self.assertIn("Target: Monthly on the 20th", schedule_html)
+        self.assertIn("Target: Monthly on last day", schedule_html)
+        self.assertIn("Suggested dates are estimates, not deadlines.", schedule_html)

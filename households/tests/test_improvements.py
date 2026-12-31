@@ -1903,15 +1903,21 @@ class TokenContrastAndCssGuardTests(TestCase):
             "@media (any-pointer: coarse)", 1
         )[0]
         for snippet in (
-            ".settings-section { padding: 1rem clamp(0.5rem, 3vw, 1.4rem); }",
+            ".settings-section,",
+            ".form-card { padding: 1rem clamp(0.5rem, 3vw, 1.4rem); }",
             "grid-template-columns: auto minmax(0, 1fr) auto;",
-            "gap: 0.35rem 0.4rem;",
+            "gap: 0.3rem 0.3rem;",
             "padding: 0.55rem 0.5rem;",
             ".radio-option-rich .radio-option-copy { display: contents; }",
-            ".radio-option-rich .radio-option-title { grid-column: 2; grid-row: 1; }",
+            ".radio-option-rich .radio-option-title {",
+            "grid-column: 2;",
+            "font-size: 0.86rem;",
             ".radio-option-rich .radio-option-desc { grid-column: 1 / -1; grid-row: 2; }",
-            '.field .radio-option-rich input[type="radio"] { grid-column: 1; grid-row: 1; }',
+            '.field .radio-option-rich input[type="radio"] {',
+            "grid-column: 1;",
+            "width: 1rem;",
             ".radio-option-rich .radio-option-check { grid-column: 3; grid-row: 1; align-self: start; margin-top: 0.15em; }",
+            ".rhythm-subpanel { margin-left: 0.35rem; padding: 0.5rem; }",
         ):
             with self.subTest(narrow_snippet=snippet):
                 self.assertIn(snippet, narrow)
@@ -2287,6 +2293,7 @@ class ScheduledCssAndMarkupGuardTests(TestCase):
             "schedule.html",
             "_task_card.html",
             "task_form.html",
+            "_task_rhythm_field.html",
             "completion_form.html",
             "_form_field.html",
             "task_detail.html",
@@ -2313,12 +2320,18 @@ class ScheduledCssAndMarkupGuardTests(TestCase):
         for hook in (
             "[data-task-form]",
             "[data-interval-only-field]",
+            "[data-rhythm-panel]",
             'input[name="scheduling_mode"]',
+            'input[name="target_rhythm"]',
+            "syncTargetRhythm",
+            "syncSchedulingMode",
             "intervalField.hidden = isNextDate",
-            "intervalInput.disabled = isNextDate",
             'selected.value === "next_date"',
             '[role="radiogroup"]',
             'input[type="radio"]',
+            ".weekday-chips",
+            'input[type="checkbox"]:not(:disabled)',
+            'candidate.closest("[hidden]")',
         ):
             with self.subTest(hook=hook):
                 self.assertIn(hook, app_js)
@@ -2356,7 +2369,7 @@ class SchedulingFormMarkupTests(TestCase):
         )
         self.assertIn('id="id_scheduling_mode_helptext"', html)
         self.assertIn(
-            "Choose whether HomeCycle estimates a suggested date from a target interval",
+            "Choose whether HomeCycle estimates a suggested date from a target rhythm",
             html,
         )
         self.assertRegex(
@@ -2381,11 +2394,34 @@ class SchedulingFormMarkupTests(TestCase):
             self.assertNotIn("aria-describedby", tag)
             self.assertNotIn("aria-invalid", tag)
         self.assertNotIn('<label for="id_scheduling_mode">', html)
-        self.assertIn('<div class="field" data-interval-only-field>', html)
+        self.assertIn('<div class="rhythm-field-wrap" data-interval-only-field>', html)
         self.assertIn(
-            "switching to next-date scheduling clears any saved target interval.",
+            "or lets you record an explicit next date after each completion.",
             html,
         )
+        for rhythm_title, rhythm_desc in (
+            ("Every day", "Suggest the next date the day after it's logged."),
+            ("Weekly", "Suggest the next chosen weekday after the last completion."),
+            ("Monthly", "Suggest the next chosen date after the last completion."),
+            ("Every N days", "Suggest the next date N days after the last completion."),
+            ("No target interval", "Track elapsed time only, without a suggested date."),
+        ):
+            with self.subTest(rhythm=rhythm_title):
+                self.assertIn(f"<span class=\"radio-option-title\">{rhythm_title}</span>", html)
+                self.assertIn(rhythm_desc, html)
+        self.assertIn(
+            '<legend class="field-legend" id="id_target_rhythm_legend">Target rhythm</legend>',
+            html,
+        )
+        self.assertIn('id="id_rhythm_weekdays"', html)
+        self.assertIn('name="rhythm_weekdays"', html)
+        self.assertIn('id="id_rhythm_month_day"', html)
+        self.assertIn('for="id_rhythm_month_day">Day of month</label>', html)
+        self.assertIn('<option value="last">Last day</option>', html)
+        self.assertIn('for="id_target_interval_days">Number of days</label>', html)
+        self.assertIn('name="target_interval_days"', html)
+        self.assertIn('class="input-compact"', html)
+        self.assertIn('class="select-compact"', html)
         self.assertEqual(html.count('class="required-mark"'), 1)
         self.assertIn("Add a care task", html)
         self.assertIn("Add a shared record of when this care task was last done and how its next date is tracked.", html)
@@ -2666,7 +2702,7 @@ class TaskDetailDesignOverhaulTests(TestCase):
         no_target_summary = no_target_html.split(
             'class="task-summary', 1
         )[1].split("</section>", 1)[0]
-        self.assertIn("No target set", no_target_summary)
+        self.assertIn("No target interval", no_target_summary)
         self.assertIn("No next date set", no_target_summary)
         self.assertNotIn("summary-footnote", no_target_summary)
 
@@ -2811,7 +2847,7 @@ class TaskDetailDesignOverhaulTests(TestCase):
         self.assertFalse(strip["has_scheduled_node"])
         self.assertIn("3 recorded completions from", strip["accessible_summary"])
         self.assertIn(
-            "Gaps between completions: 6 and 5 days (median 5.5 days; target every 7 days).",
+            "Gaps between completions: 6 and 5 days (median 5.5 days; target: Every 7 days).",
             strip["accessible_summary"],
         )
         self.assertIn("Suggested next date:", strip["accessible_summary"])
@@ -3671,15 +3707,15 @@ class CareTasksLandingRedesignTests(TestCase):
         def card(task):
             return self._card(html, task)
 
-        self.assertIn("Target every 1 day", card(one))
+        self.assertIn("Target: Every day", card(one))
         self.assertIn("Usually every 1 day", card(one))
         self.assertIn("3 recorded", card(one))
         self.assertNotIn("1 days", card(one))
         self.assertNotIn("logs)", card(one))
-        self.assertIn("Target every 4 days", card(fractional))
+        self.assertIn("Target: Every 4 days", card(fractional))
         self.assertIn("Usually every 3.5 days", card(fractional))
         self.assertIn("3 recorded", card(fractional))
-        self.assertIn("Target every 45 days", card(long_running))
+        self.assertIn("Target: Every 45 days", card(long_running))
         self.assertIn("Usually every 45 days", card(long_running))
         self.assertIn("3 recorded", card(long_running))
         self.assertIn("1 recorded", card(one_date))
@@ -3687,9 +3723,9 @@ class CareTasksLandingRedesignTests(TestCase):
         self.assertNotIn("(1 dates)", card(one_date))
         self.assertIn("2 recorded", card(two_dates))
         self.assertNotIn("Not enough history", card(two_dates))
-        self.assertIn("No target set", card(zero))
+        self.assertIn("No target interval", card(zero))
         self.assertNotIn("Not enough history", card(zero))
-        self.assertNotIn("No target interval", card(zero))
+        self.assertNotIn("No target set", card(zero))
         self.assertNotIn("Not enough history", html)
         self.assertNotIn("Not enough history", card(zero).replace("Not logged yet", ""))
         self.assertNotIn("1 days", html)
@@ -3698,18 +3734,18 @@ class CareTasksLandingRedesignTests(TestCase):
         detail_html = detail.content.decode()
         self.assertIn('<p class="stat-value task-cadence">Every 1 day</p>', detail_html)
         self.assertIn(
-            '<p class="stat-value task-interval">Every 1 day</p>', detail_html
+            '<p class="stat-value task-interval">Every day</p>', detail_html
         )
         self.assertIn("<span>Usually every 1 day</span>", detail_html)
-        self.assertIn("<span>Target every 1 day</span>", detail_html)
+        self.assertIn("<span>Target: Every day</span>", detail_html)
         self.assertNotIn("Every 1 days", detail_html)
         self.assertNotIn("Usually every 1 days", detail_html)
-        self.assertNotIn("Target every 1 days", detail_html)
+        self.assertNotIn("Target: Every 1 days", detail_html)
         strip = detail.context["rhythm_strip"]
         self.assertEqual(strip["median_display"], "1 day")
         self.assertEqual(strip["target_interval_display"], "1 day")
-        self.assertIn("target every 1 day", strip["accessible_summary"])
-        self.assertNotIn("target every 1 days", strip["accessible_summary"])
+        self.assertIn("target: Every day", strip["accessible_summary"])
+        self.assertNotIn("target: Every 1 days", strip["accessible_summary"])
         self.assertNotIn("median 1 days", strip["accessible_summary"])
 
         fractional_detail = self.client.get(
@@ -3723,7 +3759,7 @@ class CareTasksLandingRedesignTests(TestCase):
             '<p class="stat-value task-interval">Every 4 days</p>', fractional_html
         )
         self.assertIn("<span>Usually every 3.5 days</span>", fractional_html)
-        self.assertIn("<span>Target every 4 days</span>", fractional_html)
+        self.assertIn("<span>Target: Every 4 days</span>", fractional_html)
         self.assertEqual(
             fractional_detail.context["rhythm_strip"]["target_interval_display"],
             "4 days",
@@ -3829,7 +3865,7 @@ class CareTasksLandingRedesignTests(TestCase):
         self.assertIn("icon-clock", suggested_card)
         self.assertIn("Suggested:", suggested_card)
         self.assertIn('<span class="visually-hidden"> (estimate)</span>', suggested_card)
-        self.assertIn("Target every 3 days", suggested_card)
+        self.assertIn("Target: Every 3 days", suggested_card)
         self.assertIn("Usually every 2.5 days", suggested_card)
         self.assertIn("3 recorded", suggested_card)
         self.assertIn('class="quick-log-form"', suggested_card)
@@ -3848,9 +3884,8 @@ class CareTasksLandingRedesignTests(TestCase):
         never_card = self._card(html, never)
         self.assertNotIn("date-chip", never_card)
         self.assertIn("Not logged yet", never_card)
-        self.assertIn("No target set", never_card)
+        self.assertIn("No target interval", never_card)
         self.assertNotIn("Not enough history", never_card)
-        self.assertNotIn("No target interval", never_card)
         self.assertIn('class="quick-log-form"', never_card)
         self.assertIn('aria-label="Log done today for Never no target"', never_card)
         self.assertIn('aria-label="Log another date for Never no target"', never_card)
@@ -4033,7 +4068,7 @@ class TopLevelHeaderDeDuplicationTests(TestCase):
             html.count("Suggested dates are estimates, not deadlines."), 1
         )
         self.assertIn(
-            "Recorded next dates and target-interval suggestions.",
+            "Estimates from last completion and target rhythm, plus recorded next dates.",
             html,
         )
         self.assertNotIn(
@@ -4130,6 +4165,7 @@ class TopLevelHeaderDeDuplicationTests(TestCase):
         self.assertIn("`DD-017`", decisions)
         self.assertIn("`DD-018`", decisions)
         self.assertIn("`DD-019`", decisions)
+        self.assertIn("`DD-020`", decisions)
         self.assertIn("Superseded by DD-017", decisions)
         self.assertIn("amended by DD-018", decisions)
 
@@ -4343,3 +4379,722 @@ class AppearanceSettingsAndDarkThemeTests(TestCase):
         self.assertNotIn("prefers-color-scheme", app_js)
         self.assertNotIn('matchMedia("(prefers-color-scheme: dark)")', app_js)
         self.assertNotIn("HomeCycleTheme.setPreference", app_js)
+
+
+class TargetRhythmDisplayAndCalendarTests(TestCase):
+    TODAY = date(2026, 3, 10)
+
+    def setUp(self):
+        self.user = User.objects.create_user(
+            username="rhythm-display-user",
+            password="Rhythm-pass-42!",
+        )
+        self.household = Household.objects.create()
+        Membership.objects.create(user=self.user, household=self.household)
+        self.client.force_login(self.user)
+
+    def _task(self, name, **overrides):
+        values = {"household": self.household, "name": name}
+        values.update(overrides)
+        return Task.objects.create(**values)
+
+    def _completion(self, task, day, **overrides):
+        return Completion.objects.create(
+            task=task, completed_on=day, **overrides
+        )
+
+    def test_schedule_cards_and_sort_use_weekly_monthly_and_custom_suggestions(self):
+        weekly_single = self._task(
+            "Weekly single",
+            target_rhythm=Task.TargetRhythm.WEEKLY,
+            target_weekdays="1",
+        )
+        self._completion(weekly_single, date(2026, 3, 9))
+        weekly_multi = self._task(
+            "Weekly multi",
+            target_rhythm=Task.TargetRhythm.WEEKLY,
+            target_weekdays="1,3,5",
+        )
+        self._completion(weekly_multi, date(2026, 3, 9))
+        monthly_day = self._task(
+            "Monthly day",
+            target_rhythm=Task.TargetRhythm.MONTHLY,
+            target_month_day=15,
+        )
+        self._completion(monthly_day, date(2026, 3, 9))
+        monthly_last = self._task(
+            "Monthly last",
+            target_rhythm=Task.TargetRhythm.MONTHLY,
+            target_month_last_day=True,
+        )
+        self._completion(monthly_last, date(2026, 3, 5))
+        daily = self._task(
+            "Daily care",
+            target_rhythm=Task.TargetRhythm.DAILY,
+        )
+        self._completion(daily, date(2026, 3, 9))
+        custom = self._task(
+            "Custom care",
+            target_rhythm=Task.TargetRhythm.EVERY_N_DAYS,
+            target_interval_days=10,
+        )
+        self._completion(custom, date(2026, 3, 5))
+        no_target = self._task("No target care")
+        self._completion(no_target, date(2026, 3, 9))
+        never = self._task("Never logged")
+
+        with patch("households.views.timezone.localdate", return_value=self.TODAY):
+            response = self.client.get(reverse("schedule"))
+        self.assertEqual(response.status_code, 200)
+        html = response.content.decode()
+        remaining = response.context["remaining_tasks"]
+        self.assertEqual(
+            [task.name for task in remaining],
+            [
+                "Never logged",
+                "Daily care",
+                "Weekly multi",
+                "Custom care",
+                "Monthly day",
+                "Weekly single",
+                "Monthly last",
+                "No target care",
+            ],
+        )
+
+        def card(task):
+            return html.split(f'id="task-title-{task.pk}"', 1)[1].split(
+                "</article>", 1
+            )[0]
+
+        self.assertIn("Target: Every day", card(daily))
+        self.assertIn("Target: Every Monday", card(weekly_single))
+        self.assertIn(
+            "Target: Weekly on Mon, Wed, Fri", card(weekly_multi)
+        )
+        self.assertIn("Target: Monthly on the 15th", card(monthly_day))
+        self.assertIn("Target: Monthly on last day", card(monthly_last))
+        self.assertIn("Target: Every 10 days", card(custom))
+        self.assertIn("No target interval", card(no_target))
+        self.assertIn("Suggested: <time", card(weekly_multi))
+        self.assertIn('datetime="2026-03-11"', card(weekly_multi))
+        self.assertIn('datetime="2026-03-15"', card(monthly_day))
+        self.assertIn('datetime="2026-03-31"', card(monthly_last))
+        self.assertIn('datetime="2026-03-10"', card(daily))
+        self.assertIn('datetime="2026-03-15"', card(custom))
+        self.assertNotIn("date-chip is-suggested", card(no_target))
+        self.assertNotIn("date-chip is-suggested", card(never))
+        self.assertIn(
+            "Suggested dates are estimates, not deadlines.", html
+        )
+        self.assertEqual(
+            html.count("Suggested dates are estimates, not deadlines."), 1
+        )
+
+    def test_task_detail_copy_rhythm_strip_and_cadence_columns(self):
+        weekly = self._task(
+            "Weekly care",
+            target_rhythm=Task.TargetRhythm.WEEKLY,
+            target_weekdays="1,3,5",
+        )
+        for day in (date(2026, 2, 23), date(2026, 2, 27), date(2026, 3, 2), date(2026, 3, 9)):
+            self._completion(weekly, day)
+        monthly = self._task(
+            "Monthly last care",
+            target_rhythm=Task.TargetRhythm.MONTHLY,
+            target_month_last_day=True,
+        )
+        for day in (date(2026, 1, 31), date(2026, 2, 28), date(2026, 3, 5)):
+            self._completion(monthly, day)
+        daily = self._task(
+            "Daily care",
+            target_rhythm=Task.TargetRhythm.DAILY,
+        )
+        for day in (date(2026, 3, 5), date(2026, 3, 7), date(2026, 3, 9)):
+            self._completion(daily, day)
+        custom = self._task(
+            "Custom care",
+            target_rhythm=Task.TargetRhythm.EVERY_N_DAYS,
+            target_interval_days=7,
+        )
+        for day in (date(2026, 2, 24), date(2026, 3, 3), date(2026, 3, 9)):
+            self._completion(custom, day)
+        no_target = self._task("No target care")
+        self._completion(no_target, date(2026, 3, 9))
+        unlogged = self._task(
+            "Unlogged daily",
+            target_rhythm=Task.TargetRhythm.DAILY,
+        )
+
+        with patch("households.views.timezone.localdate", return_value=self.TODAY):
+            weekly_response = self.client.get(
+                reverse("task_detail", args=[weekly.pk])
+            )
+            monthly_response = self.client.get(
+                reverse("task_detail", args=[monthly.pk])
+            )
+            daily_response = self.client.get(
+                reverse("task_detail", args=[daily.pk])
+            )
+            custom_response = self.client.get(
+                reverse("task_detail", args=[custom.pk])
+            )
+            no_target_response = self.client.get(
+                reverse("task_detail", args=[no_target.pk])
+            )
+            unlogged_response = self.client.get(
+                reverse("task_detail", args=[unlogged.pk])
+            )
+
+        weekly_html = weekly_response.content.decode()
+        weekly_strip = weekly_response.context["rhythm_strip"]
+        self.assertIn('<p class="stat-value task-interval">Weekly on Mon, Wed, Fri</p>', weekly_html)
+        self.assertIn("Suggested next date", weekly_html)
+        self.assertIn("Mar 11, 2026", weekly_html)
+        self.assertIn(
+            "Suggested dates are estimates from last completion and target rhythm, not deadlines.",
+            weekly_html,
+        )
+        self.assertIn("<span>Target: Weekly on Mon, Wed, Fri</span>", weekly_html)
+        self.assertTrue(weekly_strip["has_target"])
+        self.assertFalse(weekly_strip["has_fixed_interval_comparison"])
+        self.assertEqual(
+            weekly_strip["target_rhythm_label"],
+            "Weekly on Mon, Wed, Fri",
+        )
+        self.assertIsNone(weekly_strip["target_interval_days"])
+        self.assertEqual(weekly_strip["target_interval_display"], "")
+        self.assertIn(
+            "; target: Weekly on Mon, Wed, Fri)",
+            weekly_strip["accessible_summary"],
+        )
+        self.assertNotIn("target every", weekly_strip["accessible_summary"])
+        self.assertNotIn("Compared to target", weekly_html)
+        self.assertIn('class="rhythm-section"', weekly_html)
+        self.assertEqual(
+            [node["kind"] for node in weekly_strip["nodes"]],
+            ["recorded", "recorded", "recorded", "recorded", "suggested"],
+        )
+        for node in weekly_strip["nodes"]:
+            self.assertEqual(node["target_comparison"], "")
+
+        monthly_html = monthly_response.content.decode()
+        monthly_strip = monthly_response.context["rhythm_strip"]
+        self.assertIn(
+            '<p class="stat-value task-interval">Monthly on last day</p>',
+            monthly_html,
+        )
+        self.assertIn("<span>Target: Monthly on last day</span>", monthly_html)
+        self.assertFalse(monthly_strip["has_fixed_interval_comparison"])
+        self.assertIn("; target: Monthly on last day)", monthly_strip["accessible_summary"])
+        self.assertNotIn("Compared to target", monthly_html)
+
+        daily_html = daily_response.content.decode()
+        daily_strip = daily_response.context["rhythm_strip"]
+        self.assertIn('<p class="stat-value task-interval">Every day</p>', daily_html)
+        self.assertIn("<span>Target: Every day</span>", daily_html)
+        self.assertTrue(daily_strip["has_fixed_interval_comparison"])
+        self.assertEqual(daily_strip["target_interval_days"], 1)
+        self.assertEqual(daily_strip["target_interval_display"], "1 day")
+        self.assertIn("; target: Every day)", daily_strip["accessible_summary"])
+        self.assertIn("Compared to target", daily_html)
+
+        custom_html = custom_response.content.decode()
+        custom_strip = custom_response.context["rhythm_strip"]
+        self.assertIn('<p class="stat-value task-interval">Every 7 days</p>', custom_html)
+        self.assertIn("<span>Target: Every 7 days</span>", custom_html)
+        self.assertTrue(custom_strip["has_fixed_interval_comparison"])
+        self.assertEqual(custom_strip["target_interval_display"], "7 days")
+        self.assertIn("Compared to target", custom_html)
+
+        no_target_html = no_target_response.content.decode()
+        no_target_strip = no_target_response.context["rhythm_strip"]
+        self.assertIn("No target interval", no_target_html)
+        self.assertNotIn("Compared to target", no_target_html)
+        self.assertIsNone(no_target_strip)
+        self.assertIn("No next date set", no_target_html)
+        self.assertNotIn("summary-footnote", no_target_html)
+
+        unlogged_html = unlogged_response.content.decode()
+        self.assertIn("Appears after first completion", unlogged_html)
+        self.assertIn("Every day", unlogged_html)
+        self.assertNotIn("summary-footnote", unlogged_html)
+
+    def test_calendar_upcoming_undated_jump_and_archived_with_rhythms(self):
+        weekly = self._task(
+            "Weekly calendar",
+            target_rhythm=Task.TargetRhythm.WEEKLY,
+            target_weekdays="3",
+        )
+        self._completion(weekly, date(2026, 3, 9))
+        monthly = self._task(
+            "Monthly calendar",
+            target_rhythm=Task.TargetRhythm.MONTHLY,
+            target_month_day=15,
+        )
+        self._completion(monthly, date(2026, 3, 10))
+        monthly_last = self._task(
+            "Monthly last calendar",
+            target_rhythm=Task.TargetRhythm.MONTHLY,
+            target_month_last_day=True,
+        )
+        self._completion(monthly_last, date(2026, 3, 5))
+        no_target = self._task("Undated rhythm task")
+        self._completion(no_target, date(2026, 3, 9), note="Weekly note")
+        archived = self._task(
+            "Archived weekly",
+            target_rhythm=Task.TargetRhythm.WEEKLY,
+            target_weekdays="3",
+            archived_at=timezone.now(),
+        )
+        self._completion(archived, date(2026, 3, 9))
+        scheduled = self._task(
+            "Scheduled next",
+            scheduling_mode=Task.SchedulingMode.NEXT_DATE,
+        )
+        self._completion(
+            scheduled,
+            date(2026, 3, 8),
+            next_date=date(2026, 3, 12),
+        )
+
+        with patch("households.views.timezone.localdate", return_value=self.TODAY):
+            response = self.client.get(reverse("calendar"))
+        self.assertEqual(response.status_code, 200)
+        html = response.content.decode()
+        self.assertIn(
+            "Estimates from last completion and target rhythm, plus recorded next dates.",
+            html,
+        )
+        self.assertIn('class="next-dates-note"', html)
+        self.assertEqual(
+            html.count("Suggested dates are estimates, not deadlines."), 1
+        )
+        grid = html.split('class="calendar-grid-wrap"', 1)[1].split(
+            'class="calendar-agenda"', 1
+        )[0]
+        self.assertIn('data-date="2026-03-11"', grid)
+        self.assertIn("Weekly calendar", grid)
+        self.assertIn('data-date="2026-03-15"', grid)
+        self.assertIn("Monthly calendar", grid)
+        self.assertIn('data-date="2026-03-31"', grid)
+        self.assertIn("Monthly last calendar", grid)
+        self.assertIn('data-date="2026-03-12"', grid)
+        self.assertIn("Scheduled next", grid)
+        self.assertIn("is-scheduled", grid)
+        self.assertIn("is-archived", html)
+        self.assertIn(f'href="/tasks/{archived.pk}/', grid)  # recorded completion remains
+        archived_suggestion_cell = grid.split('data-date="2026-03-18"', 1)[1].split(
+            "</td>", 1
+        )[0]
+        self.assertNotIn("Archived weekly", archived_suggestion_cell)  # archived suggestion suppressed
+        suggested_blocks = re.findall(
+            r'<li class="calendar-entry is-suggested">.*?</li>', grid, re.S
+        )
+        self.assertTrue(suggested_blocks)
+        self.assertFalse(
+            any(
+                f'href="/tasks/{archived.pk}/' in block
+                for block in suggested_blocks
+            )
+        )
+
+        context = response.context
+        self.assertIn(
+            no_target,
+            [task for task in context["undated_tasks"]],
+        )
+        self.assertNotIn(
+            archived,
+            [task for task in context["undated_tasks"]],
+        )
+        upcoming = context["next_dates"]
+        upcoming_tasks = {
+            entry["task"].pk: entry["kind"]
+            for day in upcoming
+            for entry in day["entries"]
+        }
+        self.assertEqual(upcoming_tasks.get(weekly.pk), "suggested")
+        self.assertEqual(upcoming_tasks.get(monthly.pk), "suggested")
+        self.assertEqual(upcoming_tasks.get(scheduled.pk), "scheduled")
+        self.assertNotIn(archived.pk, upcoming_tasks)
+        self.assertEqual(
+            [day["date"] for day in upcoming],
+            sorted(day["date"] for day in upcoming),
+        )
+
+        with patch("households.views.timezone.localdate", return_value=self.TODAY):
+            jump_response = self.client.get(
+                reverse("calendar"), {"month": "2026-01"}
+            )
+        self.assertIsNotNone(jump_response.context["jump_month"])
+        self.assertEqual(
+            jump_response.context["jump_month"], date(2026, 3, 1)
+        )
+        self.assertIn("month=2026-03", jump_response.context["jump_url"])
+
+        with patch("households.views.timezone.localdate", return_value=self.TODAY):
+            archived_response = self.client.get(
+                reverse("task_detail", args=[archived.pk])
+            )
+        archived_html = archived_response.content.decode()
+        self.assertIn("Archived task", archived_html)
+        self.assertIn("Status", archived_html)
+        self.assertIn("No upcoming dates", archived_html)
+        self.assertNotIn("Suggested next date", archived_html)
+        self.assertNotIn("summary-footnote", archived_html)
+
+    def test_next_date_and_note_interactions_preserved_with_weekly_rhythm(self):
+        task = self._task(
+            "Weekly notes",
+            target_rhythm=Task.TargetRhythm.WEEKLY,
+            target_weekdays="2",
+        )
+        completion = self._completion(
+            task,
+            date(2026, 3, 10),
+            next_date=date(2026, 3, 17),
+            note="Keep note text",
+        )
+        with patch("households.views.timezone.localdate", return_value=self.TODAY):
+            response = self.client.get(reverse("task_detail", args=[task.pk]))
+        html = response.content.decode()
+        self.assertIn("Keep note text", html)
+        self.assertIn("Recorded next date:", html)
+        self.assertIn("Mar 17, 2026", html)
+        self.assertIn("Suggested next date", html)
+        self.assertIn("Mar 17, 2026", html)
+        self.assertEqual(completion.note, "Keep note text")
+        schedule = self.client.get(reverse("schedule")).content.decode()
+        self.assertIn("Target: Every Tuesday", schedule)
+        self.assertNotIn("Next date set each time", schedule)
+
+
+class TargetRhythmFormMarkupAndPostTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(
+            username="rhythm-form-user",
+            password="Rhythm-form-pass-42!",
+        )
+        self.household = Household.objects.create()
+        Membership.objects.create(user=self.user, household=self.household)
+        self.client.force_login(self.user)
+
+    def _post(self, **overrides):
+        data = {
+            "name": "Form rhythm",
+            "scheduling_mode": Task.SchedulingMode.INTERVAL,
+            "target_rhythm": Task.TargetRhythm.DAILY,
+            "category_label": "",
+            "subcategory_label": "",
+        }
+        data.update(overrides)
+        return data
+
+    def test_form_markup_weekday_chips_and_progressive_hooks(self):
+        html = self.client.get(reverse("task_create")).content.decode()
+        self.assertEqual(html.count('class="radio-option radio-option-rich"'), 5)
+        self.assertEqual(html.count('class="radio-option-check"'), 5)
+        self.assertEqual(html.count('name="target_rhythm"'), 5)
+        for day_number, full_name, short_name in (
+            (1, "Monday", "Mon"),
+            (2, "Tuesday", "Tue"),
+            (3, "Wednesday", "Wed"),
+            (4, "Thursday", "Thu"),
+            (5, "Friday", "Fri"),
+            (6, "Saturday", "Sat"),
+            (7, "Sunday", "Sun"),
+        ):
+            with self.subTest(day=full_name):
+                self.assertIn(
+                    f'name="rhythm_weekdays" value="{day_number}"', html
+                )
+                self.assertIn(
+                    f'<span aria-hidden="true">{short_name}</span><span class="visually-hidden">{full_name}</span>',
+                    html,
+                )
+        self.assertIn('class="weekday-chips" id="id_rhythm_weekdays"', html)
+        self.assertIn('data-rhythm-panel="weekly"', html)
+        self.assertIn('data-rhythm-panel="monthly"', html)
+        self.assertIn('data-rhythm-panel="every_n_days"', html)
+        self.assertEqual(html.count("data-rhythm-panel="), 3)
+        self.assertIn(
+            'id="id_rhythm_month_day"', html
+        )
+        self.assertIn(
+            'name="target_interval_days"', html
+        )
+        self.assertIn('min="1"', html)
+        self.assertIn('step="1"', html)
+        self.assertIn('inputmode="numeric"', html)
+        self.assertIn('class="number-unit-row"', html)
+        self.assertIn('class="input-unit" aria-hidden="true">days</span>', html)
+        self.assertNotIn("Target interval in days", html)
+        self.assertEqual(html.count('data-interval-only-field'), 1)
+        self.assertIn('<div class="rhythm-field-wrap" data-interval-only-field>', html)
+        self.assertNotIn("style=", html)
+        self.assertIsNone(re.search(r"\son[a-z]+\s*=", html))
+
+    def test_weekly_empty_and_invalid_server_error_markup(self):
+        response = self.client.post(
+            reverse("task_create"),
+            self._post(target_rhythm=Task.TargetRhythm.WEEKLY),
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(Task.objects.exists())
+        html = response.content.decode()
+        self.assertIn("Choose at least one weekday.", html)
+        self.assertIn('id="id_rhythm_weekdays_error"', html)
+        weekday_group = html.split('class="weekday-chips"', 1)[1].split(
+            ">", 1
+        )[0]
+        self.assertIn('aria-invalid="true"', weekday_group)
+        self.assertIn('aria-describedby="id_rhythm_weekdays_error"', weekday_group)
+        self.assertEqual(html.count('name="rhythm_weekdays"'), 7)
+
+        invalid = self.client.post(
+            reverse("task_create"),
+            self._post(
+                target_rhythm=Task.TargetRhythm.WEEKLY, rhythm_weekdays=["8"]
+            ),
+        )
+        self.assertEqual(invalid.status_code, 200)
+        self.assertIn("rhythm_weekdays", invalid.context["form"].errors)
+        self.assertNotIn("rhythm_weekdays", invalid.context["form"].cleaned_data)
+
+    def test_monthly_and_every_n_days_server_errors_and_no_js_stale_fields(self):
+        monthly = self.client.post(
+            reverse("task_create"),
+            self._post(target_rhythm=Task.TargetRhythm.MONTHLY),
+        )
+        self.assertEqual(monthly.status_code, 200)
+        monthly_html = monthly.content.decode()
+        self.assertIn("Choose a day of the month or last day.", monthly_html)
+        self.assertIn('id="id_rhythm_month_day_error"', monthly_html)
+        select_tag = monthly_html.split("<select", 1)[1].split(">", 1)[0]
+        self.assertIn('aria-invalid="true"', select_tag)
+        self.assertIn('aria-describedby="id_rhythm_month_day_error"', select_tag)
+
+        every_n = self.client.post(
+            reverse("task_create"),
+            self._post(target_rhythm=Task.TargetRhythm.EVERY_N_DAYS),
+        )
+        self.assertEqual(every_n.status_code, 200)
+        every_html = every_n.content.decode()
+        self.assertIn(
+            "Enter a whole number of days of 1 or more.", every_html
+        )
+        self.assertIn('id="id_target_interval_days_error"', every_html)
+        number_tag = every_html.split('name="target_interval_days"', 1)[1].split(
+            ">", 1
+        )[0]
+        self.assertIn('aria-invalid="true"', number_tag)
+        self.assertIn('aria-describedby="id_target_interval_days_error"', number_tag)
+
+        stale = self.client.post(
+            reverse("task_create"),
+            self._post(
+                name="No JS daily stale",
+                target_rhythm=Task.TargetRhythm.DAILY,
+                rhythm_weekdays=["1", "3"],
+                rhythm_month_day="29",
+                target_interval_days="abc",
+            ),
+        )
+        self.assertEqual(stale.status_code, 302)
+        task = Task.objects.get(name="No JS daily stale")
+        self.assertEqual(task.target_rhythm, Task.TargetRhythm.DAILY)
+        self.assertIsNone(task.target_interval_days)
+        self.assertEqual(task.target_weekdays, "")
+        self.assertIsNone(task.target_month_day)
+
+        stale_weekly = self.client.post(
+            reverse("task_create"),
+            self._post(
+                name="No JS weekly stale",
+                target_rhythm=Task.TargetRhythm.WEEKLY,
+                rhythm_weekdays=["1", "3", "3"],
+                rhythm_month_day="29",
+                target_interval_days="abc",
+            ),
+        )
+        self.assertEqual(stale_weekly.status_code, 302)
+        weekly = Task.objects.get(name="No JS weekly stale")
+        self.assertEqual(weekly.target_weekdays, "1,3")
+
+    def test_next_date_post_clears_rhythm_and_ignores_stale_fields(self):
+        response = self.client.post(
+            reverse("task_create"),
+            self._post(
+                name="Next stale",
+                scheduling_mode=Task.SchedulingMode.NEXT_DATE,
+                target_rhythm=Task.TargetRhythm.WEEKLY,
+                rhythm_weekdays=["1"],
+                rhythm_month_day="29",
+                target_interval_days="abc",
+            ),
+        )
+        self.assertEqual(response.status_code, 302)
+        task = Task.objects.get(name="Next stale")
+        self.assertEqual(task.scheduling_mode, Task.SchedulingMode.NEXT_DATE)
+        self.assertEqual(task.target_rhythm, Task.TargetRhythm.NONE)
+        self.assertIsNone(task.target_interval_days)
+        self.assertEqual(task.target_weekdays, "")
+        self.assertIsNone(task.target_month_day)
+        self.assertFalse(task.target_month_last_day)
+
+    def test_edit_renders_prefilled_rhythm_controls(self):
+        task = Task.objects.create(
+            household=self.household,
+            name="Edit weekly",
+            target_rhythm=Task.TargetRhythm.WEEKLY,
+            target_weekdays="1,5",
+        )
+        html = self.client.get(
+            reverse("task_edit", args=[task.pk])
+        ).content.decode()
+        self.assertIn(
+            'name="target_rhythm" value="weekly"', html
+        )
+        self.assertRegex(
+            html,
+            r'name="rhythm_weekdays" value="1"[^>]*checked|checked[^>]*name="rhythm_weekdays" value="1"',
+        )
+        self.assertRegex(
+            html,
+            r'name="rhythm_weekdays" value="5"[^>]*checked|checked[^>]*name="rhythm_weekdays" value="5"',
+        )
+
+        monthly = Task.objects.create(
+            household=self.household,
+            name="Edit monthly last",
+            target_rhythm=Task.TargetRhythm.MONTHLY,
+            target_month_last_day=True,
+        )
+        monthly_html = self.client.get(
+            reverse("task_edit", args=[monthly.pk])
+        ).content.decode()
+        self.assertIn('<option value="last" selected>Last day</option>', monthly_html)
+
+    def test_app_js_runs_rhythm_sync_before_first_invalid_focus(self):
+        app_js = (
+            Path(__file__).resolve().parents[2]
+            / "static"
+            / "households"
+            / "app.js"
+        ).read_text(encoding="utf-8")
+        self.assertLess(
+            app_js.index("syncSchedulingMode();"),
+            app_js.index("let firstInvalid"),
+        )
+        self.assertLess(
+            app_js.index("syncTargetRhythm();"),
+            app_js.index("let firstInvalid"),
+        )
+        self.assertIn("panel.hidden = !active;", app_js)
+        self.assertIn("element.disabled = !active;", app_js)
+        self.assertIn("intervalField.hidden = isNextDate;", app_js)
+
+
+class Phase2TargetRhythmMarkupAndCssGuardTests(TestCase):
+    def test_templates_have_no_inline_script_style_or_handlers(self):
+        templates_dir = (
+            Path(__file__).resolve().parents[1] / "templates" / "households"
+        )
+        for name in ("_task_rhythm_field.html", "task_form.html", "_task_card.html", "task_detail.html", "calendar.html"):
+            markup = (templates_dir / name).read_text(encoding="utf-8")
+            with self.subTest(template=name):
+                self.assertNotIn("style=", markup)
+                self.assertNotIn("<script", markup)
+                self.assertIsNone(re.search(r"\son[a-z]+\s*=", markup))
+        rhythm_markup = (templates_dir / "_task_rhythm_field.html").read_text(
+            encoding="utf-8"
+        )
+        for snippet in (
+            'data-interval-only-field',
+            'data-rhythm-panel="weekly"',
+            'data-rhythm-panel="monthly"',
+            'data-rhythm-panel="every_n_days"',
+            'class="weekday-chips"',
+            'class="weekday-chip-check"',
+            'class="number-unit-row"',
+            'class="input-unit"',
+            'class="rhythm-subpanel"',
+            'name="rhythm_weekdays"',
+            "{{ form.rhythm_month_day }}",
+            "{{ form.target_interval_days }}",
+            "Suggest the next date the day after it's logged.",
+            "Suggest the next chosen weekday after the last completion.",
+            "Suggest the next chosen date after the last completion.",
+            "Suggest the next date N days after the last completion.",
+            "Track elapsed time only, without a suggested date.",
+        ):
+            with self.subTest(snippet=snippet):
+                self.assertIn(snippet, rhythm_markup)
+
+    def test_rhythm_css_has_accessible_tokens_targets_and_dark_safe_rules(self):
+        css = (
+            Path(__file__).resolve().parents[2]
+            / "static"
+            / "households"
+            / "app.css"
+        ).read_text(encoding="utf-8")
+        for selector in (
+            ".rhythm-field-wrap",
+            ".rhythm-fieldset",
+            ".rhythm-option-item",
+            ".rhythm-subpanel",
+            ".subpanel-label",
+            ".weekday-chips",
+            ".weekday-chip",
+            ".weekday-chip-check",
+            ".weekday-chips[aria-invalid=\"true\"] .weekday-chip",
+            ".number-unit-row",
+            ".input-compact",
+            ".select-compact",
+            ".input-unit",
+        ):
+            with self.subTest(selector=selector):
+                self.assertIn(selector, css)
+        self.assertIn(
+            ".rhythm-fieldset .weekday-chip:has(input:checked)", css
+        )
+        self.assertIn(
+            ".rhythm-fieldset .weekday-chip:has(input:focus-visible)", css
+        )
+        weekday_rule = re.search(
+            r"\.rhythm-fieldset \.weekday-chip\s*\{([^}]*)\}", css, re.S
+        )
+        self.assertIsNotNone(weekday_rule)
+        self.assertIn("min-height: 44px;", weekday_rule.group(1))
+        self.assertIn("min-width: 44px;", weekday_rule.group(1))
+        self.assertIn("var(--control-border)", weekday_rule.group(1))
+        self.assertIn("var(--control-bg)", weekday_rule.group(1))
+        focused = re.search(
+            r"\.rhythm-fieldset \.weekday-chip:has\(input:focus-visible\)\s*\{([^}]*)\}",
+            css,
+            re.S,
+        )
+        self.assertIsNotNone(focused)
+        self.assertIn("3px solid var(--focus-ring);", focused.group(1))
+        narrow = css.split("@container (max-width: 15rem)", 1)[1].split(
+            "@media (any-pointer: coarse)", 1
+        )[0]
+        self.assertIn(".form-card { padding: 1rem clamp(0.5rem, 3vw, 1.4rem); }", narrow)
+        self.assertIn("font-size: 0.86rem;", narrow)
+
+    def test_rhythm_copy_absent_from_retired_strings(self):
+        base = Path(__file__).resolve().parents[1] / "templates" / "households"
+        for name in ("_task_card.html", "task_detail.html"):
+            markup = (base / name).read_text(encoding="utf-8")
+            with self.subTest(template=name):
+                self.assertNotIn("No target set", markup)
+                self.assertNotIn("Target every {{", markup)
+                self.assertNotIn("Target every X", markup)
+                self.assertNotIn("target interval, not deadlines", markup)
+        calendar_markup = (base / "calendar.html").read_text(encoding="utf-8")
+        self.assertIn(
+            "Estimates from last completion and target rhythm, plus recorded next dates.",
+            calendar_markup,
+        )
+        self.assertNotIn("target-interval suggestions", calendar_markup)

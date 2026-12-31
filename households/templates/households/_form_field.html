@@ -10,7 +10,7 @@
     {% if field.help_text %}<div class="field-help" id="{{ field.auto_id }}_helptext">{{ field.help_text|safe }}</div>{% endif %}
 </fieldset>
 {% else %}
-<div class="field"{% if field.name == "target_interval_days" %} data-interval-only-field{% endif %}>
+<div class="field">
     <div class="field-label-row">
         <label for="{{ field.id_for_label }}">{{ field.label }}</label>
         {% if show_required_marks and field.field.required %}<span class="required-mark">Required</span>{% endif %}

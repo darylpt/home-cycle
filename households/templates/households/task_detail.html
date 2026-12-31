@@ -75,10 +75,10 @@
             <dd class="stat-body">
                 {% if task.uses_next_date_scheduling %}
                     <p class="stat-value task-interval is-mode">Next date set after each completion</p>
-                {% elif task.target_interval_days %}
-                    <p class="stat-value task-interval">Every {{ task.target_interval_display }}</p>
+                {% elif task.has_target_rhythm %}
+                    <p class="stat-value task-interval">{{ task.target_rhythm_label }}</p>
                 {% else %}
-                    <p class="stat-value task-interval is-unset">No target set</p>
+                    <p class="stat-value task-interval is-unset">No target interval</p>
                 {% endif %}
             </dd>
         </div>
@@ -109,14 +109,14 @@
                         <p class="stat-meta"><span class="tag tag-suggested">{% include "households/_icon.html" with icon="clock" %}<span>Suggested next date</span></span></p>
                     {% else %}
                         <p class="stat-value is-unset">No next date set</p>
-                        {% if task.target_interval_days and not task.last_completed_on %}<p class="stat-meta">Appears after first completion</p>{% endif %}
+                        {% if task.has_target_rhythm and not task.last_completed_on %}<p class="stat-meta">Appears after first completion</p>{% endif %}
                     {% endif %}
                 </dd>
             {% endif %}
         </div>
     </dl>
     {% if not task.archived_at and not task.uses_next_date_scheduling and task.suggested_date %}
-        <p class="summary-footnote">Suggested dates are estimates based on your last completion and target interval, not deadlines.</p>
+        <p class="summary-footnote">Suggested dates are estimates from last completion and target rhythm, not deadlines.</p>
     {% endif %}
 </section>
 
@@ -128,7 +128,7 @@
             <span>Usually every {{ rhythm_strip.median_display }}</span>
             {% if rhythm_strip.has_target %}
                 <span aria-hidden="true">·</span>
-                <span>Target every {{ rhythm_strip.target_interval_display }}</span>
+                <span>Target: {{ rhythm_strip.target_rhythm_label }}</span>
             {% endif %}
         </p>
     </div>
@@ -184,7 +184,7 @@
                             <th scope="col">Date</th>
                             <th scope="col">Status</th>
                             <th scope="col">Gap from previous</th>
-                            {% if rhythm_strip.has_target %}<th scope="col">Compared to target</th>{% endif %}
+                            {% if rhythm_strip.has_fixed_interval_comparison %}<th scope="col">Compared to target</th>{% endif %}
                         </tr>
                     </thead>
                     <tbody>
@@ -193,7 +193,7 @@
                                 <td><time datetime="{{ node.iso_date }}">{{ node.date_full }}</time></td>
                                 <td>{{ node.status_label }}</td>
                                 <td>{{ node.gap_text }}</td>
-                                {% if rhythm_strip.has_target %}<td>{{ node.target_comparison|default:"—" }}</td>{% endif %}
+                                {% if rhythm_strip.has_fixed_interval_comparison %}<td>{{ node.target_comparison|default:"—" }}</td>{% endif %}
                             </tr>
                         {% endfor %}
                     </tbody>
