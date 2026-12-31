@@ -500,13 +500,14 @@ strong { font-weight: var(--weight-semibold); }
     overflow-wrap: break-word;
 }
 .radio-option-check {
-    display: none;
+    display: inline-flex;
     flex: 0 0 auto;
     align-self: center;
     color: var(--green-dark);
+    visibility: hidden;
 }
 .radio-option-rich:has(input:checked) .radio-option-check {
-    display: inline-flex;
+    visibility: visible;
 }
 .radio-group[aria-invalid="true"] .radio-option { border-color: var(--danger); }
 .field .radio-option input[type="radio"] {
@@ -1692,6 +1693,22 @@ strong { font-weight: var(--weight-semibold); }
         grid-template-columns: minmax(0, 1fr);
         gap: 0.25rem;
     }
+}
+
+@container (max-width: 15rem) {
+    .settings-section { padding: 1rem clamp(0.5rem, 3vw, 1.4rem); }
+    .radio-option-rich {
+        display: grid;
+        grid-template-columns: auto minmax(0, 1fr) auto;
+        align-items: start;
+        gap: 0.35rem 0.4rem;
+        padding: 0.55rem 0.5rem;
+    }
+    .radio-option-rich .radio-option-copy { display: contents; }
+    .radio-option-rich .radio-option-title { grid-column: 2; grid-row: 1; }
+    .radio-option-rich .radio-option-desc { grid-column: 1 / -1; grid-row: 2; }
+    .field .radio-option-rich input[type="radio"] { grid-column: 1; grid-row: 1; }
+    .radio-option-rich .radio-option-check { grid-column: 3; grid-row: 1; align-self: start; margin-top: 0.15em; }
 }
 
 @media (any-pointer: coarse) {

@@ -1,6 +1,6 @@
 (() => {
     const STORAGE_KEY = "homecycle_theme_v1";
-    const VALID = { light: true, dark: true, system: true };
+    const VALID = new Set(["light", "dark", "system"]);
     const THEME_COLORS = { light: "#f5f4ef", dark: "#121816" };
 
     let memoryPreference = "system";
@@ -11,7 +11,7 @@
             ? window.matchMedia("(prefers-color-scheme: dark)")
             : null;
 
-    const normalize = (value) => (VALID[value] ? value : "system");
+    const normalize = (value) => (VALID.has(value) ? value : "system");
 
     const getSystemTheme = () =>
         mediaQuery && mediaQuery.matches ? "dark" : "light";
@@ -20,14 +20,9 @@
         if (!storageWriteFailed) {
             try {
                 const raw = window.localStorage.getItem(STORAGE_KEY);
-                if (VALID[raw]) {
-                    memoryPreference = raw;
-                    return raw;
-                }
-                if (raw === null || raw === undefined) {
-                    return memoryPreference;
-                }
-                return memoryPreference;
+                const pref = normalize(raw);
+                memoryPreference = pref;
+                return pref;
             } catch (error) {
                 return memoryPreference;
             }
@@ -51,7 +46,12 @@
         document.documentElement.setAttribute("data-theme-preference", pref);
         const meta = document.querySelector('meta[name="theme-color"]');
         if (meta) {
-            meta.setAttribute("content", THEME_COLORS[effective]);
+            meta.setAttribute(
+                "content",
+                effective === "dark"
+                    ? THEME_COLORS.dark
+                    : THEME_COLORS.light
+            );
         }
         for (const callback of listeners) {
             callback({ preference: pref, effective });
@@ -92,12 +92,13 @@
     }
 
     window.addEventListener("storage", (event) => {
+        if (event.storageArea && event.storageArea !== window.localStorage) {
+            return;
+        }
         if (event.key === STORAGE_KEY || event.key === null) {
             storageWriteFailed = false;
-            if (event.newValue === null) {
-                memoryPreference = "system";
-            }
-            apply();
+            memoryPreference = normalize(event.newValue);
+            apply(memoryPreference);
         }
     });
 

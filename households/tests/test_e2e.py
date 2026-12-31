@@ -2590,6 +2590,7 @@ async def text_resize_200_percent_all_major_pages(base_url):
                 f"/tasks/{active.pk}/",
                 "/tasks/new/",
                 "/members/",
+                "/settings/",
                 "/tasks/archived/",
                 f"/tasks/{archived.pk}/",
                 f"/tasks/{active.pk}/completions/new/",
@@ -6268,7 +6269,7 @@ async def appearance_settings_theme_engine(base_url):
                     const check = row.querySelector('.radio-option-check');
                     const others = [...document.querySelectorAll('.radio-option-check')]
                         .filter((el) => el !== check)
-                        .map((el) => getComputedStyle(el).display);
+                        .map((el) => getComputedStyle(el).visibility);
                     const box = row.getBoundingClientRect();
                     return {
                         value: checked.value,
@@ -6276,7 +6277,8 @@ async def appearance_settings_theme_engine(base_url):
                         boxShadow: style.boxShadow,
                         backgroundColor: style.backgroundColor,
                         checkDisplay: getComputedStyle(check).display,
-                        otherCheckDisplays: others,
+                        checkVisibility: getComputedStyle(check).visibility,
+                        otherCheckVisibilities: others,
                         height: box.height,
                     };
                 }"""
@@ -6297,7 +6299,11 @@ async def appearance_settings_theme_engine(base_url):
             assert style_light["backgroundColor"] == "rgb(235, 243, 239)", style_light
             assert "inset" in style_light["boxShadow"] and "rgb(40, 99, 79)" in style_light["boxShadow"], style_light
             assert style_light["checkDisplay"] in ("inline-flex", "flex"), style_light
-            assert all(display == "none" for display in style_light["otherCheckDisplays"]), style_light
+            assert style_light["checkVisibility"] == "visible", style_light
+            assert all(
+                visibility == "hidden"
+                for visibility in style_light["otherCheckVisibilities"]
+            ), style_light
             assert style_light["height"] >= 44, style_light
 
             # Live OS change must not override explicit Light.
@@ -6335,6 +6341,12 @@ async def appearance_settings_theme_engine(base_url):
             assert style_dark["borderColor"] == "rgb(85, 168, 136)", style_dark
             assert style_dark["backgroundColor"] == "rgb(26, 47, 39)", style_dark
             assert "rgba(85, 168, 136" in style_dark["boxShadow"] or "rgb(85, 168, 136)" in style_dark["boxShadow"], style_dark
+            assert style_dark["checkDisplay"] in ("inline-flex", "flex"), style_dark
+            assert style_dark["checkVisibility"] == "visible", style_dark
+            assert all(
+                visibility == "hidden"
+                for visibility in style_dark["otherCheckVisibilities"]
+            ), style_dark
 
             # ArrowDown returns to System; Space selects Light on a focused unchecked radio.
             await page.keyboard.press("ArrowDown")
@@ -6377,6 +6389,90 @@ async def appearance_settings_theme_engine(base_url):
             assert await page.evaluate("localStorage.getItem('homecycle_theme_v1')") == "system"
             assert await page.evaluate("document.documentElement.dataset.theme") == "light"
             await expect(page.locator("#appearance-system")).to_be_checked()
+
+            # Corrupted storage values (including Object.prototype keys) normalize to System.
+            for bad_value in ("invalid", "toString", "__proto__", "constructor"):
+                await page.evaluate(
+                    "(value) => localStorage.setItem('homecycle_theme_v1', value)",
+                    bad_value,
+                )
+                await page.reload()
+                assert await page.evaluate("document.documentElement.dataset.themePreference") == "system", bad_value
+                assert await page.evaluate("document.documentElement.dataset.theme") == "light", bad_value
+                assert await page.locator('meta[name="theme-color"]').get_attribute("content") == "#f5f4ef"
+                assert await page.evaluate("window.HomeCycleTheme.getPreference()") == "system", bad_value
+                await expect(page.locator("#appearance-system")).to_be_checked()
+                await expect(page.locator("[data-theme-status]")).to_have_text(
+                    "Following your device setting (currently Light)."
+                )
+            prototype_result = await page.evaluate(
+                "window.HomeCycleTheme.setPreference('toString')"
+            )
+            assert prototype_result == {
+                "preference": "system",
+                "effective": "light",
+            }, prototype_result
+            assert await page.evaluate("localStorage.getItem('homecycle_theme_v1')") == "system"
+            assert await page.evaluate("document.documentElement.dataset.themePreference") == "system"
+            assert await page.locator('meta[name="theme-color"]').get_attribute("content") == "#f5f4ef"
+
+            # Cross-tab storage events sync valid/invalid/removed values and ignore sessionStorage.
+            page2 = await context.new_page()
+            page2.set_default_timeout(8000)
+            await page2.emulate_media(color_scheme="light")
+            await page2.goto(f"{base_url}/settings/")
+            assert await page2.evaluate("document.documentElement.dataset.themePreference") == "system"
+            assert await page2.evaluate("document.documentElement.dataset.theme") == "light"
+            await page.locator('label[for="appearance-dark"]').click()
+            await expect(page2.locator("#appearance-dark")).to_be_checked()
+            assert await page2.evaluate("document.documentElement.dataset.theme") == "dark"
+            assert await page2.evaluate("document.documentElement.dataset.themePreference") == "dark"
+            assert await page2.locator('meta[name="theme-color"]').get_attribute("content") == "#121816"
+            await expect(page2.locator("[data-theme-status]")).to_have_text(
+                "Showing Dark appearance on this device."
+            )
+            await page.evaluate("localStorage.setItem('homecycle_theme_v1', 'toString')")
+            await expect(page2.locator("#appearance-system")).to_be_checked()
+            assert await page2.evaluate("document.documentElement.dataset.theme") == "light"
+            assert await page2.evaluate("document.documentElement.dataset.themePreference") == "system"
+            assert await page2.locator('meta[name="theme-color"]').get_attribute("content") == "#f5f4ef"
+            await page.evaluate("window.HomeCycleTheme.setPreference('dark')")
+            await expect(page2.locator("#appearance-dark")).to_be_checked()
+            assert await page2.evaluate("document.documentElement.dataset.theme") == "dark"
+            await page.evaluate("localStorage.removeItem('homecycle_theme_v1')")
+            await expect(page2.locator("#appearance-system")).to_be_checked()
+            assert await page2.evaluate("document.documentElement.dataset.theme") == "light"
+            assert await page2.evaluate("document.documentElement.dataset.themePreference") == "system"
+            assert await page2.evaluate("window.HomeCycleTheme.getPreference()") == "system"
+            await page2.evaluate(
+                """() => window.dispatchEvent(new StorageEvent("storage", {
+                    key: "homecycle_theme_v1",
+                    newValue: "dark",
+                    storageArea: window.sessionStorage,
+                }))"""
+            )
+            assert await page2.evaluate("document.documentElement.dataset.theme") == "light"
+            assert await page2.evaluate("document.documentElement.dataset.themePreference") == "system"
+            await page2.evaluate(
+                """() => window.dispatchEvent(new StorageEvent("storage", {
+                    key: "homecycle_theme_v1",
+                    newValue: "dark",
+                    storageArea: window.localStorage,
+                }))"""
+            )
+            assert await page2.evaluate("document.documentElement.dataset.theme") == "dark"
+            assert await page2.evaluate("document.documentElement.dataset.themePreference") == "dark"
+            await page2.evaluate(
+                """() => window.dispatchEvent(new StorageEvent("storage", {
+                    key: "homecycle_theme_v1",
+                    newValue: "toString",
+                    storageArea: window.localStorage,
+                }))"""
+            )
+            assert await page2.evaluate("document.documentElement.dataset.theme") == "light"
+            assert await page2.evaluate("document.documentElement.dataset.themePreference") == "system"
+            await page2.close()
+            auth_storage_state = await context.storage_state()
             await context.close()
 
             # Anti-FOUC: preference is applied synchronously before DOMContentLoaded
@@ -6455,6 +6551,112 @@ async def appearance_settings_theme_engine(base_url):
             assert storage_errors == [], storage_errors
             await storage_context.close()
 
+            # JavaScript disabled: CSS prefers-color-scheme fallback applies dark/light
+            # tokens and the Settings noscript note is visible.
+            for color_scheme, expected_bg, expected_ink in (
+                ("light", "rgb(245, 244, 239)", "rgb(29, 42, 37)"),
+                ("dark", "rgb(18, 24, 22)", "rgb(236, 234, 227)"),
+            ):
+                nojs_context = await browser.new_context(
+                    viewport={"width": 1280, "height": 800},
+                    color_scheme=color_scheme,
+                    java_script_enabled=False,
+                    storage_state=auth_storage_state,
+                )
+                nojs_page = await nojs_context.new_page()
+                nojs_page.set_default_timeout(8000)
+                await nojs_page.goto(f"{base_url}/settings/")
+                assert await nojs_page.evaluate(
+                    "!document.documentElement.hasAttribute('data-theme')"
+                )
+                assert await nojs_page.evaluate(
+                    "getComputedStyle(document.documentElement).backgroundColor"
+                ) == expected_bg, color_scheme
+                assert await nojs_page.evaluate(
+                    "getComputedStyle(document.documentElement).colorScheme"
+                ) == color_scheme
+                assert await nojs_page.evaluate(
+                    "getComputedStyle(document.documentElement).color"
+                ) == expected_ink, color_scheme
+                assert await nojs_page.locator(
+                    'meta[name="theme-color"]'
+                ).get_attribute("content") == "#f5f4ef"
+                await expect(nojs_page.locator(".settings-noscript")).to_be_visible()
+                await expect(nojs_page.locator(".settings-noscript")).to_have_text(
+                    "JavaScript is off. HomeCycle follows your device's light or dark setting automatically."
+                )
+                await expect(nojs_page.locator("[data-theme-status]")).to_have_text(
+                    "Following your device setting."
+                )
+                await expect(nojs_page.locator("#appearance-system")).to_be_checked()
+                await nojs_context.close()
+
+            async def measure_settings_rows(target_page):
+                return await target_page.evaluate(
+                    """() => {
+                        const splitWords = (el) => {
+                            const textNode = [...el.childNodes].find(
+                                (node) => node.nodeType === 3 && node.textContent.trim().length > 0
+                            );
+                            if (!textNode) return [];
+                            const text = textNode.textContent;
+                            const words = text.split(/\\s+/).filter(Boolean);
+                            const split = [];
+                            let cursor = 0;
+                            for (const word of words) {
+                                const start = text.indexOf(word, cursor);
+                                cursor = start + word.length;
+                                const range = document.createRange();
+                                range.setStart(textNode, start);
+                                range.setEnd(textNode, start + word.length);
+                                const tops = new Set(
+                                    [...range.getClientRects()].map((rect) => Math.round(rect.top))
+                                );
+                                if (tops.size > 1) split.push(word);
+                            }
+                            return split;
+                        };
+                        const rows = [...document.querySelectorAll(".radio-option-rich")].map((row) => {
+                            const title = row.querySelector(".radio-option-title");
+                            const desc = row.querySelector(".radio-option-desc");
+                            const check = row.querySelector(".radio-option-check");
+                            const input = row.querySelector('input[type="radio"]');
+                            const copy = row.querySelector(".radio-option-copy");
+                            const lineCount = (el) => {
+                                const lineHeight = parseFloat(getComputedStyle(el).lineHeight);
+                                return lineHeight > 0
+                                    ? Math.round(el.getBoundingClientRect().height / lineHeight)
+                                    : 0;
+                            };
+                            const rowRect = row.getBoundingClientRect();
+                            return {
+                                value: input.value,
+                                checked: input.checked,
+                                titleText: title.textContent.trim(),
+                                descText: desc.textContent.trim(),
+                                titleLines: lineCount(title),
+                                descLines: lineCount(desc),
+                                titleSplitWords: splitWords(title),
+                                descSplitWords: splitWords(desc),
+                                titleWidth: title.getBoundingClientRect().width,
+                                descWidth: desc.getBoundingClientRect().width,
+                                rowHeight: rowRect.height,
+                                rowLeft: rowRect.left,
+                                rowRight: rowRect.right,
+                                checkVisibility: getComputedStyle(check).visibility,
+                                checkDisplay: getComputedStyle(check).display,
+                                checkWidth: check.getBoundingClientRect().width,
+                                copyDisplay: copy ? getComputedStyle(copy).display : null,
+                            };
+                        });
+                        return {
+                            scrollWidth: document.documentElement.scrollWidth,
+                            innerWidth: window.innerWidth,
+                            rows,
+                        };
+                    }"""
+                )
+
             # Settings layout at mobile/200% and coarse touch targets.
             mobile_context = await browser.new_context(
                 viewport={"width": 390, "height": 844},
@@ -6468,24 +6670,106 @@ async def appearance_settings_theme_engine(base_url):
             assert await mobile_page.evaluate(
                 "window.matchMedia('(any-pointer: coarse)').matches"
             )
-            rows = mobile_page.locator(".radio-option-rich")
-            await expect(rows).to_have_count(3)
-            for index in range(3):
-                box = await rows.nth(index).bounding_box()
-                assert box is not None and box["height"] >= 44, box
-                assert box["x"] >= -1 and box["x"] + box["width"] <= 391, box
-            await mobile_page.evaluate(
-                '() => { document.documentElement.style.fontSize = "200%"; }'
-            )
-            await mobile_page.evaluate(
-                "() => new Promise((resolve) => requestAnimationFrame(() => resolve()))"
-            )
-            assert await mobile_page.evaluate(
-                "document.documentElement.scrollWidth <= window.innerWidth"
-            )
-            assert await mobile_page.evaluate(
-                "document.documentElement.scrollWidth <= window.innerWidth"
-            )
+            await expect(mobile_page.locator(".radio-option-rich")).to_have_count(3)
+
+            # Standard width: visibility-based check reserves its cell (no reflow shift).
+            standard_before = await measure_settings_rows(mobile_page)
+            assert standard_before["scrollWidth"] <= standard_before["innerWidth"]
+            assert len(
+                {round(row["titleWidth"]) for row in standard_before["rows"]}
+            ) == 1, standard_before
+            assert all(
+                row["copyDisplay"] == "grid" for row in standard_before["rows"]
+            ), standard_before
+            assert all(
+                row["checkDisplay"] != "none" and row["checkWidth"] > 0
+                for row in standard_before["rows"]
+            ), standard_before
+            for row in standard_before["rows"]:
+                assert row["rowHeight"] >= 44, row
+            await mobile_page.locator('label[for="appearance-light"]').click()
+            await mobile_page.wait_for_timeout(250)
+            standard_after = await measure_settings_rows(mobile_page)
+            for before_row, after_row in zip(
+                standard_before["rows"], standard_after["rows"]
+            ):
+                assert abs(before_row["rowHeight"] - after_row["rowHeight"]) <= 1, (
+                    before_row,
+                    after_row,
+                )
+                assert abs(before_row["titleWidth"] - after_row["titleWidth"]) <= 1, (
+                    before_row,
+                    after_row,
+                )
+                assert abs(before_row["descWidth"] - after_row["descWidth"]) <= 1, (
+                    before_row,
+                    after_row,
+                )
+            assert next(
+                row for row in standard_after["rows"] if row["value"] == "light"
+            )["checkVisibility"] == "visible", standard_after
+            assert all(
+                row["checkVisibility"] == "hidden"
+                for row in standard_after["rows"]
+                if row["value"] != "light"
+            ), standard_after
+
+            # Narrow 200% text resize: grid layout keeps titles single-line, descriptions
+            # wrapping at word boundaries with stable geometry and zero overflow.
+            for width, height, min_desc_width, min_title_width in (
+                (390, 844, 230, 150),
+                (320, 700, 170, 90),
+            ):
+                await mobile_page.set_viewport_size({"width": width, "height": height})
+                await mobile_page.goto(f"{base_url}/settings/")
+                await mobile_page.evaluate(
+                    '() => { document.documentElement.style.fontSize = "200%"; }'
+                )
+                await mobile_page.evaluate(
+                    "() => new Promise((resolve) => requestAnimationFrame(() => resolve()))"
+                )
+                before = await measure_settings_rows(mobile_page)
+                assert before["scrollWidth"] <= before["innerWidth"], (width, before)
+                assert len(before["rows"]) == 3
+                current_value = next(
+                    row["value"] for row in before["rows"] if row["checked"]
+                )
+                target_value = "light" if current_value != "light" else "dark"
+                await mobile_page.locator(
+                    f'label[for="appearance-{target_value}"]'
+                ).click()
+                await mobile_page.wait_for_timeout(250)
+                after = await measure_settings_rows(mobile_page)
+                assert after["scrollWidth"] <= after["innerWidth"], (width, after)
+                for before_row, after_row in zip(before["rows"], after["rows"]):
+                    label = (width, before_row["value"])
+                    assert abs(
+                        before_row["rowHeight"] - after_row["rowHeight"]
+                    ) <= 1, (label, before_row, after_row)
+                    assert abs(
+                        before_row["titleWidth"] - after_row["titleWidth"]
+                    ) <= 1, (label, before_row, after_row)
+                    assert abs(
+                        before_row["descWidth"] - after_row["descWidth"]
+                    ) <= 1, (label, before_row, after_row)
+                    assert after_row["rowHeight"] >= 44, (label, after_row)
+                    assert after_row["rowLeft"] >= -1 and after_row["rowRight"] <= width + 1, (label, after_row)
+                    assert after_row["titleLines"] == 1, (label, after_row)
+                    assert after_row["descLines"] <= 2, (label, after_row)
+                    assert after_row["titleSplitWords"] == [], (label, after_row)
+                    assert after_row["descSplitWords"] == [], (label, after_row)
+                    assert after_row["titleWidth"] >= min_title_width, (label, after_row)
+                    assert after_row["descWidth"] >= min_desc_width, (label, after_row)
+                    assert after_row["copyDisplay"] == "contents", (label, after_row)
+                    assert after_row["checkDisplay"] != "none" and after_row["checkWidth"] > 0, (label, after_row)
+                assert next(
+                    row for row in after["rows"] if row["value"] == target_value
+                )["checkVisibility"] == "visible", (width, after)
+                assert all(
+                    row["checkVisibility"] == "hidden"
+                    for row in after["rows"]
+                    if row["value"] != target_value
+                ), (width, after)
             await mobile_context.close()
         finally:
             await browser.close()
@@ -6642,6 +6926,7 @@ async def appearance_dark_light_responsive_sweep(base_url):
         (768, 1024, False, False),
         (390, 844, True, False),
         (320, 700, False, False),
+        (1280, 800, False, True),
         (390, 844, True, True),
         (320, 700, False, True),
     )
@@ -6918,9 +7203,12 @@ async def appearance_dark_light_responsive_sweep(base_url):
                                     badTargets,
                                     settingsStatus: settingsStatus ? settingsStatus.textContent : null,
                                     selectedRadio: selectedRadio ? selectedRadio.value : null,
-                                    selectedRowCheckedIcon: selectedRow
-                                        ? getComputedStyle(selectedRow.querySelector(".radio-option-check")).display
+                                    selectedRowCheckedVisibility: selectedRow
+                                        ? getComputedStyle(selectedRow.querySelector(".radio-option-check")).visibility
                                         : null,
+                                    otherCheckVisibilities: [...document.querySelectorAll(".radio-option-check")]
+                                        .filter((el) => !selectedRow || !selectedRow.contains(el))
+                                        .map((el) => getComputedStyle(el).visibility),
                                     h1Hidden: document.querySelector("h1")
                                         ? document.querySelector("h1").classList.contains("visually-hidden")
                                         : false,
@@ -6951,7 +7239,11 @@ async def appearance_dark_light_responsive_sweep(base_url):
                             assert metrics["h1Hidden"] is True, (label, metrics)
                             assert metrics["contextTitle"] == "Device preferences", (label, metrics)
                             assert metrics["selectedRadio"] == theme, (label, metrics)
-                            assert metrics["selectedRowCheckedIcon"] in ("inline-flex", "flex"), (label, metrics)
+                            assert metrics["selectedRowCheckedVisibility"] == "visible", (label, metrics)
+                            assert all(
+                                visibility == "hidden"
+                                for visibility in metrics["otherCheckVisibilities"]
+                            ), (label, metrics)
                             assert metrics["settingsStatus"] == (
                                 "Showing Dark appearance on this device."
                                 if theme == "dark"

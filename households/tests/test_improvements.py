@@ -466,8 +466,12 @@ class PublicPwaAndAssetTests(TestCase):
                     "<script src=\"{% static 'households/theme.js' %}\"></script>"
                 )
                 self.assertIn(theme_script, markup)
-                self.assertNotIn("defer", theme_script)
-                self.assertNotIn("async", theme_script)
+                theme_script_tags = re.findall(
+                    r"<script[^>]*theme\.js[^>]*>", markup
+                )
+                self.assertEqual(len(theme_script_tags), 1)
+                self.assertNotIn("defer", theme_script_tags[0])
+                self.assertNotIn("async", theme_script_tags[0])
                 theme_script_index = markup.index(theme_script)
                 self.assertLess(
                     markup.index('<meta name="theme-color" content="#f5f4ef">'),
@@ -1883,6 +1887,34 @@ class TokenContrastAndCssGuardTests(TestCase):
         self.assertIn("font-src 'self';", csp_line)
         self.assertNotIn("unsafe-inline", csp_line)
         self.assertNotIn("unsafe-eval", csp_line)
+
+    def test_rich_radio_check_visibility_and_narrow_container_guards(self):
+        css = self._css()
+        check_rule = self._rule(css, ".radio-option-check")
+        self.assertIn("display: inline-flex;", check_rule)
+        self.assertIn("visibility: hidden;", check_rule)
+        self.assertNotIn("display: none;", check_rule)
+        checked_rule = self._rule(
+            css, ".radio-option-rich:has(input:checked) .radio-option-check"
+        )
+        self.assertIn("visibility: visible;", checked_rule)
+        self.assertNotIn("display:", checked_rule)
+        narrow = css.split("@container (max-width: 15rem)", 1)[1].split(
+            "@media (any-pointer: coarse)", 1
+        )[0]
+        for snippet in (
+            ".settings-section { padding: 1rem clamp(0.5rem, 3vw, 1.4rem); }",
+            "grid-template-columns: auto minmax(0, 1fr) auto;",
+            "gap: 0.35rem 0.4rem;",
+            "padding: 0.55rem 0.5rem;",
+            ".radio-option-rich .radio-option-copy { display: contents; }",
+            ".radio-option-rich .radio-option-title { grid-column: 2; grid-row: 1; }",
+            ".radio-option-rich .radio-option-desc { grid-column: 1 / -1; grid-row: 2; }",
+            '.field .radio-option-rich input[type="radio"] { grid-column: 1; grid-row: 1; }',
+            ".radio-option-rich .radio-option-check { grid-column: 3; grid-row: 1; align-self: start; margin-top: 0.15em; }",
+        ):
+            with self.subTest(narrow_snippet=snippet):
+                self.assertIn(snippet, narrow)
 
     def test_visual_refresh_token_and_breakpoint_guards(self):
         css = self._css()
@@ -4224,14 +4256,21 @@ class AppearanceSettingsAndDarkThemeTests(TestCase):
         theme_js = theme_path.read_text(encoding="utf-8")
         for snippet in (
             'const STORAGE_KEY = "homecycle_theme_v1";',
-            "const VALID = { light: true, dark: true, system: true };",
+            'const VALID = new Set(["light", "dark", "system"]);',
             'const THEME_COLORS = { light: "#f5f4ef", dark: "#121816" };',
             'window.matchMedia("(prefers-color-scheme: dark)")',
             'document.documentElement.setAttribute("data-theme", effective);',
             'document.documentElement.setAttribute("data-theme-preference", pref);',
-            "meta.setAttribute(\"content\", THEME_COLORS[effective]);",
+            "effective === \"dark\"",
+            "THEME_COLORS.dark",
+            "THEME_COLORS.light",
             'window.localStorage.getItem(STORAGE_KEY)',
             'window.localStorage.setItem(STORAGE_KEY, pref)',
+            "const pref = normalize(raw);",
+            "memoryPreference = pref;",
+            "event.storageArea && event.storageArea !== window.localStorage",
+            "memoryPreference = normalize(event.newValue);",
+            "apply(memoryPreference);",
             'window.addEventListener("storage"',
             "return () => {",
             "window.HomeCycleTheme = {",
@@ -4248,6 +4287,8 @@ class AppearanceSettingsAndDarkThemeTests(TestCase):
         ):
             with self.subTest(snippet=snippet):
                 self.assertIn(snippet, theme_js)
+        self.assertNotIn("VALID[", theme_js)
+        self.assertNotIn("THEME_COLORS[effective]", theme_js)
         self.assertNotIn("DOMContentLoaded", theme_js)
         self.assertNotIn("unsafe", theme_js)
 

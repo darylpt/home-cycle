@@ -54,7 +54,7 @@ Non-browser tests cover models, completion notes, explicit next-date scheduling 
 .venv/bin/python manage.py test households.tests.test_models households.tests.test_review_fixes households.tests.test_improvements households.tests.test_slice2 households.tests.test_production_settings households.tests.test_backup_tools
 ```
 
-At the Phase 1 appearance/dark-mode commit the suites contain **266 non-browser tests (1 skipped)** across those six modules and **35 browser E2E tests**; rerun both suites for the current count after any change.
+At the Phase 1 appearance/dark-mode commit the suites contain **267 non-browser tests (1 skipped)** across those six modules and **35 browser E2E tests**; rerun both suites for the current count after any change.
 
 ## Production (Host 1) and live-readiness artifacts
 
